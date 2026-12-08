@@ -198,8 +198,7 @@ export function Sidebar(p: Props) {
     <Sash index={0} panes={panes} setPanes={setPanes} host={host} />
     <Section id="activity" title="Activity" open={panes.activity.open} toggle={() => togglePane("activity")} style={paneStyle(panes.activity)} meta={p.feed.length || undefined}>
       {p.feed.length ? <ol className="feed">{p.feed.slice(-30).reverse().map((m, i) => <li key={m.id + i}>
-        <time>{clock(m.time)}</time>
-        <p><b className={`who c-${p.color(m.from)}`}>{m.from}</b> <span className="to">→ {m.to}</span> {short(m.text)}</p>
+        <p><b className={`who c-${p.color(m.from)}`}>{m.from}</b> <span className="to">→ {m.to}</span>{m.time ? <> <time>{clock(m.time)}</time></> : null} {short(m.text)}</p>
       </li>)}</ol> : <p className="empty-line">Messages between agents show up here.</p>}
     </Section>
     <Sash index={1} panes={panes} setPanes={setPanes} host={host} />

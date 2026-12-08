@@ -266,8 +266,8 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .diff { display: flex; gap: 6px; font-size: var(--text-xs); }
 .diff .add { color: var(--diff-add); } .diff .del { color: var(--diff-del); }
 .feed { list-style: none; margin: 0; padding: 0 6px; display: flex; flex-direction: column; gap: 8px; }
-.feed li { display: grid; grid-template-columns: 38px 1fr; gap: 6px; font-size: var(--text-sm); line-height: 1.45; animation: enter var(--dur) var(--ease-out); }
-.feed time { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-3); padding-top: 1px; }
+.feed li { display: block; font-size: var(--text-sm); line-height: 1.45; animation: enter var(--dur) var(--ease-out); }
+.feed time { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-3); }
 .feed p { color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .feed .to { color: var(--text-3); }
 

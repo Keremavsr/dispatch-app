@@ -104,7 +104,6 @@
 
 /* Activity feed */
 :root[data-theme="courier"] .feed { gap: 14px; padding: 0 2px; }
-:root[data-theme="courier"] .feed li { grid-template-columns: 46px 1fr; gap: 10px; }
 
 /* ---------- Bottom bar: servers + version ---------- */
 :root[data-theme="courier"] .rail-servers { border: 0; background: transparent; padding: 8px 0 8px 4px; gap: 8px; min-height: 0; }
