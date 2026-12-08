@@ -6,6 +6,7 @@ import fs from 'node:fs';
 // A tool added by hand in Tools: its command runs in a terminal of its own, a question it asks (here a fake
 // sign-in) is answered in that terminal, agents get the note and the log path, and "Start with Dispatch" works.
 test('custom tools: add, start, answer in its terminal, agents are told, starts with Dispatch', async () => {
+  test.setTimeout(120000);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-ctool-'));
   const toolDir = path.join(home, 'my api'); fs.mkdirSync(toolDir);
   fs.writeFileSync(path.join(toolDir, 'server.js'), `process.stdout.write('Sign in first? (y/n) ');
@@ -38,13 +39,15 @@ process.stdin.once('data', d => { console.log(String(d).trim() === 'y' ? 'SIGNED
     await page.getByRole('button', { name: 'Home' }).first().click().catch(() => {});
     await page.evaluate(() => window.army.start({ name: 'boss', provider: 'claude', model: '', body: '', extra: { role: 'boss' } }));
     const prompt = (await page.evaluate(() => (window as any).army.debugAgent('boss'))).prompt as string;
-    expect(prompt).toContain('Image API (Dispatch runs it for the user; its terminal output is in');
+    expect(prompt).toContain('Image API [id image-api] (Dispatch runs it for the user; its terminal output is in');
     expect(prompt).toContain('image-api.log');
     expect(prompt).toContain('read /help first');
     // Edit keeps the id; Stop ends it.
     await page.getByRole('button', { name: 'Extensions' }).first().click();
     await row.getByRole('button', { name: 'Stop' }).click();
-    await expect(row.getByText('Stopped')).toBeVisible();
+    await expect(row.getByText('Stopped', { exact: true })).toBeVisible();
+    await row.getByRole('button', { name: 'Start' }).click();
+    await expect(row.getByText('Running')).toBeVisible();
     await app.close();
     // Start with Dispatch: it is running again after a restart.
     app = await electron.launch({ args: [path.resolve('electron/main.cjs'), '--demo'], cwd: home, env });

@@ -29,8 +29,8 @@ test('schedules: boss sets one, plain agents cannot, the title bar shows it; age
     const trigger = page.getByRole('button', { name: /1 schedules?/ });
     await expect(trigger).toBeVisible();
     await trigger.hover();
-    await expect(page.getByText('The user wants one short video every morning')).toBeVisible();
-    await expect(page.getByText(/every day at 09:00 · next/)).toBeVisible();
+    await expect(page.locator('.sched-pop').getByText('Daily video')).toBeVisible();
+    await expect(page.locator('.sched-pop').getByText(/Next .*boss/)).toBeVisible();
     await page.screenshot({ path: 'e2e/screens/schedules-card.png' });
     await page.getByRole('button', { name: 'Pause Daily video' }).click();
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(workspace, '.dispatch', 'schedules.json'), 'utf8'))[0].status).toBe('paused');

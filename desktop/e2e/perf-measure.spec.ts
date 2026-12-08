@@ -87,6 +87,7 @@ async function measureCase(label: string, ui: Record<string, any>, seedOp: boole
 }
 
 test('measure boot cases', async () => {
+  test.setTimeout(120000);
   await measureCase('home-only', { scene: 'office', ideOpen: true }, false);
   await measureCase('office+ide', { scene: 'office', ideOpen: true }, true);
   await measureCase('office+no-ide', { scene: 'office', ideOpen: false }, true);

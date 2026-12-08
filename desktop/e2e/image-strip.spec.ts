@@ -42,7 +42,14 @@ test('image strip: hover grow, remove, 20-image cap, lightbox, and sent message'
           return { width: r.width, height: r.height };
         })
       );
-      grownIdx = boxes.findIndex(b => b.width > 76 || b.height > 76);
+      let best = -1, bestArea = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        if ((b.width > 76 || b.height > 76) && b.width * b.height > bestArea) {
+          best = i; bestArea = b.width * b.height;
+        }
+      }
+      grownIdx = best;
       return grownIdx;
     }).toBeGreaterThanOrEqual(0);
 

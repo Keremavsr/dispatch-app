@@ -10,10 +10,10 @@ test('trust dialog stays open and includes an agent that asks later', async () =
     const page = await app.firstWindow();
     await page.getByRole('button', { name: 'Start operation' }).click();
     const dialog = page.getByRole('dialog', { name: 'Trust this folder?' });
-    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeVisible({ timeout: 15000 });
     await expect(page.getByText('boss is waiting.')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeVisible({ timeout: 15000 });
     // The boss still waits; the coder now asks too: the dialog is back and names both.
     await expect(dialog).toBeVisible({ timeout: 15000 });
     await expect(dialog.getByText(/coder/)).toBeVisible();

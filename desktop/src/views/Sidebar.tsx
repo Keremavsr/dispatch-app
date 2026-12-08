@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BookmarkIcon, ChevronRightIcon, CommandLineIcon, EllipsisHorizontalIcon, PlayIcon, PlusIcon } from "@heroicons/react/16/solid";
 import { Button, ProviderIcon, StatusDot, type Tone } from "../components/common";
 import type { Message } from "../lib/types";
@@ -182,14 +183,14 @@ export function Sidebar(p: Props) {
               {hasSwitch && <Button className="ghost row-start" title="Switch boss account or provider" onClick={p.switchBoss}>Switch</Button>}
             </span>}
             <button type="button" className="icon-button row-more" aria-label={`Actions for ${a.name}`} aria-expanded={p.menu === a.name} onClick={e => p.menu === a.name ? p.setMenu(null) : openMenu(a.name, e.currentTarget)}><EllipsisHorizontalIcon /></button>
-            {p.menu === a.name && <div className="popover row-menu" role="menu" style={menuPos}>
+            {p.menu === a.name && createPortal(<div className="popover row-menu" role="menu" style={menuPos}>
               <Button className="menu-item" onClick={() => p.openTerminal(a.name)}>Open terminal</Button>
               <Button className="menu-item" onClick={() => p.act(a.name, "model")}>Change model…</Button>
               <Button className="menu-item" onClick={() => p.act(a.name, "template")}>Save as template…</Button>
               {tgOwner !== null && tgOwner !== a.name && <Button className="menu-item" onClick={() => { p.setMenu(null); void setTgOwner(a.name); }}><TelegramMark />Answer Telegram here</Button>}
               <Button className="menu-item" onClick={() => p.act(a.name, a.status === "Stopped" ? "restart" : "stop")}>{a.status === "Stopped" ? "Restart" : "Stop"}</Button>
               {a.name !== "boss" ? <Button className="menu-item danger" onClick={() => p.act(a.name, "dismiss")}>Dismiss</Button> : <Button className="menu-item" onClick={p.changeBoss}>Change boss…</Button>}
-            </div>}
+            </div>, document.body)}
           </div>;
         })}
       </div>

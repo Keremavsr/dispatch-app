@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 test('configure local AI and use it for a boss', async () => {
  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-local-'));
- const server = http.createServer((_req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'local-qwen' }] })); });
+ const server = http.createServer((req, res) => { if (req.url?.includes('/responses')) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'local-qwen' }] })); });
  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
  const port = (server.address() as any).port;
  const app = await electron.launch({ args: [path.resolve('electron/main.cjs'), '--demo'], cwd: workspace, env: { ...process.env, HOME: workspace, DISPATCH_TEST_HOME: workspace, DISPATCH_HOME: workspace, VITE_DEV_SERVER_URL: '' } });

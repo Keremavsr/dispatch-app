@@ -703,7 +703,7 @@ export function App() {
   }, [agents]);
   useEffect(() => {
     if (!agentMenu && !workspaceMenu) return;
-    const away = (e: MouseEvent) => { const t = e.target as HTMLElement; if (!t.closest(".team-row, .workspace-wrap")) { setAgentMenu(null); setWorkspaceMenu(false); } };
+    const away = (e: MouseEvent) => { const t = e.target as HTMLElement; if (!t.closest(".team-row, .row-menu, .workspace-wrap")) { setAgentMenu(null); setWorkspaceMenu(false); } };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setAgentMenu(null); setWorkspaceMenu(false); } };
     document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
