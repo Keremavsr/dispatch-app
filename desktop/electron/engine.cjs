@@ -173,7 +173,7 @@ function trustKeys(agent) {
     const yes = agent.menu.options.findIndex(o => /^(?:yes|trust)\b/i.test(o) && !/parent/i.test(o));
     return yes < 0 ? null : screenLib.menuKeys(agent.menu, yes);
   }
-  return trustAnswer(agent.template.provider, agent.promptBuffer || '');
+  return trustAnswer(agent.engine || agent.template.provider, agent.promptBuffer || '');
 }
 // An answer is on its way: the menu still stands on the screen for a moment and must not be asked again.
 const menuSig = m => m ? [m.title, m.body, m.question, ...m.options].join('|') : '';
@@ -773,6 +773,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     let dropLastText = false;
     if (e.turn === false) {
       agent.turn = false; agent.compacting = false; agent.turnKnown = true; agent.hadTurn = true; agent.turnEndAt = Date.now();
+      if (cli === 'codex') { agent.atPrompt = true; if (agent.queue.length) deliver(agent); }
       if (agent.question?.kind) clearQuestion(name, agent);
       // The reply the agent wrote in its terminal is the chat message, formatting intact. The boss always talks to
       // the user; another agent does when the user was the one who wrote to it.
@@ -910,7 +911,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
         }
       }
     }
-    const codexState = [...data.matchAll(/\x1b\]7501;state=(idle|working|done):app=codex/g)].at(-1); if (codexState) { agent.codexStateKnown = true; agent.atPrompt = codexState[1] !== 'working'; if (codexState[1] === 'working') agent.turnAt = Date.now(); if (agent.compacting && codexState[1] !== 'working') { agent.compacting = false; agent.onTurn?.({ steps: [], turn: false }); } if (shouldClearAttention(agent.attention, { codexState: codexState[1] })) clearAttention(name, agent); } else if (provider !== 'codex') agent.atPrompt = /(?:^|[\r\n])\s*[>\u276f$]\s*$/.test(agent.output.slice(-4000).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')); if (agent.queue.length && (provider !== 'codex' || agent.atPrompt)) deliver(agent);
+    const codexState = [...data.matchAll(/\x1b\]7501;state=(idle|working|done):app=codex/g)].at(-1); if (codexState) { agent.codexStateKnown = true; agent.atPrompt = codexState[1] !== 'working'; if (codexState[1] === 'working') agent.turnAt = Date.now(); if (agent.compacting && codexState[1] !== 'working') { agent.compacting = false; agent.onTurn?.({ steps: [], turn: false }); } if (shouldClearAttention(agent.attention, { codexState: codexState[1] })) clearAttention(name, agent); } else if (cli !== 'codex') agent.atPrompt = /(?:^|[\r\n])\s*[>\u276f$]\s*$/.test(agent.output.slice(-4000).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')); if (agent.queue.length && (cli !== 'codex' || agent.atPrompt)) deliver(agent);
   };
   terminal.onExit(() => {
     agent.stopActivity?.(); clearQuestion(name, agent); clearTimeout(agent.scanTimer); agent.view.dispose();
@@ -1006,6 +1007,7 @@ function interruptAgent(name, tries = 0) {
       agent.heldEnd = null; if (agent.turn) agent.onTurn({ steps: [], turn: false, interrupted: true });
     } else if (agent.command === 'opencode') { if (agent.turn) agent.onTurn({ steps: [], turn: false, interrupted: true }); }
     else if (agent.template?.provider === 'claude' && agent.turn && Date.now() - (agent.lastOutput || 0) > 700) agent.onTurn({ steps: [], turn: false, interrupted: true });
+    else if ((agent.engine || agent.template?.provider) === 'codex' && (agent.turn || (agent.codexStateKnown && !agent.atPrompt)) && Date.now() - (agent.lastOutput || 0) > 700) agent.onTurn({ steps: [], turn: false, interrupted: true });
   }, 1500);
   return true;
 }
@@ -1140,7 +1142,7 @@ ipcMain.handle('operations:resume', async (_e, id) => {
     await new Promise(r => setImmediate(r));
   }
   saveOperation();
-  return { operation: op, messages, notes: [...failed, ...op.agents.filter(a => !a.stopped && a.provider !== 'claude' && !(a.provider === 'codex' && a.sessionId) && !['--conversation', '--session', '--session-id'].some(f => processes.get(a.name)?.args?.includes(f))).map(a => ({ name: a.name, text: `${a.name}: started a fresh ${a.provider} session; prior conversation is shown in chat.` }))] };
+  return { operation: op, messages, notes: [...failed, ...op.agents.filter(a => !a.stopped && a.provider !== 'claude' && !((a.provider === 'codex' || processes.get(a.name)?.engine === 'codex') && a.sessionId) && !['--conversation', '--session', '--session-id'].some(f => processes.get(a.name)?.args?.includes(f))).map(a => ({ name: a.name, text: `${a.name}: started a fresh ${a.provider} session; prior conversation is shown in chat.` }))] };
 });
 // Dispatch Mobile: the boss conversation of this operation, newest last.
 ipcMain.handle('chat:recent', (_e, limit = 80) => operation ? history(operation).filter(m => (m.from === 'boss' && m.to === 'you') || (['you', 'user'].includes(m.from) && m.to === 'boss')).slice(-Math.max(1, Math.min(500, Number(limit) || 80))) : []);
