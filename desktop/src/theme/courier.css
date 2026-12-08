@@ -58,9 +58,9 @@
 :root[data-theme="courier"] .side-toggle { font: 700 17px/1 var(--font-display); letter-spacing: .06em; color: var(--text); height: 30px; }
 :root[data-theme="courier"] .side-toggle:hover { color: var(--text); }
 :root[data-theme="courier"] .side-meta { font-size: 11px; }
-:root[data-theme="courier"] .side-sash { height: 10px; background: transparent; box-shadow: none; }
+:root[data-theme="courier"] .side-sash { height: 8px; background: transparent; box-shadow: none; }
 :root[data-theme="courier"] .side-sash:not(.idle):hover, :root[data-theme="courier"] .side-sash.dragging { background: transparent; box-shadow: none; }
-:root[data-theme="courier"] .side-sash::before { content: ""; position: absolute; left: 40%; right: 40%; top: 4px; height: 2px; border-radius: 1px; background: transparent; transition: background var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .side-sash::before { content: ""; position: absolute; left: 40%; right: 40%; top: 3px; height: 2px; border-radius: 1px; background: transparent; transition: background var(--dur) var(--ease-out); }
 :root[data-theme="courier"] .side-sash:not(.idle):hover::before, :root[data-theme="courier"] .side-sash.dragging::before { background: var(--line-strong); }
 
 /* Changes / Outputs / Terminals: a pill segment */

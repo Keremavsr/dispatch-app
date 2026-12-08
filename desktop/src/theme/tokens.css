@@ -240,7 +240,7 @@
   --radius-sm: 8px; --radius: 12px; --radius-lg: 22px;
   --shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line-strong);
   --topbar-h: 56px; --rail-w: 76px; --sidebar-w: 340px; --control-h: 32px; --row-h: 34px;
-  --gutter: 16px; --pad: 20px; --target: 44px;
+  --gutter: 12px; --pad: 20px; --target: 44px;
   --ease-out: cubic-bezier(0.19, 1, 0.22, 1);
   --dur-fast: 160ms; --dur: 260ms; --dur-slow: 420ms;
   --loader-bar: #f5f5f7; --loader-track: #242426; --boot-accent: #f46049;
