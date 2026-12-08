@@ -85,6 +85,19 @@ function codexFile(session, accountDir) {
   return walk(root, 0);
 }
 
+// The first line of a rollout (session_meta) carries the instructions too: 20 KB and more in newer Codex versions.
+function firstLine(file, max = 4 * 1024 * 1024) {
+  const fd = fs.openSync(file, 'r'); const parts = []; let pos = 0;
+  try {
+    while (pos < max) {
+      const buf = Buffer.alloc(65536); const len = fs.readSync(fd, buf, 0, buf.length, pos); if (!len) break;
+      const nl = buf.subarray(0, len).indexOf(10); if (nl >= 0) { parts.push(buf.subarray(0, nl)); break; }
+      parts.push(buf.subarray(0, len)); pos += len;
+    }
+  } finally { fs.closeSync(fd); }
+  return Buffer.concat(parts).toString('utf8');
+}
+
 // A new Codex session has no id until its rollout file appears: take the first unclaimed one for this cwd created after start.
 const claimed = new Set();
 function newCodexFile(cwd, since, accountDir) {
@@ -95,8 +108,7 @@ function newCodexFile(cwd, since, accountDir) {
     if (claimed.has(full)) continue;
     try {
       if (fs.statSync(full).birthtimeMs < since - 2000) continue;
-      const fd = fs.openSync(full, 'r'); const buf = Buffer.alloc(8192); const len = fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
-      const meta = JSON.parse(buf.toString('utf8', 0, len).split('\n')[0]);
+      const meta = JSON.parse(firstLine(full));
       if (meta.type === 'session_meta' && path.resolve(meta.payload?.cwd || '') === path.resolve(cwd)) { claimed.add(full); return { file: full, id: meta.payload.id }; }
     } catch {}
   }

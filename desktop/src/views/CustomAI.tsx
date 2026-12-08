@@ -49,7 +49,10 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
     try {
       const r = await api().check({ ...d, model: picked[0] || manual || "" });
       if (!r.ok) { setModels(null); setStatus({ text: r.error || "Could not connect.", tone: "bad" }); return; }
-      setModels(r.models); setOther(r.other || []); setShown(PAGE); setTyping(!r.models.length);
+      setModels(r.models); setOther(r.other || []);
+      // A remote multi-model key (OpenRouter, EVREN...): every chat model comes in checked; untick what you do not want.
+      // A server on this computer keeps the old way: you pick the one you run.
+      if (!edit && !/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|192\.168\.|10\.)/i.test(d.baseURL.trim())) setPicked(r.models.filter((m: string) => !(r.other || []).includes(m))); setShown(PAGE); setTyping(!r.models.length);
       setStatus({ text: r.models.length ? `Connected · ${r.models.length - (r.other || []).length} chat models` : "Connected, but the server lists no models. Type the model ID.", tone: "ok" });
     } catch (e) { setStatus({ text: String(e), tone: "bad" }); } finally { setBusy(""); }
   };

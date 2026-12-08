@@ -152,6 +152,8 @@
 :root[data-theme="courier"] .chat { border-radius: var(--radius-lg); overflow: hidden; }
 :root[data-theme="courier"] .chat, :root[data-theme="courier"] .chat-pane { background: var(--surface); }
 :root[data-theme="courier"] .msg-bubble { border: 0; background: var(--raised); border-radius: 6px 18px 18px 18px; }
+/* Your own messages sit darker than the agents' bubbles, so the two read apart at a glance. */
+:root[data-theme="courier"] .message.mine .msg-bubble { background: var(--bg); border-radius: 18px 6px 18px 18px; }
 :root[data-theme="courier"] .composer { border: 0; border-radius: var(--radius-lg); background: var(--raised); padding: 12px 12px 10px 18px; }
 :root[data-theme="courier"] .composer:focus-within { box-shadow: inset 0 0 0 1px var(--line-strong); }
 :root[data-theme="courier"] .composer .send { width: 40px; height: 40px; padding: 0; border-radius: 50%; }
