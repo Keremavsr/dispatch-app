@@ -66,7 +66,7 @@ Your chats, operations, templates and memory stay on your computer, in `~/.dispa
 
 ## Contributing
 
-Dispatch is fully open source and was built to make developers' work easier. It is far from finished and needs the community: bug reports, provider support, macOS and Linux testing, new tools, translations and design help are all welcome.
+Dispatch is source-available and free for everyone, built to make developers' work easier. It is far from finished and needs the community: bug reports, provider support, macOS and Linux testing, new tools, translations and design help are all welcome.
 
 - Found a bug or have an idea? [Open an issue](https://github.com/fatihacan1/dispatch-app/issues).
 - Want to fix something? Fork, make a branch, and open a pull request. Small focused PRs are easiest to review.
@@ -77,5 +77,7 @@ If Dispatch helps you, a star on GitHub helps others find it.
 ## License
 
 Source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE): free to use, study, change and share for any noncommercial purpose (personal use, research, education, hobby projects, nonprofits). Commercial use is not permitted; for a commercial license, open an issue or contact the author.
+
+**Why noncommercial?** Dispatch is built for the community, not as a product to be resold. Anyone can use it, read the code, change it and share it for free. The only thing the license stops is a company taking it and selling it as their own.
 
 Third-party assets and code are listed in [desktop/THIRD_PARTY_LICENSES.md](desktop/THIRD_PARTY_LICENSES.md).
