@@ -25,7 +25,7 @@ function create({ dir, onMessage, onCommand = async () => null, onButton = async
   function dropLock() { try { const l = JSON.parse(fs.readFileSync(lockFile, 'utf8')); if (l.pid === process.pid) fs.unlinkSync(lockFile); } catch {} }
   let standby = false;
   const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
-  const write = v => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, JSON.stringify(v, null, 2)); };
+  const write = v => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, JSON.stringify(v, null, 2), { mode: 0o600 }); };
   let cfg = read();
   let abort = null, running = false, lastError = '', listeners = new Set();
   const changed = () => { for (const fn of listeners) try { fn(status()); } catch {} };

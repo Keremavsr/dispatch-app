@@ -187,6 +187,7 @@ async function discover(url, wantAuth = false) {
 }
 
 /** A tiny loopback page the browser lands on after sign-in. */
+const escapeHtml = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const landing = (ok, text) => `<!doctype html><meta charset="utf-8"><title>Dispatch</title><style>body{font:15px/1.5 system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0}@media(prefers-color-scheme:light){body{background:#f6f6f4;color:#111}}main{max-width:420px;padding:24px}h1{font-size:20px;margin:0 0 8px}p{margin:0;opacity:.75}</style><main><h1>${ok ? 'Connected to Dispatch' : 'Sign-in did not finish'}</h1><p>${text}</p></main>`;
 
 /**
@@ -340,7 +341,7 @@ function create({ file, vault, open, notify = () => {} }) {
           if (q.pathname !== '/callback') { res.writeHead(404); return res.end(); }
           const ok = q.searchParams.get('state') === state && q.searchParams.get('code');
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-          res.end(landing(!!ok, ok ? 'You can close this tab and go back to Dispatch.' : (q.searchParams.get('error_description') || q.searchParams.get('error') || 'Go back to Dispatch and try again.')));
+          res.end(landing(!!ok, ok ? 'You can close this tab and go back to Dispatch.' : escapeHtml(q.searchParams.get('error_description') || q.searchParams.get('error') || 'Go back to Dispatch and try again.')));
           clearTimeout(timer);
           ok ? resolve(q.searchParams.get('code')) : reject(new Error(q.searchParams.get('error_description') || q.searchParams.get('error') || 'Sign-in was not completed.'));
         });

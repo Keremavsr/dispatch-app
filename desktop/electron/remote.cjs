@@ -52,7 +52,7 @@ module.exports = function createRemote(ipcMain, dialog) {
 
   let file = '', config = {}, server = null, win = null, keepAwake = null, electron = null;
   const clients = new Set();
-  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(config, null, 2)); };
+  const save = () => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(config, null, 2), { mode: 0o600 }); };
   function broadcast(channel, value) {
     if (!clients.size) return;
     const line = `data: ${JSON.stringify({ channel, value: wire.encode(value) })}\n\n`;
@@ -78,19 +78,26 @@ module.exports = function createRemote(ipcMain, dialog) {
   const remoteHandlers = { 'remote-fs:list': (_e, target) => listDir(target), 'remote-fs:join': (_e, dir, name) => path.join(dir, name) };
 
   const body = req => new Promise((resolve, reject) => { const chunks = []; req.on('data', c => chunks.push(c)); req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (e) { reject(e); } }); req.on('error', reject); });
-  const reply = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); res.end(JSON.stringify(value)); };
+  // Only Dispatch itself may call: its page is file:// (Origin "null"), or the dev server in development. A web page open
+  // in a browser on the network gets no CORS grant and is refused outright.
+  const devOrigin = (() => { try { return process.env.VITE_DEV_SERVER_URL ? new URL(process.env.VITE_DEV_SERVER_URL).origin : ''; } catch { return ''; } })();
+  const originOk = o => !o || o === 'null' || (devOrigin && o === devOrigin);
+  const reply = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': res.allowOrigin || 'null' }); res.end(JSON.stringify(value)); };
   const fakeEvent = () => ({ sender: win?.webContents, senderFrame: null, remote: true, returnValue: undefined, reply: () => {} });
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x');
-    if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST' }); return res.end(); }
+    const origin = req.headers.origin || '';
+    if (!originOk(origin)) { res.writeHead(403); return res.end(); }
+    const allowOrigin = res.allowOrigin = origin || 'null';
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': allowOrigin, 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST' }); return res.end(); }
     const token = url.searchParams.get('token') || '';
     const ok = config.token && token.length === config.token.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(config.token));
     if (!ok) return reply(res, 401, { error: 'Wrong or expired link.' });
     const client = url.searchParams.get('client') || '';
     if (url.pathname === '/ping') return reply(res, 200, { ok: true, name: hostName(), platform: process.platform });
     if (url.pathname === '/events') {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'Access-Control-Allow-Origin': '*' });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'Access-Control-Allow-Origin': allowOrigin });
       res.write(': hello\n\n');
       const c = { id: client, res }; clients.add(c);
       const beat = setInterval(() => res.write(': beat\n\n'), 15000);

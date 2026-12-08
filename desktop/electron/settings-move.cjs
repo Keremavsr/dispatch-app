@@ -57,8 +57,10 @@ function encrypt(obj, password) {
 }
 function decrypt(data, info, password) {
   try {
-    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(password, Buffer.from(info.salt, 'base64')), Buffer.from(info.iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(info.tag, 'base64'));
+    // A full 16-byte tag only: a shortened tag from a tampered file would weaken the check.
+    const tag = Buffer.from(info.tag, 'base64'); if (tag.length !== 16) throw new Error('bad tag');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(password, Buffer.from(info.salt, 'base64')), Buffer.from(info.iv, 'base64'), { authTagLength: 16 });
+    decipher.setAuthTag(tag);
     return JSON.parse(Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8'));
   } catch { throw new Error('Wrong password. Nothing was imported.'); }
 }
