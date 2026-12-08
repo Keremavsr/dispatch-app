@@ -31,7 +31,7 @@ function validate(config) {
   const context = limit(config.context, 1024, 10000000), output = limit(config.output, 256, 1000000);
   // chat: /chat/completions (OpenAI-compatible, the common case). responses: OpenAI's /responses API, the one Codex speaks.
   const api = config.api === 'responses' ? 'responses' : 'chat';
-  return { baseURL: url.toString().replace(/\/+$/, ''), model, icon, name, api, ...(context ? { context } : {}), ...(output ? { output } : {}) };
+  return { baseURL: url.toString().replace(/\/+$/, ''), model, icon, name, api, ...(config.probed ? { probed: true } : {}),...(context ? { context } : {}), ...(output ? { output } : {}) };
 }
 function cleanKey(k) { const key = String(k || '').trim(); if (key.length > 1000 || /[\s]/.test(key)) throw new Error('Enter a valid API key.'); return key; }
 // config.apiKey: a new key; empty keeps the saved one; config.clearKey removes it.
@@ -57,6 +57,38 @@ function label(model) { const items = raw(); const item = items.find(x => x.mode
 // Model lists mix chat models with embedding, OCR, speech and safety models; those cannot drive an agent.
 const NOT_CHAT = /(embed|rerank|ocr|asr|whisper|tts|speech|voxcpm|guard|moderation|dall-?e|image-gen|stable-diffusion|flux)/i;
 function remove(model) { const items = raw(); const next = items.filter(item => item.model !== model); if (next.length === items.length) throw new Error('Provider not found.'); write(next); return next.map(strip); }
+// Does this server speak the OpenAI Responses API (what the Codex CLI needs)? One small POST <baseURL>/responses:
+// only a 2xx counts. A server without it answers 404/405/400 on that path and stays on the OpenCode path.
+async function probeResponses(config) {
+  let value; try { value = validate({ ...config, model: config.model || (Array.isArray(config.models) && config.models[0]) || 'any' }); } catch { return false; }
+  let key = ''; try { key = cleanKey(config.apiKey) || apiKey(value.model); } catch { return false; }
+  try {
+    const response = await fetch(value.baseURL + '/responses', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers(key) }, body: JSON.stringify({ model: value.model, input: 'ping', max_output_tokens: 16 }), signal: AbortSignal.timeout(isLocal(value.baseURL) ? 8000 : 20000) });
+    try { await response.arrayBuffer(); } catch {}
+    return response.status >= 200 && response.status < 300;
+  } catch { return false; }
+}
+// Probe once at save time and store api: 'responses' | 'chat' (an explicit api from the caller wins).
+async function detectApi(config) { if (config.api === 'responses' || config.api === 'chat') return config.api; return (await probeResponses(config)) ? 'responses' : 'chat'; }
+// Entries saved by older versions were never probed: probe them once, in the background, and keep the result.
+async function redetect() {
+  const items = raw(); let changed = false; const done = new Map();
+  for (const item of items.filter(x => !x.probed && x.key)) {
+    if (!done.has(item.baseURL)) done.set(item.baseURL, (await probeResponses({ ...item, apiKey: apiKey(item.model) })) ? 'responses' : 'chat');
+    item.api = done.get(item.baseURL); item.probed = true; changed = true;
+  }
+  if (changed) write(items); return changed;
+}
+// The Codex CLI route: a custom provider per run. The key stays in the child environment (DISPATCH_PROVIDER_KEY).
+const viaCodex = item => !!item && item.api === 'responses';
+const PROVIDER_ENV = 'DISPATCH_PROVIDER_KEY';
+function codexArgs(value) {
+  const id = 'dispatch_' + (String(value.name || 'custom').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'custom');
+  const q = JSON.stringify, p = `model_providers.${id}`;
+  const args = ['-c', `${p}.name=${q(value.name || 'Custom AI')}`, '-c', `${p}.base_url=${q(value.baseURL)}`, '-c', `${p}.env_key=${q(PROVIDER_ENV)}`, '-c', `${p}.wire_api="responses"`, '-c', `model_provider=${q(id)}`, '-m', value.model];
+  if (value.context) args.push('-c', `model_context_window=${value.context}`);
+  return args;
+}
 function headers(key) { return key ? { Authorization: `Bearer ${key}` } : {}; }
 async function check(config) {
   // The model may still be unchosen: connecting is how the user gets the list to choose from.
@@ -92,4 +124,4 @@ function envConfig(value, key = apiKey(value.model)) {
   const limit = { context: value.context || (local ? 16384 : 131072), output: value.output || (local ? 4096 : 16384) };
   return JSON.stringify({ provider: { 'dispatch-local': { npm: value.api === 'responses' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible', name: value.name || 'Dispatch Custom AI', options: { baseURL: value.baseURL, ...(key ? { apiKey: key } : {}) }, models: { [value.model]: { name: value.model, limit } } } } });
 }
-module.exports = { ready, contextOf, label, read, list, save, remove, check, envConfig, apiKey, setVault, isLocal };
+module.exports = { probeResponses, detectApi, redetect, viaCodex, codexArgs, PROVIDER_ENV, ready, contextOf, label, read, list, save, remove, check, envConfig, apiKey, setVault, isLocal };

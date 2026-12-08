@@ -7,10 +7,6 @@ export type CustomItem = { baseURL: string; model: string; icon: string; name: s
 type Draft = { baseURL: string; name: string; icon: string; api: "chat" | "responses"; apiKey: string; hasKey?: boolean; clearKey?: boolean };
 
 const PAGE = 24;
-const API_HINT = {
-  chat: "Most servers: llama.cpp, LM Studio, Ollama, OpenRouter, EVREN, Groq. Uses /chat/completions.",
-  responses: "For servers that speak OpenAI's Responses API, the one Codex uses. Uses /responses.",
-};
 const api = () => (window as any).army.localAI;
 export const customIcon = (icon?: string) => icon?.startsWith("data:image/png;") ? icon : localIcons.find(i => i.id === icon)?.src || "./providers/local.svg";
 
@@ -92,15 +88,7 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
             <label className="cai-field cai-name"><span>Name</span><input aria-label="Provider name" value={d.name} onChange={e => set({ name: e.target.value })} placeholder="EVREN" /></label>
           </div>
           <label className="cai-field"><span>Server URL</span><input aria-label="Server URL" value={d.baseURL} spellCheck={false} onChange={e => set({ baseURL: e.target.value })} placeholder="https://…/v1  or  http://127.0.0.1:8080/v1" /></label>
-          <div className="cai-field">
-            <span id="cai-api">API</span>
-            <div className="cai-seg" role="radiogroup" aria-labelledby="cai-api" data-on={d.api}>
-              <span className="cai-seg-glider" aria-hidden="true" />
-              <button type="button" role="radio" aria-checked={d.api === "chat"} onClick={() => set({ api: "chat" })}>Chat Completions</button>
-              <button type="button" role="radio" aria-checked={d.api === "responses"} onClick={() => set({ api: "responses" })}>Responses · Codex</button>
-            </div>
-            <small key={d.api} className="cai-hint">{API_HINT[d.api]}</small>
-          </div>
+          <p className="cai-hint">Dispatch checks what the server speaks and runs it with the right engine for you.</p>
           <div className={"cai-reveal" + (remote || d.hasKey ? " open" : "")} inert={!(remote || d.hasKey)}><div>
             <label className="cai-field"><span>API key</span><input aria-label="API key" type="password" autoComplete="off" value={d.apiKey} onChange={e => set({ apiKey: e.target.value, clearKey: false })} placeholder={d.hasKey && !d.clearKey ? "Saved, encrypted on this computer · leave empty to keep" : "Paste the key from the provider's site"} /></label>
           </div></div>
@@ -119,6 +107,7 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
               <h2>Pick models</h2>
               {!typing && <span className="cai-count">{picked.length ? `${picked.length} chosen` : "Each one becomes its own provider"}</span>}
               <span className="grow" />
+              {!typing && visible.length > 1 && <button type="button" className="cai-link" onClick={() => setPicked(p => visible.every(m => p.includes(m)) ? p.filter(m => !visible.includes(m)) : [...new Set([...p, ...visible])])}>{visible.every(m => picked.includes(m)) ? "Clear all" : "Select all"}</button>}
               <button type="button" className="cai-link" onClick={() => setTyping(v => !v)}>{typing ? "Choose from the list" : "Type a model ID"}</button>
             </div>
             {typing

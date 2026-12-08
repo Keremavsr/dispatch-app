@@ -28,3 +28,14 @@ test('migrates an existing configuration, updates duplicates, and removes select
   assert.equal(JSON.parse(api.envConfig(api.read('local-ornith'))).provider['dispatch-local'].npm,'@ai-sdk/openai-compatible');
  } finally { if (before === undefined) delete process.env.DISPATCH_HOME; else process.env.DISPATCH_HOME=before; fs.rmSync(dir,{recursive:true,force:true}); }
 });
+
+test('codexArgs routes a Responses-API provider through a custom Codex provider, key only by env name', () => {
+  const l = require('./local-ai.cjs');
+  const args = l.codexArgs({ name: 'Evren', baseURL: 'https://example.test/v1', model: 'deepseek-v4.1-flash' });
+  assert.ok(args.includes('model_provider="dispatch_evren"'));
+  assert.ok(args.includes('model_providers.dispatch_evren.base_url="https://example.test/v1"'));
+  assert.ok(args.includes('model_providers.dispatch_evren.env_key="DISPATCH_PROVIDER_KEY"'));
+  assert.deepEqual(args.slice(-2), ['-m', 'deepseek-v4.1-flash']);
+  assert.equal(l.viaCodex({ api: 'responses' }), true);
+  assert.equal(l.viaCodex({ api: 'chat' }), false);
+});

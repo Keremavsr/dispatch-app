@@ -325,7 +325,8 @@ const visibilityFile = () => path.join(workspace, '.dispatch', 'boss-visible-tem
 const installedCache = new Map();
 function providerInstalled(provider) {
   if (demo) return true;
-  const command = provider === 'antigravity' ? 'agy' : provider === 'qoder' ? 'qodercli' : provider === 'local' || String(provider).startsWith('local:') ? 'opencode' : provider;
+  const localCfg = provider === 'local' || String(provider).startsWith('local:') ? localAI.read(String(provider).startsWith('local:') ? decodeURIComponent(String(provider).slice(6)) : undefined) : null;
+  const command = provider === 'antigravity' ? 'agy' : provider === 'qoder' ? 'qodercli' : localCfg ? (localAI.viaCodex(localCfg) ? 'codex' : 'opencode') : provider === 'local' || String(provider).startsWith('local:') ? 'opencode' : provider;
   const hit = installedCache.get(command); if (hit && Date.now() - hit.at < 60000) return hit.ok;
   let ok = true; try { resolveCommand(command); } catch { ok = false; }
   installedCache.set(command, { ok, at: Date.now() }); return ok;
@@ -622,19 +623,23 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   const provider = template.provider;
   const localProvider = provider === 'local' || provider.startsWith('local:');
   const localModel = provider.startsWith('local:') ? decodeURIComponent(provider.slice(6)) : template.model;
-  const command = provider === 'antigravity' ? 'agy' : provider === 'qoder' ? 'qodercli' : localProvider ? 'opencode' : provider;
   const localConfig = localProvider ? localAI.read(localModel) : null;
+  // API providers that speak the Responses API run on the Codex CLI with a custom provider; the rest on OpenCode.
+  // `cli` is the program that runs; `provider` stays local:<model> for everything the user sees (icon, name).
+  const viaCodex = localProvider && localAI.viaCodex(localConfig);
+  const cli = viaCodex ? 'codex' : provider;
+  const command = provider === 'antigravity' ? 'agy' : provider === 'qoder' ? 'qodercli' : viaCodex ? 'codex' : localProvider ? 'opencode' : provider;
   if (provider === 'local' && !localConfig) throw new Error('Configure Local AI in Providers first.');
   // Dispatch memory belongs to the boss alone; sub-agents get facts from the boss in their task.
   const mem = name === 'boss' ? memoryStore() : null;
-  const mcpConfig = mcp.configure(localProvider ? 'local' : provider, template, demo ? cmd => ({ file: cmd, args: [] }) : resolveCommand, localConfig ? localAI.envConfig(localConfig) : null, { memory: !!mem && mem.active().length > 0, servers: serverStore().list().some(s => s.access !== 'off'), connectors: connectorHub.forAgents(), agent: name, builtinEnv });
+  const mcpConfig = mcp.configure(viaCodex ? 'codex' : localProvider ? 'local' : provider, template, demo ? cmd => ({ file: cmd, args: [] }) : resolveCommand, localConfig && !viaCodex ? localAI.envConfig(localConfig) : null, { memory: !!mem && mem.active().length > 0, servers: serverStore().list().some(s => s.access !== 'off'), connectors: connectorHub.forAgents(), agent: name, builtinEnv });
   const memoryOn = mcpConfig.ids.includes('memory');
   const memoryText = memoryOn ? (mem.settings().autoInject ? mem.overview().text : '') + `\nDispatch memory is on (${mem.active().join(' + ')}${mem.settings().bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.${mem.settings().askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}` : '';
   const providerSettings = bossProviders();
   const providerInfo = [...providersLib.PROVIDERS.map(p => ({ id: p.id, name: p.name })), { id: 'local', name: 'Local AI' }].filter(p => providerEnabled(p.id)).map(p => { const settings = providerSettings[p.id] || {}; return `${p.name} (${p.id})${settings.plan && settings.plan !== 'unknown' ? ' · ' + settings.plan : ''}${settings.note ? ' · ' + settings.note : ''}`; }).join('\n');
   // Claude and Codex keep a transcript Dispatch can read, so their own replies go to the chat as written.
-  const openCode = provider === 'opencode' || localProvider;
-  const direct = !demo && (['claude', 'codex', 'antigravity'].includes(provider) || openCode);
+  const openCode = provider === 'opencode' || (localProvider && !viaCodex);
+  const direct = !demo && (['claude', 'codex', 'antigravity'].includes(cli) || openCode);
   const catalogue = bossVisibleTemplates().map(t => `${t.name}: ${t.description} (${t.provider}, ${t.model || 'default'}; Dispatch tools: ${mcp.selected(t).join(', ') || 'none'})`).join('\n');
   const allWorkflows = workflowsLib.list(workspace);
   const prompt = `${template.body || ''}${workflowsLib.promptFor(template, allWorkflows)}\nCode index (saves tokens): this workspace has a symbol index. Reading whole files and running broad searches costs many tokens, so look things up in the index first: to find a function, class, type or component, run dispatch index search <name>; it returns file paths and line numbers. Then read only those lines (offset/limit), not the whole file. If the command fails, finds nothing, or you need text that is not a symbol name, fall back to your usual way (grep, glob, reading files). The index may lag edits made in the last seconds, so check the lines you open.\nYou are ${name}. You report to ${name === 'boss' ? 'you (the user)' : enlistedBy && enlistedBy !== 'user' ? enlistedBy : 'boss'}. Squad: ${[...new Set([...operation.agents.map(a => a.name), ...rosterHint, name])].map(n => `${n} (${operation.agents.find(a => a.name === n)?.stopped ? 'stopped' : processes.has(n) || n === name ? 'running' : 'starting'})`).join(', ')}. ${direct
@@ -650,7 +655,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   const args = [...mcpConfig.args];
   // Auto-approve (template "Approvals: Auto", or dispatch spawn --auto-approve): the CLI runs commands without
   // stopping for a yes/no in a terminal nobody watches. Only for CLIs with a known flag.
-  if (!localProvider && autoApprove(template)) args.push(...(APPROVE_FLAGS[provider] || []));
+  if ((!localProvider || viaCodex) && autoApprove(template)) args.push(...(APPROVE_FLAGS[cli] || []));
   // Antigravity's terminal sandbox blocks writes into .dispatch (dispatch send fails with "access denied") and
   // localhost (Unreal/Blender MCP), so its reports never arrived. Session-only settings; the user's file is untouched.
   if (provider === 'antigravity' && !demo) {
@@ -699,13 +704,14 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   if (provider === 'copilot' && !demo && session) args.push('--session-id', session);
   // The shared Codex daemon may run in another workspace with a different
   // environment. Each Dispatch agent needs its own bus and identity.
-  if (provider === 'codex') args.push('--no-daemon');
+  if (cli === 'codex') args.push('--no-daemon');
   if (provider === 'antigravity' && resumeSession && !demo && session) args.push('--conversation', session);
   else if (provider === 'antigravity') resumeSession = false;
   if (openCode && direct && resumeSession && session) args.push('--session', session);
   else if (openCode) resumeSession = false;
-  if (provider === 'codex' && resumeSession && saved?.sessionId) args.push('resume', saved.sessionId);
-  if (localProvider) args.push('--model', `dispatch-local/${localConfig.model}`);
+  if (cli === 'codex' && resumeSession && saved?.sessionId) args.push('resume', saved.sessionId);
+  if (viaCodex) args.push(...localAI.codexArgs(localConfig));
+  else if (localProvider) args.push('--model', `dispatch-local/${localConfig.model}`);
   else if (template.model && template.model !== 'default') args.push(provider === 'codex' ? '-m' : '--model', template.model);
   // Reasoning effort, only for CLIs that take it and only for a level that CLI knows.
   const effort = !localProvider && template.effort && (providersLib.EFFORTS[provider] || []).includes(template.effort) ? template.effort : '';
@@ -744,8 +750,8 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   const resolved = demo ? null : resolveCommand(command);
   const accountEnv = account ? accountsLib.envFor(provider, account) : {};
   if (!demo && provider === 'antigravity') ensureBrowserDaemon(name);
-  const terminal = demo ? createDemoTerminal(name, workspace, bin()) : pty.spawn(resolved.file, [...resolved.args, ...args], { name: 'xterm-256color', cols: 100, rows: 30, cwd: workspace, env: { ...process.env, ...accountEnv, ...mcpConfig.env, ...geminiEnv, ...(memoryOn && provider === 'claude' && mem.settings().disableProviderMemory ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), ...(provider === 'claude' ? { CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' } : {}), DISPATCH_INDEX_INFO: codeIndexInfo || '', DISPATCH_AGENT: name, MYARMY_AGENT: name, ...browserEnv(name, provider), AGENT_BROWSER_MAX_OUTPUT: process.env.AGENT_BROWSER_MAX_OUTPUT || '16000', DISPATCH_HOME: path.join(workspace, '.dispatch'), MYARMY_HOME: path.join(workspace, '.dispatch'), PATH: `${path.dirname(bin())}${path.delimiter}${process.env.PATH}` } });
-  const agent = { terminal, queue: [], output: '', lastOutput: Date.now(), atPrompt: false, template, session, enlistedBy, command, args, prompt, tracksTurns: direct, accountId: account?.id || null, accountDir: account?.dir || null, startedAt: Date.now(), view: screenLib.create(100, 30, demo), ...(localProvider ? { localModel: localConfig.model } : {}) }; processes.set(name, agent);
+  const terminal = demo ? createDemoTerminal(name, workspace, bin()) : pty.spawn(resolved.file, [...resolved.args, ...args], { name: 'xterm-256color', cols: 100, rows: 30, cwd: workspace, env: { ...process.env, ...accountEnv, ...mcpConfig.env, ...geminiEnv, ...(memoryOn && provider === 'claude' && mem.settings().disableProviderMemory ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}), ...(provider === 'claude' ? { CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' } : {}), DISPATCH_INDEX_INFO: codeIndexInfo || '', DISPATCH_AGENT: name, MYARMY_AGENT: name, ...browserEnv(name, provider), ...(viaCodex ? { [localAI.PROVIDER_ENV]: localAI.apiKey(localConfig.model) || 'none' } : {}), AGENT_BROWSER_MAX_OUTPUT: process.env.AGENT_BROWSER_MAX_OUTPUT || '16000', DISPATCH_HOME: path.join(workspace, '.dispatch'), MYARMY_HOME: path.join(workspace, '.dispatch'), PATH: `${path.dirname(bin())}${path.delimiter}${process.env.PATH}` } });
+  const agent = { terminal, queue: [], output: '', lastOutput: Date.now(), atPrompt: false, template, session, enlistedBy, command, args, prompt, tracksTurns: direct, accountId: account?.id || null, accountDir: account?.dir || null, startedAt: Date.now(), view: screenLib.create(100, 30, demo), ...(localProvider ? { localModel: localConfig.model } : {}), engine: cli }; processes.set(name, agent);
   // Antigravity loads and signs in first: the chat says "Starting", not "Working".
   if (provider === 'antigravity' && !demo) { agent.starting = true; notify('starting', { name, on: true }); }
   // Transcript: live thinking, tool steps and interim text for the chat, the real turn state, and the reply itself.
@@ -778,7 +784,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       // turn without doing it (or the send fails). Codex does this a lot. The final reply is in the transcript: pass it
       // on to whoever is waiting, if nothing came. Codex marks every turn end (task_complete), even one with no text.
       const shown = direct && e.final && forYou;
-      if (!shown && agent.owes && (e.final || provider === 'codex')) {
+      if (!shown && agent.owes && (e.final || cli === 'codex')) {
         const owes = agent.owes, final = e.final || `${name} ended its turn without a reply or a report.`;
         setTimeout(() => {
           // Went on working (it was only waiting on a command): that text was not the end; the real one comes later.
@@ -794,7 +800,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   };
   // A new agy conversation has no id until its file appears; a resumed one (--conversation) goes on in its own file.
   const watchSession = (provider === 'antigravity' || openCode) && !resumeSession ? null : session;
-  if (!demo) agent.stopActivity = activity.watch({ provider, cwd: workspace, session: watchSession, name, accountDir: account?.dir, onUsage: u => setContext(name, agent, u, 'transcript'), onSession: id => { if (saved && (!saved.sessionId || provider === 'antigravity' || openCode)) { saved.sessionId = id; agent.session = id; saveOperation(); const chat = saved.chatId && readChat(name, saved.chatId); if (chat) { chat.sessionId = id; writeChat(name, chat); } } }, onEvent: e => {
+  if (!demo) agent.stopActivity = activity.watch({ provider: cli, cwd: workspace, session: watchSession, name, accountDir: account?.dir, onUsage: u => setContext(name, agent, u, 'transcript'), onSession: id => { if (saved && (!saved.sessionId || provider === 'antigravity' || openCode)) { saved.sessionId = id; agent.session = id; saveOperation(); const chat = saved.chatId && readChat(name, saved.chatId); if (chat) { chat.sessionId = id; writeChat(name, chat); } } }, onEvent: e => {
     if (processes.get(name) !== agent) return;
     agent.eventAt = Date.now();
     if (provider === 'antigravity') agyEvent(agent, e); else onTurn(e);
@@ -849,10 +855,10 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     // A choice the CLI wants that has one safe answer (Codex: keep the model when the limit is near).
     // Antigravity's redraws split words in the stream, so the bottom of its screen is read too (only the bottom: a
     // survey already answered may still stand higher up, and must not be answered again into the message box).
-    const nudge = nudgeAnswer(provider, agy ? agent.promptBuffer + '\n' + lines.slice(-10).join('\n') : agent.promptBuffer);
+    const nudge = nudgeAnswer(cli, agy ? agent.promptBuffer + '\n' + lines.slice(-10).join('\n') : agent.promptBuffer);
     if (nudge && Date.now() - (agent.nudgedAt || 0) > 5000) { agent.nudgedAt = Date.now(); setTimeout(() => { if (processes.get(name) !== agent) return; agent.promptBuffer = ''; try { terminal.write(nudge); } catch {} }, 700); }
     if (!agent.hadTurn && (agent.turnKnown || isWorking(name))) agent.hadTurn = true;
-    let detected = attentionFrom(agent.promptBuffer, { provider, hadTurn: agent.hadTurn });
+    let detected = attentionFrom(agent.promptBuffer, { provider: cli, hadTurn: agent.hadTurn });
     // What stands on the screen is the truth: for Antigravity always (its redraws never spell a menu out in one piece),
     // for the others when the stream missed it.
     if (agy) { if (['Trust folder', 'Approve command', 'Question', 'Plugin question'].includes(detected)) detected = null; if (menu && (menu !== 'Question' || agent.turn)) detected = menu; }
@@ -922,7 +928,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     if (entry) { entry.stopped = true; saveOperation(); notify('agent-action', { name, action: 'stop' }); }
     const lead = name === 'boss' ? null : agent.enlistedBy && !['you', 'user'].includes(agent.enlistedBy) && processes.has(agent.enlistedBy) ? agent.enlistedBy : 'boss';
     // Quit because it is not signed in (Antigravity does this): say exactly that, not just "exited".
-    if (!agent.signinTold && (attentionFrom(String(agent.output || '').slice(-8000), { provider, hadTurn: agent.hadTurn }) === 'Sign in' || (provider === 'antigravity' && /not logged into antigravity/i.test(String(agent.output || ''))))) { agent.signinTold = true; tellSignIn(name, agent, provider, true); return; }
+    if (!agent.signinTold && (attentionFrom(String(agent.output || '').slice(-8000), { provider: cli, hadTurn: agent.hadTurn }) === 'Sign in' || (provider === 'antigravity' && /not logged into antigravity/i.test(String(agent.output || ''))))) { agent.signinTold = true; tellSignIn(name, agent, provider, true); return; }
     // Nobody can be told (the boss itself died, or the boss is down too): show it to the user in the attention bar and chat.
     if (!lead || !processes.has(lead)) { exited.add(name); notify('attention', { name, reason: 'Exited' }); notify('message', recordMessage({ id: crypto.randomUUID(), from: 'dispatch', to: 'you', text: `${name} exited unexpectedly. Restart it from the bar at the top.`, kind: 'send', time: new Date().toISOString() })); }
     else if (lead !== name) void sendMessage(lead, `${name} exited unexpectedly. dispatch restart ${name} brings it back.`, 'dispatch').catch(() => {});
@@ -1033,7 +1039,7 @@ intervals.push(setInterval(() => {
     const quiet = Date.now() - since, tool = agent.toolsOpen > 0;
     if (quiet < (tool ? STALL_TOOL : STALL_THINKING) || (agent.stallToldAt || 0) > since) continue;
     agent.stallToldAt = Date.now(); taskBoard.stalled(name);
-    const provider = agent.template?.provider, nudge = !tool && !agent.stallNudged && ['claude', 'codex'].includes(provider);
+    const provider = agent.engine || agent.template?.provider, nudge = !tool && !agent.stallNudged && ['claude', 'codex'].includes(provider);
     const note = `${name} looks stuck: it shows as working, but nothing has changed in its terminal or transcript for ${Math.round(quiet / 60000)} min${tool ? ' (a command is still running)' : ''}.${nudge ? ' Dispatch pressed Esc and sent "continue" to it.' : ` Check its terminal; Esc then "continue" usually gets it going.`}`;
     if (nudge) nudgeStalled(agent);
     const lead = name === 'boss' ? null : agent.enlistedBy && processes.has(agent.enlistedBy) ? agent.enlistedBy : processes.has('boss') ? 'boss' : null;
@@ -1806,7 +1812,7 @@ ipcMain.handle('side:choose', (_e, choice) => sideChat.choose(choice || {}));
 ipcMain.handle('local-ai:get', () => localAI.read());
 ipcMain.handle('local-ai:list', () => localAI.list());
 ipcMain.handle('local-ai:remove', (_e, model) => { const result = localAI.remove(model); notify('templates-changed', null); notify('local-ai-changed', result[0] || null); return result; });
-ipcMain.handle('local-ai:save', (_e, config) => { const saved = localAI.save(config); notify('templates-changed', null); notify('local-ai-changed', saved); return saved; });
+ipcMain.handle('local-ai:save', async (_e, config) => { const api = await localAI.probeResponses(config) ? 'responses' : 'chat'; const saved = localAI.save({ ...config, api, probed: true }); notify('templates-changed', null); notify('local-ai-changed', saved); return saved; });
 ipcMain.handle('local-ai:choose-icon', async () => {
   const result = await dialog.showOpenDialog(win, { title: 'Choose local AI icon', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'ico', 'webp'] }] });
   if (result.canceled || !result.filePaths.length) return null;
@@ -1833,7 +1839,7 @@ const usageAccountOpts = id => {
   return acc ? { env: accountsLib.envFor(id, acc), accountDir: acc.dir, account: acc, accountId: acc.id } : {};
 };
 function checkProvider(id) { const hit = providerChecks.get(id); if (hit && Date.now() - hit.at < 60000) return hit.value; const value = Promise.resolve(providersLib.check(resolveCommand, id, providerAccountOpts(id))); providerChecks.set(id, { at: Date.now(), value }); value.catch(() => providerChecks.delete(id)); return value; }
-ipcMain.handle('providers:check', async (_e, id) => { if (id !== 'local' && !id.startsWith('local:')) return checkProvider(id); const config = localAI.read(id.startsWith('local:') ? decodeURIComponent(id.slice(6)) : undefined); let installed = true; try { resolveCommand('opencode'); } catch { installed = false; } const status = config && installed ? await localAI.check(config) : null; return { id, name: (config && localAI.label(config.model)) || config?.name || 'Custom AI', installed, auth: status?.ok && status.matches ? 'signed-in' : 'error', detail: !installed ? 'OpenCode is required.' : !config ? 'Configure a custom AI provider in Providers.' : !status.ok ? status.error || 'Server is offline.' : !status.matches ? 'Configured model was not found on the server.' : config.baseURL, models: config ? [config.model] : [] }; });
+ipcMain.handle('providers:check', async (_e, id) => { if (id !== 'local' && !id.startsWith('local:')) return checkProvider(id); const config = localAI.read(id.startsWith('local:') ? decodeURIComponent(id.slice(6)) : undefined); const cliName = config && localAI.viaCodex(config) ? 'codex' : 'opencode'; let installed = true; try { resolveCommand(cliName); } catch { installed = false; } const status = config && installed ? await localAI.check(config) : null; return { id, name: (config && localAI.label(config.model)) || config?.name || 'Custom AI', installed, auth: status?.ok && status.matches ? 'signed-in' : 'error', detail: !installed ? (cliName === 'codex' ? 'The Codex CLI is required.' : 'OpenCode is required.') : !config ? 'Configure a custom AI provider in Providers.' : !status.ok ? status.error || 'Server is offline.' : !status.matches ? 'Configured model was not found on the server.' : config.baseURL, models: config ? [config.model] : [] }; });
 ipcMain.handle('providers:update-info', (_e, id, version) => providersLib.updateInfo(id, version));
 ipcMain.handle('providers:models', (_e, id) => providersLib.refreshModels(resolveCommand, id, undefined, providerAccountOpts(id)));
 ipcMain.handle('providers:action', (_e, id, kind) => {
@@ -1953,6 +1959,8 @@ const vpnsLib = require('./vpns.cjs');
 const { safeStorage } = require('electron');
 const serverVault = { seal: text => { if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot store passwords securely'); return safeStorage.encryptString(text).toString('base64'); }, open: s => safeStorage.decryptString(Buffer.from(s, 'base64')) };
 localAI.setVault(serverVault);
+// Providers saved before the Codex route existed: find out once, in the background, which speak the Responses API.
+setTimeout(() => { localAI.redetect().then(changed => { if (changed) { notify('templates-changed', null); notify('local-ai-changed', null); } }).catch(() => {}); }, 5000);
 const serverStore = () => serversLib.create(path.join(globalDir(), 'servers.json'), serverVault);
 const vpnStore = () => vpnsLib.create(path.join(globalDir(), 'vpns.json'), serverVault, { dataDir: globalDir() });
 const serverPassword = id => { const st = serverStore(), s = st.get(id); return s ? st.secrets(s) : ''; };
@@ -2263,7 +2271,7 @@ ipcMain.handle('files:act', async (_e, action, rels) => {
 });
 // Claude's screen has a footer under its prompt, so "at prompt" guessing fails there: trust its transcript instead.
 ipcMain.handle('agent:working', (_e, name) => isWorking(name));
-function isWorking(name) { const a = processes.get(name); if (!a) return false; if (a.submitting || a.inFlight) return true; const p = a.template?.provider; if (p === 'claude') return !!a.turn; if (p === 'codex') return !!a.codexStateKnown && !a.atPrompt;
+function isWorking(name) { const a = processes.get(name); if (!a) return false; if (a.submitting || a.inFlight) return true; const p = a.engine || a.template?.provider; if (p === 'claude') return !!a.turn; if (p === 'codex') return !!a.codexStateKnown && !a.atPrompt;
   // Antigravity: its transcript says when a turn starts and ends; the prompt-character guess stays on after it finishes.
   // Stopped with Esc, nothing ends the turn in the transcript: back at the prompt and quiet for 20 s means done.
   // Its spinner (braille dots: "Running command", "Thought for 8m") on screen in the last 3 s also means working: long
