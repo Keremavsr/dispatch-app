@@ -3,8 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 test('project tabs: a background project keeps its agents running', async () => {
- const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-tabs-a-'));
- const second = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-tabs-b-'));
+ const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-tabs-a-')));
+ const second = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-tabs-b-')));
  const app = await electron.launch({ args: [path.resolve('electron/main.cjs'), '--demo'], cwd: workspace, env: { ...process.env, HOME: workspace, DISPATCH_TEST_HOME: workspace, DISPATCH_HOME: workspace } });
  try {
   const page = await app.firstWindow();

@@ -5,6 +5,7 @@ import { ask } from "../components/ask";
 type Tab = { id: number; name: string; path: string; active: boolean; running?: number; needs?: number; working?: number };
 type State = { max: number; from: number | null; telegram: number | null; tabs: Tab[] };
 const api = () => (window as any).army.tabs;
+const NEEDS_HOLD = 1500;
 
 /** Project tabs in the top bar. Every tab is a project whose agents keep working while another tab is in front. */
 // remoteWorkspace: connected to another computer, the folder open there (the tab list itself is this computer's)
@@ -15,6 +16,19 @@ export function ProjectTabs({ recent, onError, remoteWorkspace = "" }: { recent:
   const strip = useRef<HTMLDivElement>(null);
   const glider = useRef<HTMLSpanElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  // "Needs you" shows only once it has lasted a moment: a menu the CLI answers itself (a trusted folder, an auto-approved
+  // command) or an agent restarting flashed the dot yellow between two spinner turns.
+  const needsSince = useRef(new Map<number, number>());
+  const [, recheck] = useState(0);
+  useEffect(() => {
+    const now = Date.now(), seen = needsSince.current;
+    for (const t of state?.tabs || []) { if (t.needs) { if (!seen.has(t.id)) seen.set(t.id, now); } else seen.delete(t.id); }
+    for (const id of [...seen.keys()]) if (!state?.tabs.some(t => t.id === id)) seen.delete(id);
+    const wait = Math.min(...[...seen.values()].map(at => at + NEEDS_HOLD - now).filter(ms => ms > 0));
+    if (!Number.isFinite(wait)) return;
+    const timer = setTimeout(() => recheck(n => n + 1), wait + 20);
+    return () => clearTimeout(timer);
+  }, [state]);
   useEffect(() => {
     if (!api()) return;
     api().list().then(setState).catch(() => {});
@@ -65,8 +79,9 @@ export function ProjectTabs({ recent, onError, remoteWorkspace = "" }: { recent:
       <div className="ptab-strip" ref={strip} role="tablist" aria-label="Projects">
         <span className="ptab-glider" ref={glider} aria-hidden="true" />
         {open.map(t => {
-          const tone = t.needs ? "needs" : t.working ? "working" : t.running ? "running" : "idle";
-          const label = t.needs ? `${t.needs} need you` : t.working ? `${t.working} working` : t.running ? `${t.running} running` : "No agents running";
+          const needs = !!t.needs && Date.now() - (needsSince.current.get(t.id) ?? Date.now()) >= NEEDS_HOLD;
+          const tone = needs ? "needs" : t.working ? "working" : t.running ? "running" : "idle";
+          const label = needs ? `${t.needs} need you` : t.working ? `${t.working} working` : t.running ? `${t.running} running` : "No agents running";
           return (
             <div key={t.id} className={"ptab" + (t.active ? " active" : "")} title={`${(t.active && remoteName ? remoteWorkspace : t.path) || t.name} · ${label}`}
               onMouseDown={e => { if (e.button === 1 && open.length > 1) { e.preventDefault(); void closeTab(t); } }}>
