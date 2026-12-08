@@ -466,4 +466,4 @@ function readSteps({ provider, cwd, session, accountDir, limit = 120 }) {
   return out.slice(-Math.max(1, limit));
 }
 
-module.exports = { watch, readSteps, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys };
+module.exports = { watch, readSteps, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys, newCodexFile };

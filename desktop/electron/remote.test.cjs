@@ -15,8 +15,8 @@ function fakeElectron() {
   const electron = { powerSaveBlocker: { start: () => 1, stop: () => {} }, app: { getLoginItemSettings: () => ({ openAtLogin: false }), setLoginItemSettings: () => {} } };
   return { ipcMain, dialog, win, electron, handles, ons, sent };
 }
-const req = (port, method, p, body) => new Promise((resolve, reject) => {
-  const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { 'Content-Type': 'text/plain' } }, res => { const c = []; res.on('data', d => c.push(d)); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(c).toString() || '{}') })); });
+const req = (port, method, p, body, headers = {}) => new Promise((resolve, reject) => {
+  const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { 'Content-Type': 'text/plain', ...headers } }, res => { const c = []; res.on('data', d => c.push(d)); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(c).toString() || '{}') })); });
   r.on('error', reject); if (body) r.write(JSON.stringify(body)); r.end();
 });
 
@@ -37,6 +37,8 @@ test('remote: invoke, send, events, binary and dialog bridge over HTTP', async (
   const q = `?token=${token}&client=c1`;
   try {
     assert.equal((await req(7491, 'GET', '/ping?token=bad')).status, 401);
+    assert.equal((await req(7491, 'GET', '/ping' + q, null, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await req(7491, 'GET', '/ping' + q, null, { Origin: 'null' })).status, 200);
     assert.equal((await req(7491, 'GET', '/ping' + q)).json.ok, true);
     const echo = await req(7491, 'POST', '/invoke' + q, { channel: 'echo', args: ['hi', { __bin: Buffer.from('abc').toString('base64'), t: 'ab' }] });
     assert.deepEqual(echo.json.value, { a: 'hi', size: 3, isAb: true });

@@ -170,3 +170,28 @@ test('tokens are renewed ahead of time without any agent, and a wrongly expired 
   const n = r.st.refreshes; await hub.keepAlive(); assert.equal(r.st.refreshes, n + 1);
   hub.close(); hub2.close();
 });
+
+test('OAuth /callback page escapes error_description', async () => {
+  const f = fakeServer(); await f.ready;
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'conn-xss-')), 'connectors.json');
+  let fetchP = Promise.resolve('');
+  const hub = create({
+    file, vault,
+    open: url => {
+      const u = new URL(url);
+      const redir = new URL(u.searchParams.get('redirect_uri'));
+      redir.searchParams.set('error', 'access_denied');
+      redir.searchParams.set('error_description', '<script>alert(1)</script>');
+      fetchP = fetch(redir.toString()).then(r => r.text()).catch(() => '');
+    },
+  });
+  try {
+    await hub.ready;
+    await assert.rejects(() => hub.connect({ name: 'Fake', url: f.base() + '/mcp' }), /<script>alert\(1\)<\/script>/);
+    const callbackHtml = await fetchP;
+    assert.ok(callbackHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!callbackHtml.includes('<script>alert(1)</script>'));
+  } finally {
+    hub.close(); f.srv.close();
+  }
+});

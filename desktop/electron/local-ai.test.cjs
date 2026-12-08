@@ -39,3 +39,39 @@ test('codexArgs routes a Responses-API provider through a custom Codex provider,
   assert.equal(l.viaCodex({ api: 'responses' }), true);
   assert.equal(l.viaCodex({ api: 'chat' }), false);
 });
+
+test('probeResponses, detectApi, and redetect against stub HTTP server', async () => {
+  const http = require('node:http');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-probe-'));
+  const before = process.env.DISPATCH_HOME; process.env.DISPATCH_HOME = dir;
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/resp/v1/responses' && req.method === 'POST') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{}'); }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const api = require('./local-ai.cjs');
+    api.setVault({ seal: t => 'S:' + t, open: s => s.slice(2) });
+    assert.equal(await api.probeResponses({ baseURL: base + '/resp/v1', model: 'm1' }), true);
+    assert.equal(await api.probeResponses({ baseURL: base + '/chat/v1', model: 'm1' }), false);
+    assert.equal(await api.detectApi({ baseURL: base + '/resp/v1', model: 'm1' }), 'responses');
+    assert.equal(await api.detectApi({ baseURL: base + '/chat/v1', model: 'm1' }), 'chat');
+    assert.equal(await api.detectApi({ baseURL: base + '/chat/v1', model: 'm1', api: 'responses' }), 'responses');
+    const root = path.join(dir, '.dispatch'); fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, 'local-ai.json'), JSON.stringify([
+      { model: 'm1', name: 'Resp', baseURL: base + '/resp/v1', api: 'chat', key: 'S:tok1' },
+      { model: 'm2', name: 'Chat', baseURL: base + '/chat/v1', api: 'chat', key: 'S:tok2' },
+    ]));
+    assert.equal(await api.redetect(), true);
+    assert.equal(api.read('m1').api, 'responses');
+    assert.equal(api.read('m1').probed, true);
+    assert.equal(api.read('m2').api, 'chat');
+    assert.equal(api.read('m2').probed, true);
+    assert.equal(await api.redetect(), false);
+  } finally {
+    srv.close();
+    if (before === undefined) delete process.env.DISPATCH_HOME; else process.env.DISPATCH_HOME = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -28,6 +28,17 @@ test('schedules: boss sets one, plain agents cannot, the title bar shows it; age
 
     const trigger = page.getByRole('button', { name: /1 schedules?/ });
     await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveClass(/\bon\b/);
+    await trigger.click();
+    await expect(page.getByRole('button', { name: 'Edit' })).toBeVisible();
+    await expect(page.getByText('The user wants one short video every morning')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Edit' }).click();
+    await expect(page.getByRole('button', { name: 'Save' })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('button', { name: 'Edit' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await trigger.hover();
     await expect(page.locator('.sched-pop').getByText('Daily video')).toBeVisible();
     await expect(page.locator('.sched-pop').getByText(/Next .*boss/)).toBeVisible();

@@ -64,6 +64,6 @@ function read(buf, { maxEntries = 5000, maxBytes = 300 * 1024 * 1024 } = {}) {
   }
   return out;
 }
-const safeName = n => n && !n.startsWith('/') && !/^[A-Za-z]:/.test(n) && !n.split('/').some(s => s === '..' || s === '') && !/[\x00-\x1f<>:"|?*]/.test(n);
+const safeName = n => n && !/^[/\\]/.test(n) && !/^[A-Za-z]:/.test(n) && !n.split(/[/\\]/).some(s => s === '..' || s === '') && !/[\x00-\x1f<>:"|?*]/.test(n);
 
 module.exports = { write, read, crc32, safeName };

@@ -281,3 +281,10 @@ test('custom tools inside a repo travel with it: portable ones come back with th
   // repo not here yet: waiting
   assert.strictEqual(move.repoToolsState({ globalDir: path.join(root, 'nobody'), tools: file.tools }).find(t => t.id === 'social').status, 'waiting');
 });
+
+test('decrypt rejects a short GCM tag', () => {
+  const { encrypt, decrypt } = move._test;
+  const { data, info } = encrypt(Buffer.from('secret-payload'), 'pw');
+  const shortTag = Buffer.from(info.tag, 'base64').subarray(0, 8).toString('base64');
+  assert.throws(() => decrypt(data, { ...info, tag: shortTag }, 'pw'), /Wrong password/);
+});

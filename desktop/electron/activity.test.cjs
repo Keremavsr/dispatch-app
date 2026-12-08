@@ -143,3 +143,28 @@ test('context usage from claude and codex lines, and numbers out of protobuf', (
   // 1 { 4 { 2: 300 } }
   assert.strictEqual(pbNumber(Buffer.from([0x0a, 5, 0x22, 3, 0x10, 0xac, 0x02]), [1, 4, 2]), 300);
 });
+
+test('codex: newCodexFile and watch find and parse a rollout whose session_meta exceeds 64 KB', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { newCodexFile, watch } = require('./activity.cjs');
+  const accountDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-codex-meta-'));
+  const cwd = path.join(accountDir, 'proj'); fs.mkdirSync(cwd, { recursive: true });
+  try {
+    const now = new Date();
+    const dayDir = path.join(accountDir, 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'));
+    fs.mkdirSync(dayDir, { recursive: true });
+    const file = path.join(dayDir, 'rollout-2026-12-09T00-00-00-bigmeta.jsonl');
+    const pad = 'x'.repeat(70 * 1024);
+    const meta = JSON.stringify({ type: 'session_meta', payload: { id: 'sess-big-meta', cwd, instructions: pad } });
+    const msg = JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'Parsed after big meta.' } });
+    fs.writeFileSync(file, meta + '\n' + msg + '\n');
+    const hit = newCodexFile(cwd, Date.now() - 1000, accountDir);
+    assert.deepStrictEqual(hit, { file, id: 'sess-big-meta' });
+    const lines = fs.readFileSync(hit.file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.strictEqual(parseCodex(lines[1]).final, 'Parsed after big meta.');
+  } finally {
+    fs.rmSync(accountDir, { recursive: true, force: true });
+  }
+});
