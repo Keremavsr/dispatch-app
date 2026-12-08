@@ -5,6 +5,7 @@ export const providers = [
   "antigravity",
   "opencode",
   "qoder",
+  "copilot",
   "local",
 ];
 export const labels: Record<string, string> = {
@@ -14,6 +15,7 @@ export const labels: Record<string, string> = {
   opencode: "OpenCode",
   qoder: "Qoder",
   gemini: "Gemini CLI",
+  copilot: "GitHub Copilot",
   local: "Local AI",
 };
 export const demoMessages: Message[] = [

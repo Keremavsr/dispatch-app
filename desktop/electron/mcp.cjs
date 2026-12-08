@@ -2,7 +2,7 @@
 const path = require('path');
 // builtin: an MCP server shipped with Dispatch, run with Electron's own Node (no PATH lookup).
 const PRESETS = Object.freeze({ rustxng: { name: 'RustXNG', command: 'rustxng', args: ['mcp'] }, ddgs: { name: 'DDGS', command: 'ddgs', args: ['mcp'] }, comfyui: { name: 'ComfyUI', builtin: path.join(__dirname, 'mcp-comfy.cjs'), args: [] }, voicestudio: { name: 'VoiceStudio', builtin: path.join(__dirname, 'mcp-voice.cjs'), args: [] }, memory: { name: 'Memory', builtin: path.join(__dirname, 'mcp-memory.cjs'), args: [], bossOnly: true }, unreal: { name: 'Unreal', remote: true }, blender: { name: 'Blender', builtin: path.join(__dirname, 'mcp-blender.cjs'), args: [] }, servers: { name: 'Servers', builtin: path.join(__dirname, 'mcp-servers.cjs'), args: [], auto: true } });
-const SUPPORTED = ['claude', 'codex', 'opencode', 'local', 'antigravity', 'gemini'];
+const SUPPORTED = ['claude', 'codex', 'opencode', 'local', 'antigravity', 'gemini', 'copilot'];
 let builtinEnv = () => ({});
 function setBuiltinEnv(fn) { builtinEnv = fn; }
 // remote: an HTTP MCP server Dispatch does not start (Unreal's runs inside the editor).
@@ -50,6 +50,9 @@ function configure(provider, template, resolve, localConfig, options = {}) {
   }
   const antigravityConfig = provider === 'antigravity' && hasServers ? { mcpServers: Object.fromEntries(Object.entries(servers).map(([id, s]) => [id, s.url ? { url: s.url } : s])) } : null;
   const geminiConfig = provider === 'gemini' && hasServers ? { mcpServers: Object.fromEntries(Object.entries(servers).map(([id, s]) => [id, s.url ? { httpUrl: s.url } : s])) } : null;
-  return { args, env: Object.keys(config).length ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) } : {}, ids, connected, antigravityConfig, geminiConfig };
+  // Copilot CLI (copilot help mcp): a top-level mcpServers object; local servers take type local + command/args/env, remote ones type http + url.
+  // Written to a file by the engine and passed as --additional-mcp-config @file, so the user's ~/.copilot/mcp-config.json stays untouched.
+  const copilotConfig = provider === 'copilot' && hasServers ? { mcpServers: Object.fromEntries(Object.entries(servers).map(([id, s]) => [id, s.url ? { type: 'http', url: s.url } : { type: 'local', ...s }])) } : null;
+  return { args, env: Object.keys(config).length ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) } : {}, ids, connected, antigravityConfig, geminiConfig, copilotConfig };
 }
 module.exports = { PRESETS, selected, configure, setBuiltinEnv, setRemoteUrl };

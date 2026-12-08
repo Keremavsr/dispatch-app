@@ -70,7 +70,7 @@ function chatPath(name, id) { return path.join(operationsDir(), operation.id, 'c
 function readChat(name, id) { try { return JSON.parse(fs.readFileSync(chatPath(name, id), 'utf8')); } catch { return null; } }
 function writeChat(name, chat) { const file = chatPath(name, chat.id); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(chat, null, 2)); }
 function chats(name) { try { return fs.readdirSync(path.dirname(chatPath(name, '_'))).filter(f => f.endsWith('.json')).map(f => readChat(name, f.slice(0, -5))).filter(Boolean).sort((a,b) => b.created.localeCompare(a.created)); } catch { return []; } }
-function createChat(saved) { const chat = { id: crypto.randomUUID(), title: 'New chat', sessionId: demo || saved.provider === 'claude' ? crypto.randomUUID() : null, created: new Date().toISOString(), messages: [] }; writeChat(saved.name, chat); saved.chatId = chat.id; saved.sessionId = chat.sessionId; saveOperation(); return chat; }
+function createChat(saved) { const chat = { id: crypto.randomUUID(), title: 'New chat', sessionId: demo || saved.provider === 'claude' || saved.provider === 'copilot' ? crypto.randomUUID() : null, created: new Date().toISOString(), messages: [] }; writeChat(saved.name, chat); saved.chatId = chat.id; saved.sessionId = chat.sessionId; saveOperation(); return chat; }
 function recordMessage(msg) { noteSent(msg); const sender = processes.get(msg.from); if (sender && msg.to !== 'orchestrator') sender.owes = null; if (!operation) return msg; const refs = {}; for (const name of new Set([msg.from, msg.to])) { const saved = operation.agents.find(a => a.name === name); if (!saved?.chatId) continue; const chat = readChat(name, saved.chatId); if (!chat) continue; refs[name] = chat.id; if (!chat.messages.some(m => m.id === msg.id)) { chat.messages.push(msg); if (chat.title === 'New chat') chat.title = msg.text.slice(0, 80); writeChat(name, chat); } } return { ...msg, chats: refs }; }
 // A message Dispatch itself adds to the conversation (an agent's own reply, a notice). It goes into the log too,
 // so it is still there when the operation is resumed.
@@ -82,7 +82,7 @@ function emitMessage({ from, to, text }) {
 }
 // Agents about to start in the same batch (a team, a reset), so the first ones already know who else is on board.
 let rosterHint = [];
-function switchChat(name, id) { const saved = operation?.agents.find(a => a.name === name); if (!saved) throw new Error('Agent not found'); if (name !== 'boss' && id) throw new Error('Only Boss chats can be resumed'); const target = id ? readChat(name, id) : null; if (id && !target) throw new Error('Chat not found'); if (target && !demo && (!target.sessionId || !(['claude','codex','antigravity','opencode','local'].includes(saved.provider) || String(saved.provider).startsWith('local:')))) throw new Error(`Cannot resume this ${saved.provider} chat: provider session ID or resume support is unavailable.`); const old = processes.get(name); const queued = old ? [...(old.inFlight ? [old.inFlight] : []), ...old.queue] : []; if (old) { clearTimeout(old.timer); setAttention(name, old, null); processes.delete(name); old.terminal.kill(); } const chat = target || createChat(saved); if (name !== 'boss') { for (const previous of chats(name)) if (previous.id !== chat.id) fs.unlinkSync(chatPath(name, previous.id)); } saved.chatId = chat.id; saved.sessionId = chat.sessionId; saved.stopped = false; saveOperation(); const agent = startAgent(name, saved.template, saved.enlistedBy, saved, !!target); for (const item of queued) if (!agent.queue.some(x => x.file === item.file)) agent.queue.push(item); agent.queue = agent.queue.map(item => ({ ...item, previous: true })); return chat; }
+function switchChat(name, id) { const saved = operation?.agents.find(a => a.name === name); if (!saved) throw new Error('Agent not found'); if (name !== 'boss' && id) throw new Error('Only Boss chats can be resumed'); const target = id ? readChat(name, id) : null; if (id && !target) throw new Error('Chat not found'); if (target && !demo && (!target.sessionId || !(['claude','codex','antigravity','opencode','local','copilot'].includes(saved.provider) || String(saved.provider).startsWith('local:')))) throw new Error(`Cannot resume this ${saved.provider} chat: provider session ID or resume support is unavailable.`); const old = processes.get(name); const queued = old ? [...(old.inFlight ? [old.inFlight] : []), ...old.queue] : []; if (old) { clearTimeout(old.timer); setAttention(name, old, null); processes.delete(name); old.terminal.kill(); } const chat = target || createChat(saved); if (name !== 'boss') { for (const previous of chats(name)) if (previous.id !== chat.id) fs.unlinkSync(chatPath(name, previous.id)); } saved.chatId = chat.id; saved.sessionId = chat.sessionId; saved.stopped = false; saveOperation(); const agent = startAgent(name, saved.template, saved.enlistedBy, saved, !!target); for (const item of queued) if (!agent.queue.some(x => x.file === item.file)) agent.queue.push(item); agent.queue = agent.queue.map(item => ({ ...item, previous: true })); return chat; }
 const processes = new Map();
 const pendingAsks = new Set();
 const trustFile = () => path.join(workspace, '.dispatch', 'trust.json');
@@ -685,6 +685,17 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       }
     } catch {}
   }
+  // Copilot CLI: Dispatch MCP servers for this session only, from a file (--additional-mcp-config @file; copilot help mcp).
+  // A JSON string on the command line would go through cmd.exe (the npm copilot.cmd shim) and lose its quotes.
+  if (provider === 'copilot' && !demo) {
+    const copilotFile = path.join(workspace, '.dispatch', `copilot-mcp-${name}.json`);
+    try {
+      if (mcpConfig.copilotConfig) { fs.mkdirSync(path.dirname(copilotFile), { recursive: true }); fs.writeFileSync(copilotFile, JSON.stringify(mcpConfig.copilotConfig)); args.push('--additional-mcp-config', '@' + copilotFile); }
+      else fs.rmSync(copilotFile, { force: true });
+    } catch {}
+  }
+  // Copilot's --session-id sets the UUID of a new session and resumes that session when it exists already (copilot --help).
+  if (provider === 'copilot' && !demo && session) args.push('--session-id', session);
   // The shared Codex daemon may run in another workspace with a different
   // environment. Each Dispatch agent needs its own bus and identity.
   if (provider === 'codex') args.push('--no-daemon');
@@ -699,7 +710,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   const effort = !localProvider && template.effort && (providersLib.EFFORTS[provider] || []).includes(template.effort) ? template.effort : '';
   if (effort) {
     if (provider === 'codex') args.push('-c', `model_reasoning_effort=${effort}`);
-    else if (provider === 'qoder') args.push('--reasoning-effort', effort);
+    else if (provider === 'qoder' || provider === 'copilot') args.push('--reasoning-effort', effort);
     else args.push('--effort', effort);
   }
   // Permission / approval mode. '' means the CLI's own setting. Codex takes a sandbox mode or an approval policy.
@@ -711,6 +722,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       else args.push('-s', permission);
     } else if (provider === 'claude') args.push('--permission-mode', permission);
     else if (provider === 'antigravity') { if (permission === 'bypass') args.push('--dangerously-skip-permissions'); else args.push('--mode', permission); }
+    else if (provider === 'copilot') { if (permission === 'bypass') args.push('--allow-all'); else args.push('--mode', permission); }
   }
   if (provider === 'claude' && !args.includes('--dangerously-skip-permissions') && !args.includes('--allow-dangerously-skip-permissions')) {
     args.push('--allow-dangerously-skip-permissions');
@@ -922,8 +934,8 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       // answered it and started working by itself on every start and resume, with nobody asking.
       // A resumed Antigravity conversation already has it, unless it changed since (squad, plugins, settings).
       const hash = crypto.createHash('sha1').update(prompt).digest('hex').slice(0, 12);
-      agent.setup = (provider === 'antigravity' || openCode) && resumeSession && saved?.setupHash === hash ? null : prompt.replace(/\n/g, ' ');
-      if (saved && (provider === 'antigravity' || openCode) && saved.setupHash !== hash) { saved.setupHash = hash; saveOperation(); }
+      agent.setup = (provider === 'antigravity' || provider === 'copilot' || openCode) && resumeSession && saved?.setupHash === hash ? null : prompt.replace(/\n/g, ' ');
+      if (saved && (provider === 'antigravity' || provider === 'copilot' || openCode) && saved.setupHash !== hash) { saved.setupHash = hash; saveOperation(); }
       agent.ready = true; if (agent.queue.length) deliver(agent);
     } else { agent.ready = true; if (agent.queue.length) deliver(agent); }
   };
@@ -1040,7 +1052,7 @@ intervals.push(setInterval(() => {
     else emitMessage({ from: 'dispatch', to: 'you', text: note });
   }
 }, 20000));
-const APPROVE_FLAGS ={ claude: ['--dangerously-skip-permissions'], codex: ['--dangerously-bypass-approvals-and-sandbox'], antigravity: ['--dangerously-skip-permissions'], gemini: ['--yolo'] };
+const APPROVE_FLAGS ={ claude: ['--dangerously-skip-permissions'], codex: ['--dangerously-bypass-approvals-and-sandbox'], antigravity: ['--dangerously-skip-permissions'], gemini: ['--yolo'], copilot: ['--allow-all'] };
 const autoApprove = t => String(t?.extra?.dispatch_approve || '').toLowerCase() === 'auto';
 // An agent's CLI is not signed in. The user must sign in once (Providers > Sign in); the boss/lead should not wait for it.
 function tellSignIn(name, agent, provider, quit) {
@@ -1118,7 +1130,7 @@ ipcMain.handle('operations:resume', async (_e, id) => {
     await new Promise(r => setImmediate(r));
   }
   saveOperation();
-  return { operation: op, messages, notes: [...failed, ...op.agents.filter(a => !a.stopped && a.provider !== 'claude' && !(a.provider === 'codex' && a.sessionId) && !['--conversation', '--session'].some(f => processes.get(a.name)?.args?.includes(f))).map(a => ({ name: a.name, text: `${a.name}: started a fresh ${a.provider} session; prior conversation is shown in chat.` }))] };
+  return { operation: op, messages, notes: [...failed, ...op.agents.filter(a => !a.stopped && a.provider !== 'claude' && !(a.provider === 'codex' && a.sessionId) && !['--conversation', '--session', '--session-id'].some(f => processes.get(a.name)?.args?.includes(f))).map(a => ({ name: a.name, text: `${a.name}: started a fresh ${a.provider} session; prior conversation is shown in chat.` }))] };
 });
 // Dispatch Mobile: the boss conversation of this operation, newest last.
 ipcMain.handle('chat:recent', (_e, limit = 80) => operation ? history(operation).filter(m => (m.from === 'boss' && m.to === 'you') || (['you', 'user'].includes(m.from) && m.to === 'boss')).slice(-Math.max(1, Math.min(500, Number(limit) || 80))) : []);
@@ -2325,7 +2337,7 @@ ipcMain.handle('agent:set-effort', (_e, name, effort) => {
 function keepsChat(name, saved) {
   const p = saved.template.provider, agent = processes.get(name);
   if (demo || (agent && !agent.hadTurn && !agent.turn && !agent.deliveredAt && !agent.args?.includes('--conversation'))) return true;
-  if (p === 'claude' || p === 'codex' || p === 'antigravity') return !!saved.sessionId;
+  if (p === 'claude' || p === 'codex' || p === 'antigravity' || p === 'copilot') return !!saved.sessionId;
   if (p === 'opencode' || p === 'local' || p.startsWith('local:')) return !!saved.sessionId;
   return false;
 }

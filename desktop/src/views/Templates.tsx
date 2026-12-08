@@ -16,12 +16,12 @@ type Tpl = {
   provider: string; model: string; effort?: string; permission?: string; body: string; extra?: Record<string, string>;
 };
 const api = () => (window as any).army.templates;
-const PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "local"];
+const PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot", "local"];
 const SCOPE_LABEL: Record<string, string> = { project: "Project", global: "Global", claude: "Claude Code", "built-in": "Built-in" };
 const PERMISSION_LABEL: Record<string, string> = {
   acceptEdits: "Accept edits", bypassPermissions: "Bypass permissions", plan: "Plan only",
   "read-only": "Sandbox: read-only", "workspace-write": "Sandbox: workspace write", "danger-full-access": "Sandbox: full access", never: "Never ask for approval", bypass: "Bypass approvals and sandbox",
-  "accept-edits": "Accept edits", auto: "Auto",
+  "accept-edits": "Accept edits", auto: "Auto", autopilot: "Autopilot",
 };
 const blank = (): Tpl => ({ scope: "project", name: "", description: "", provider: "claude", model: "claude-opus-5-5", body: "You are a focused specialist. Report back with dispatch send when you finish." });
 

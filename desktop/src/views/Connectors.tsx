@@ -152,7 +152,7 @@ export function Connectors() {
     <div className="prov-list">
       {tab === "browse" ? <>
         <div className="mcp-top">
-          <p className="page-lead">Connect an app once and every agent can use it. Click +, sign in in the browser that opens, done. Claude, Codex and OpenCode agents get the tools when they start.</p>
+          <p className="page-lead">Connect an app once and every agent can use it. Click +, sign in in the browser that opens, done. Claude, Codex, OpenCode and GitHub Copilot agents get the tools when they start.</p>
           <div className="field-search mcp-search"><MagnifyingGlassIcon aria-hidden="true" /><input aria-label="Search apps" placeholder={`Search ${items.length} apps`} value={q} onChange={e => setQ(e.target.value)} /></div>
         </div>
         {error && !error.id && <p className="tpl-error">{error.text}</p>}

@@ -14,6 +14,7 @@ export const models: Record<string, string> = {
   antigravity: "Default model",
   opencode: "Default model",
   qoder: "Default model",
+  copilot: "Default model",
 };
 export function ProviderIcon({ provider, ...props }: { provider: string } & React.ImgHTMLAttributes<HTMLImageElement>) {
   const [icon, setIcon] = React.useState("default");

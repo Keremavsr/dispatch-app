@@ -27,6 +27,9 @@ function progressKey(data) {
 // or "run /login". After the first turn, only a provider's real logged-out TUI screen counts as Sign in.
 function signInPrompt(t, { provider, hadTurn } = {}) {
   if (!hadTurn) {
+    // Copilot CLI 1.0.122 without a usable login: "GitHub credential authority error: GitHub CLI could not provide a token
+    // for the selected account" at start, and "Start 'copilot' and run the '/login' command to re-authenticate".
+    if (provider === 'copilot' && /github credential authority error|run the '\/login' command/.test(t)) return true;
     return /select login method|sign[ -]?in with|(?:sign|log)[ -]?in to continue|please (?:sign|log)[ -]?in|not (?:logged|signed) in|waiting for authentication|authentication required|run \/login|notlogin/.test(t);
   }
   if (provider === 'claude') {
@@ -90,6 +93,9 @@ function trustAnswer(provider, text) {
   if (['claude', 'antigravity'].includes(provider) && t.includes('yes, i trust this folder') && t.includes('no, exit')) return provider === 'claude' ? '\x1b[B\r' : '\r';
   if (provider === 'codex' && t.includes('trust this folder?') && /1\.\s*trust and continue/.test(t) && /2\.\s*(?:quit|back to agent command center|keep current directory)/.test(t)) return '\r';
   if (provider === 'qoder' && t.includes('do you trust the files in this folder?') && /1\.\s*trust folder/.test(t) && /2\.\s*don.t trust and exit/.test(t)) return '\r';
+  // Copilot CLI 1.0.122: "Confirm folder trust … Do you trust the files in this folder? ❯ 1. Yes  2. Yes, and remember this folder
+  // for future sessions  3. No (Esc)". Enter takes 1: trusted for this session only, nothing is saved in the user's Copilot config.
+  if (provider === 'copilot' && t.includes('do you trust the files in this folder?') && /1\.\s*yes\b/.test(t) && /2\.\s*yes, and remember this folder/.test(t) && /3\.\s*no\b/.test(t)) return '\r';
   if (provider === 'gemini' && t.includes('do you trust the files in this folder?') && /1\.\s*trust folder/.test(t) && /2\.\s*trust parent folder/.test(t) && /3\.\s*don.t trust/.test(t)) return '\r';
   return null;
 }

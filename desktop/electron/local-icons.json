@@ -50,6 +50,11 @@
     "src": "./providers/gemini.svg"
   },
   {
+    "id": "copilot",
+    "label": "GitHub Copilot",
+    "src": "./providers/copilot.svg"
+  },
+  {
     "id": "lib-deepseek",
     "label": "DeepSeek",
     "src": "./providers/library/deepseek.svg"

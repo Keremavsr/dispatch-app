@@ -23,6 +23,10 @@ const PROVIDERS = [
     pkg: '@qoder-ai/qodercli', update: 'npm install -g @qoder-ai/qodercli@latest', install: 'npm install -g @qoder-ai/qodercli', uninstall: 'npm uninstall -g @qoder-ai/qodercli', known: ['default'] },
   { id: 'gemini', name: 'Gemini CLI', bin: 'gemini', status: null, login: [], logout: null,
     pkg: '@google/gemini-cli', update: 'npm install -g @google/gemini-cli@latest', install: 'npm install -g @google/gemini-cli', uninstall: 'npm uninstall -g @google/gemini-cli', known: ['default'] },
+  // GitHub Copilot CLI 1.0.122: no status, logout or model-list subcommand (models only through /model inside a session).
+  // 'default' passes no --model, so the CLI picks (the user's plan may allow only Auto); another id (or 'auto') goes in a template's model field.
+  { id: 'copilot', name: 'GitHub Copilot', bin: 'copilot', status: null, login: ['login'], logout: null,
+    pkg: '@github/copilot', update: 'npm install -g @github/copilot@latest', install: 'npm install -g @github/copilot', uninstall: 'npm uninstall -g @github/copilot', known: ['default'] },
 ];
 // Reasoning effort levels each CLI accepts at launch. OpenCode and Gemini CLI have no such flag.
 const EFFORTS = {
@@ -30,13 +34,17 @@ const EFFORTS = {
   antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
   codex: ['minimal', 'low', 'medium', 'high', 'xhigh'],
   qoder: ['low', 'medium', 'high'],
+  // copilot --reasoning-effort: none, minimal, low, medium, high, xhigh, max ("supported levels depend on the model").
+  copilot: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 // Permission / approval modes each CLI accepts at launch. '' (default) leaves the CLI's own setting alone.
 // Claude: --permission-mode. Codex: sandbox mode (-s) or approval policy (-a never / bypass). Antigravity: --mode.
+// Copilot: --mode plan|autopilot, bypass = --allow-all (tools, paths and URLs).
 const PERMISSIONS = {
   claude: ['acceptEdits', 'bypassPermissions', 'plan'],
   codex: ['read-only', 'workspace-write', 'danger-full-access', 'never', 'bypass'],
   antigravity: ['accept-edits', 'auto', 'plan', 'bypass'],
+  copilot: ['plan', 'autopilot', 'bypass'],
 };
 
 const strip =s => String(s || '').replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
@@ -138,6 +146,14 @@ function antigravityEmail(agyDir) {
   } catch { return ''; }
 }
 function parseAuth(p, r, opts = {}) {
+  // Copilot CLI has no status command. A token in COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN (that order) wins over a
+  // stored login (copilot help environment); classic ghp_ tokens are not accepted (copilot login --help).
+  if (p.id === 'copilot') {
+    const env = { ...process.env, ...(opts.env || {}) };
+    const key = ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'].find(k => env[k]);
+    if (key && String(env[key]).startsWith('ghp_')) return { auth: 'error', detail: `${key} holds a classic token (ghp_), which Copilot CLI does not accept.` };
+    return key ? { auth: 'signed-in', detail: `Token from ${key}` } : { auth: 'unknown', detail: 'Sign-in state can only be checked inside the CLI. Sign in with copilot login.' };
+  }
   if (!p.status) return { auth: 'unknown', detail: 'Sign-in state can only be checked inside the CLI.' };
   const out = r.out.trim();
   if (p.id === 'claude') {

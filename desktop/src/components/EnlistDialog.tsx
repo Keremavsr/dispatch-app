@@ -9,7 +9,7 @@ import { labels } from "../lib/data";
 type Template = { file: string; name: string; provider: string; model: string; description: string; body: string; scope?: string; effort?: string; extra?: Record<string, string> };
 const SCOPE: Record<string, string> = { project: "Project", global: "Global", claude: "Claude Code", "built-in": "Built-in" };
 // "New agent" needs no template: pick a provider and model, start right away.
-const QUICK_PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder"];
+const QUICK_PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder", "copilot"];
 const QUICK_FILE = "";
 const quickTemplate = (provider: string, model: string): Template => ({ file: QUICK_FILE, name: "agent", provider, model, description: "", body: "" });
 // A new agent gets an identity, not only a first job: who it is and how it works stays in its role prompt for every task.

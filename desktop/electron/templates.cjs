@@ -10,6 +10,7 @@ const MODELS = {
   opencode: ['default'],
   qoder: ['default'],
   gemini: ['default'],
+  copilot: ['default'],
 };
 
 function scopes(workspace) {
