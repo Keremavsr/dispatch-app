@@ -237,7 +237,7 @@ const clean = (e: unknown) => String(e).replace(/^Error: Error invoking remote m
 const PERMISSION_LABEL: Record<string, string> = {
   acceptEdits: "Accept edits", bypassPermissions: "Bypass permissions", plan: "Plan only",
   "read-only": "Sandbox: read-only", "workspace-write": "Sandbox: workspace write", "danger-full-access": "Sandbox: full access", never: "Never ask for approval", bypass: "Bypass approvals and sandbox",
-  "accept-edits": "Accept edits", auto: "Auto",
+  "accept-edits": "Accept edits", auto: "Auto", autopilot: "Autopilot",
 };
 const ago = (date: string) => { const s = (Date.now() - new Date(date).getTime()) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(date).toLocaleDateString(); };
 // Links typed or pasted into the message box: shown blue in the text (a mirror layer under the textarea) and as chips.
@@ -442,7 +442,7 @@ export function App() {
   const openSwitchBoss = async () => {
     const curProv = agentTemplates.boss?.provider || "claude";
     const supportsAccounts = ["claude", "codex"].includes(curProv);
-    const otherProviders = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini"].filter(p => p !== curProv);
+    const otherProviders = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"].filter(p => p !== curProv);
     setSwitchProvider(otherProviders[0] || "claude");
     setSwitchMode(supportsAccounts ? "account" : "provider");
     setSwitchingBoss(true);
@@ -1349,7 +1349,7 @@ export function App() {
       {switchingBoss && (() => {
         const curProv = agentTemplates.boss?.provider || "claude";
         const supportsAccounts = ["claude", "codex"].includes(curProv);
-        const otherProviders = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini"].filter(p => p !== curProv);
+        const otherProviders = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"].filter(p => p !== curProv);
         return (
           <Dialog
             title="Switch boss"

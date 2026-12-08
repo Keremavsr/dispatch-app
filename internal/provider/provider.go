@@ -17,7 +17,7 @@ type Event struct {
 }
 type Options struct{ Prompt, Session, Model, Role, Custom string }
 
-var Names = []string{"claude", "codex", "opencode", "qoder", "antigravity", "gemini", "custom"}
+var Names = []string{"claude", "codex", "opencode", "qoder", "antigravity", "gemini", "copilot", "custom"}
 
 func Binary(name string) (string, error) {
 	candidates := []string{name}
@@ -101,6 +101,16 @@ func Args(name string, o Options) []string {
 			a = append(a, "--model", o.Model)
 		}
 		return a
+	case "copilot":
+		// copilot --help: -p/--prompt <text>, --output-format json (JSONL), -r/--resume [<value>], --model <model>.
+		a = []string{"-p", o.Prompt, "--output-format", "json"}
+		if o.Session != "" {
+			a = append(a, "--resume", o.Session)
+		}
+		if o.Model != "" {
+			a = append(a, "--model", o.Model)
+		}
+		return a
 	case "custom":
 		if runtime.GOOS == "windows" {
 			return []string{"/C", strings.ReplaceAll(o.Custom, "{prompt}", o.Prompt)}
@@ -132,6 +142,14 @@ func Parse(line string) []Event {
 	}
 	if session == "" {
 		session = str(m, "conversation_id")
+	}
+	// Copilot CLI (--output-format json) puts its session in "sessionId": on the final result line and in session.start's data.
+	data, _ := m["data"].(map[string]any)
+	if session == "" {
+		session = str(m, "sessionId")
+	}
+	if session == "" && kind == "session.start" && data != nil {
+		session = str(data, "sessionId")
 	}
 	if session != "" {
 		out = append(out, Event{Kind: "status", Session: session})
@@ -174,6 +192,14 @@ func Parse(line string) []Event {
 		}
 	case "tool_use":
 		add("tool", str(m, "tool_name"))
+	case "assistant.message":
+		if data != nil {
+			add("text", str(data, "content"))
+		}
+	case "tool.execution_start":
+		if data != nil {
+			add("tool", str(data, "toolName"))
+		}
 	case "error":
 		add("error", fmt.Sprint(m["error"]))
 	case "step_update":
@@ -224,6 +250,8 @@ func Icon(name string) string {
 		return "\u25a3"
 	case "qoder":
 		return "\u25c6"
+	case "copilot":
+		return "\u25c8"
 	case "antigravity", "gemini":
 		return "\u2726"
 	default:
@@ -248,6 +276,8 @@ func InteractiveArgs(name, id string) []string {
 	case "antigravity":
 		return []string{"--conversation", id}
 	case "gemini":
+		return []string{"--resume", id}
+	case "copilot":
 		return []string{"--resume", id}
 	}
 	return nil

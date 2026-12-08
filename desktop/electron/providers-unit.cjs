@@ -21,3 +21,9 @@ test('Qoder recorded status and empty model output and JSON model lists', () => 
   assert.deepEqual(parseModels('qoder', result('{"models":[{"id":"model-a"},"model-b"]}')), ['model-a', 'model-b']);
 });
 
+test('Copilot has no status command: unknown without a token variable, signed in with one', () => {
+  const none = { COPILOT_GITHUB_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' };
+  assert.equal(parseAuth(p('copilot'), result(''), { env: none }).auth, 'unknown');
+  assert.equal(parseAuth(p('copilot'), result(''), { env: { ...none, COPILOT_GITHUB_TOKEN: 'github_pat_x' } }).auth, 'signed-in');
+  assert.deepEqual(parseModels('copilot', result('')), []);
+});

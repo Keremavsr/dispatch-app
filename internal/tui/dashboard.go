@@ -277,7 +277,7 @@ func (m model) home() string {
 		}
 	}
 	recent = append(recent, "", "PROVIDERS")
-	for _, name := range provider.Names[:6] {
+	for _, name := range provider.Names[:len(provider.Names)-1] {
 		mark := "\u2717"
 		if _, err := provider.Binary(name); err == nil {
 			mark = "\u2713"

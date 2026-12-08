@@ -8,6 +8,13 @@ test('observed workspace menus require the complete provider-specific choices', 
  assert.equal(trustAnswer('codex', 'Trust this folder? 1. Trust and continue 2. Back to Agent Command Center'), '\r');
  assert.equal(trustAnswer('codex', q), null);
  assert.equal(trustAnswer('opencode', g), null);
+ // Copilot CLI 1.0.122, as its trust box reads once the frame is stripped by normalize().
+ const c = 'Confirm folder trust │ D:\\work │ Do you trust the files in this folder? │ │ ❯ 1. Yes │ │ 2. Yes, and remember this folder for future sessions │ │ 3. No (Esc) │ ↑/↓ to navigate · enter to select · esc to cancel';
+ assert.equal(attentionFrom(c), 'Trust folder');
+ assert.equal(trustAnswer('copilot', c), '\r');
+ assert.equal(trustAnswer('copilot', c.slice(0, 120)), null);
+ assert.equal(trustAnswer('copilot', q), null);
+ assert.equal(trustAnswer('qoder', c), null);
  assert.equal(trustAnswer('gemini', 'Trust folder? Approve command?'), null);
 });
 test('sign in and approval remain distinguishable', () => {
@@ -16,6 +23,13 @@ test('sign in and approval remain distinguishable', () => {
  // agy's startup greeting, followed by its own automatic sign-in, is not a login screen.
  assert.equal(attentionFrom(' Welcome to the Antigravity CLI. You are currently not signed in.\n\n ⣷  Signing in...'), null);
  assert.equal(attentionFrom('Error: not signed in'), 'Sign in');
+ // Copilot CLI with no usable login, before its first turn only and only for copilot.
+ const noLogin = '! Error loading model list: Error: resolve_capi_credentials_for_snapshot: GitHub credential authority error: GitHub CLI could not provide a token for the selected account';
+ assert.equal(attentionFrom(noLogin, { provider: 'copilot', hadTurn: false }), 'Sign in');
+ assert.equal(attentionFrom(noLogin, { provider: 'copilot', hadTurn: true }), null);
+ assert.equal(attentionFrom(noLogin, { provider: 'claude', hadTurn: false }), null);
+ // Copilot CLI's command approval box.
+ assert.equal(attentionFrom('Echo a word │ New-Item -ItemType File x.txt │ Do you want to run this command? │ ❯ 1. Yes │ 2. No, and tell Copilot what to do differently (Esc to stop) │ ↑/↓ to navigate'), 'Approve command');
  assert.equal(attentionFrom('Bash command npm test Do you want to proceed? ❯ 1. Yes 2. Yes, and don\'t ask again for npm test commands 3. No, and tell Claude what to do differently (esc)'), 'Approve command');
 });
 

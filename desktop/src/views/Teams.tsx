@@ -11,7 +11,7 @@ export type Team = {
   boss: { template: string; provider: string; model: string; notes: string };
   members: { name: string; template: string }[];
 };
-const PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini"];
+const PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"];
 const blank = (boss = ""): Team => ({ scope: "global", name: "", description: "", boss: { template: boss, provider: "", model: "", notes: "" }, members: [] });
 const clean = (e: unknown) => String((e as any)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 

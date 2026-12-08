@@ -2,7 +2,7 @@
 
 <h1 align="center">Dispatch</h1>
 
-<p align="center">Run a team of coding agents from one window. A boss agent plans the work, enlists specialists on Claude Code, Codex, Antigravity, Gemini, OpenCode or a local model, and reports back to you.</p>
+<p align="center">Run a team of coding agents from one window. A boss agent plans the work, enlists specialists on Claude Code, Codex, Antigravity, Gemini, OpenCode, GitHub Copilot or a local model, and reports back to you.</p>
 
 <p align="center"><a href="https://dispatch.mehmetfatihacan.com"><b>dispatch.mehmetfatihacan.com</b></a> &nbsp;·&nbsp; <a href="https://github.com/fatihacan1/dispatch-app/releases/latest">Download</a></p>
 

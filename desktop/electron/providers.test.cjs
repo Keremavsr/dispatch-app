@@ -78,6 +78,10 @@ test('actionSpec passes npm_config_allow_scripts for npm install/update actions'
     const qoderInstall = actionSpec(() => ({ file: 'qodercli', args: [] }), 'qoder', 'install');
     assert.equal(qoderInstall.env?.npm_config_allow_scripts, '@qoder-ai/qodercli');
 
+    const copilotUpdate = actionSpec(() => ({ file: 'copilot', args: [] }), 'copilot', 'update');
+    assert.equal(copilotUpdate.env?.npm_config_allow_scripts, '@github/copilot');
+    assert.deepEqual(actionSpec(() => ({ file: 'copilot', args: [] }), 'copilot', 'login'), { file: 'copilot', args: ['login'] });
+
     const claudeInstall = actionSpec(() => ({ file: 'claude', args: [] }), 'claude', 'install');
     assert.equal(claudeInstall.env, undefined);
 
@@ -88,4 +92,21 @@ test('actionSpec passes npm_config_allow_scripts for npm install/update actions'
     if (prev === undefined) delete process.env.npm_config_allow_scripts;
     else process.env.npm_config_allow_scripts = prev;
   }
+});
+
+test('GitHub Copilot: verified commands, effort and modes, and sign-in from token variables only', () => {
+  const { EFFORTS, PERMISSIONS, parseAuth } = require('./providers.cjs');
+  const p = PROVIDERS.find(x => x.id === 'copilot');
+  assert.deepEqual([p.bin, p.login, p.logout, p.status, p.pkg], ['copilot', ['login'], null, null, '@github/copilot']);
+  assert.deepEqual(p.known, ['default']);
+  assert.ok(!('models' in p), 'copilot has no model-list subcommand');
+  assert.deepEqual(EFFORTS.copilot, ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(PERMISSIONS.copilot, ['plan', 'autopilot', 'bypass']);
+  const auth = env => parseAuth(p, { ok: true, out: '' }, { env });
+  const clean = { COPILOT_GITHUB_TOKEN: '', GH_TOKEN: '', GITHUB_TOKEN: '' };
+  assert.equal(auth(clean).auth, 'unknown');
+  assert.deepEqual(auth({ ...clean, GH_TOKEN: 'gho_x' }), { auth: 'signed-in', detail: 'Token from GH_TOKEN' });
+  assert.equal(auth({ ...clean, COPILOT_GITHUB_TOKEN: 'github_pat_x', GH_TOKEN: 'gho_x' }).detail, 'Token from COPILOT_GITHUB_TOKEN');
+  assert.equal(auth({ ...clean, GITHUB_TOKEN: 'ghp_classic' }).auth, 'error');
+  assert.equal(allModels().copilot[0], 'default');
 });

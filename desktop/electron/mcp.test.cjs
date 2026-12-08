@@ -71,3 +71,21 @@ test('antigravity and gemini receive stdio, HTTP, and connected MCP servers', ()
  assert.deepEqual(gem.connected, ['Canva']);
  assert.equal(configure('gemini', { extra: {} }, resolver).geminiConfig, null);
 });
+test('copilot receives stdio, HTTP, memory and connected MCP servers in its mcp-config format', () => {
+ const url = 'http://127.0.0.1:8000/mcp';
+ const connectors = [{ id: 'canva', name: 'Canva', url: 'http://127.0.0.1:5/x/canva' }, { id: 'playwright', name: 'Playwright', command: 'npx', args: ['-y', '@playwright/mcp@latest'] }];
+ const cp = configure('copilot', { extra: { dispatch_mcp: 'ddgs,unreal' } }, resolver, null, { connectors, memory: true });
+ assert.deepEqual(cp.copilotConfig, {
+  mcpServers: {
+   dispatch_ddgs: { type: 'local', command: '/bin/ddgs', args: ['mcp'] },
+   dispatch_unreal: { type: 'http', url },
+   dispatch_memory: { type: 'local', command: process.execPath, args: [require('path').join(__dirname, 'mcp-memory.cjs')], env: { ELECTRON_RUN_AS_NODE: '1' } },
+   mcp_canva: { type: 'http', url: connectors[0].url },
+   mcp_playwright: { type: 'local', command: '/bin/npx', args: ['-y', '@playwright/mcp@latest'] },
+  },
+ });
+ assert.deepEqual(cp.connected, ['Canva', 'Playwright']);
+ assert.deepEqual([cp.args, cp.env], [[], {}], 'copilot gets its servers from a file the engine writes, not from args or env');
+ assert.equal(configure('copilot', { extra: {} }, resolver).copilotConfig, null);
+ assert.equal(configure('claude', { extra: { dispatch_mcp: 'ddgs' } }, resolver).copilotConfig, null);
+});
