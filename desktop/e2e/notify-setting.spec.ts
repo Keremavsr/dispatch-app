@@ -9,7 +9,7 @@ test('boss-done notification setting is on by default and persists', async () =>
     await page.getByRole('button', { name: 'Settings' }).first().click();
     const box = page.getByLabel('Notify when the boss finishes');
     await expect(box).toBeChecked({ timeout: 20000 });
-    await page.screenshot({ path: '/Users/fatih/Desktop/GitHub/dispatch-app/.dispatch/outputs/boss/shots/notify-setting.png' });
+    await page.screenshot({ path: 'test-results/notify-setting.png' });
     await box.uncheck();
     await expect.poll(() => { try { return JSON.parse(fs.readFileSync(path.join(home, '.dispatch', 'ui.json'), 'utf8')).notifyBossDone; } catch { return undefined; } }).toBe(false);
     expect(await app.evaluate(({ Notification }) => Notification.isSupported())).toBe(true);

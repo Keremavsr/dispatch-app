@@ -31,7 +31,7 @@ function step(type, payload, status = 3) {
 }
 const say = t => step(15, field(20, field(1, t)));
 const tool = (n, a) => step(15, field(20, field(7, Buffer.concat([field(2, n), field(3, JSON.stringify(a))]))));
-const FILE = ['File access', null, '', 'Read: D:/Fatih/Kodlar/dispatch-social/DISPATCH.md', 'Reason: outside workspace', '', 'Allow access to this file?'];
+const FILE = ['File access', null, '', 'Read: D:/Work/dispatch-social/DISPATCH.md', 'Reason: outside workspace', '', 'Allow access to this file?'];
 async function menu(head, options) {
   clearInterval(spin); let sel = 0;
   const show = () => out(`\x1b[2J\x1b[H${head.map(l => l === null ? rule() : l).join('\r\n')}\r\n${options.map((o, i) => `${i === sel ? '>' : ' '} ${i + 1}. ${o}`).join('\r\n')}\r\n\r\n  ↑/↓ Navigate\r\nesc to cancel`);

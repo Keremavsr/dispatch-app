@@ -13,7 +13,7 @@ describe("chat Markdown lists and file links", () => {
   });
   it("ends at a paragraph", () => { const l = takeList(["- a", "- b", "", "text"], 0); expect(l.items.length).toBe(2); expect(l.next).toBe(2); });
   it("reads link targets on this computer", () => {
-    expect(localTarget("file:///D:/Fatih/Kodlar/a%20b/ui.html")).toBe("D:/Fatih/Kodlar/a b/ui.html");
+    expect(localTarget("file:///D:/Work/a%20b/ui.html")).toBe("D:/Work/a b/ui.html");
     expect(localTarget("file:///D:/x/a.ts#L10-L20")).toBe("D:/x/a.ts");
     expect(localTarget("D:\\x\\a.ts:12")).toBe("D:\\x\\a.ts");
     expect(localTarget("src/a.ts")).toBe("src/a.ts");

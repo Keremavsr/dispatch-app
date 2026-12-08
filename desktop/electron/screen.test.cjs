@@ -4,7 +4,7 @@ const screen = require('./screen.cjs');
 const L = s => s.split('\n');
 const R = '─'.repeat(60);
 
-const FILE = L(`● Explored 2 files\n○ Running (Get-ChildItem)\n\nFile access\n${R}\n\nRead: D:/Fatih/Kodlar/dispatch-social/DISPATCH.md\nReason: outside workspace\n\nAllow access to this file?\n> 1. Yes, allow access\n  2. Yes, and always allow non-workspace access\n  3. No, deny access\n\n  ↑/↓ Navigate\nesc to cancel`);
+const FILE = L(`● Explored 2 files\n○ Running (Get-ChildItem)\n\nFile access\n${R}\n\nRead: D:/Work/dispatch-social/DISPATCH.md\nReason: outside workspace\n\nAllow access to this file?\n> 1. Yes, allow access\n  2. Yes, and always allow non-workspace access\n  3. No, deny access\n\n  ↑/↓ Navigate\nesc to cancel`);
 const TOOL = L(`Allow calling this tool?\n> 1. Yes, allow tool call\n  2. Yes, and always allow tool 'dispatch-mcp_dispatch_memory/memory_open' in\nthis conversation\n  3. Yes, and always allow tool 'dispatch-mcp_dispatch_memory/memory_open'\n(Persist to settings.json)\n  4. No, deny tool call\n  5. No, and always deny tool 'x' in\nthis conversation\n  6. No, and always deny tool 'x'\n(Persist to settings.json)\n\n  ↑/↓ Navigate\nesc to cancel`);
 const TRUST = L(`Accessing workspace:\n\nD:\\x\\proj\n\nDo you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm\n                         auto · Gemini 4 Hydrogen · low`);
 const box = (text, footer, above = '') => L(`${above}\n${R}\n> ${text}\n${R}\n${footer}          auto · Gemini 4 Hydrogen · low`);

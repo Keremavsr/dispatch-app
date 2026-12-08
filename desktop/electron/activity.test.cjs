@@ -90,16 +90,16 @@ test('agy conversation folder: percent-encoded URIs, spaces and non-ASCII letter
   const meta = Buffer.concat([Buffer.from([0x0a, 0x30]), Buffer.from('file:///C:/Users/kerem/OneDrive/Masa%C3%BCst%C3%BC/Kerem%20CV'), Buffer.from([0x12, 0x05]), Buffer.from('file:///C:/Users/kerem/OneDrive/Masa%C3%BCst%C3%BC/Kerem%20CVz'), Buffer.from([0xff])]);
   assert.equal(agyMetaHasFolder(meta, 'C:/Users/kerem/OneDrive/Masaüstü/Kerem CV'), true);
   assert.equal(agyMetaHasFolder(meta, 'C:/Users/kerem/OneDrive/Masaüstü/Kerem'), false);
-  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///D:/Fatih/Kodlar/Dispatch\x12'), 'D:/Fatih/Kodlar/Dispatch'), true);
-  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///D:/Fatih/Kodlar/Dispatch2\x12'), 'D:/Fatih/Kodlar/Dispatch'), false);
+  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///D:/Work/Dispatch\x12'), 'D:/Work/Dispatch'), true);
+  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///D:/Work/Dispatch2\x12'), 'D:/Work/Dispatch'), false);
 });
 test('agy conversation folder on macOS: percent-encoded URIs, spaces and non-ASCII letters match', { skip: process.platform === 'win32' }, () => {
   const { agyMetaHasFolder } = require('./activity.cjs');
   const meta = Buffer.concat([Buffer.from([0x0a, 0x30]), Buffer.from('file:///Users/kerem/Masa%C3%BCst%C3%BC/Kerem%20CV'), Buffer.from([0x12, 0x05]), Buffer.from('file:///Users/kerem/Masa%C3%BCst%C3%BC/Kerem%20CVz'), Buffer.from([0xff])]);
   assert.equal(agyMetaHasFolder(meta, '/Users/kerem/Masaüstü/Kerem CV'), true);
   assert.equal(agyMetaHasFolder(meta, '/Users/kerem/Masaüstü/Kerem'), false);
-  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///Users/fatih/Kodlar/Dispatch\x12'), '/Users/fatih/Kodlar/Dispatch'), true);
-  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///Users/fatih/Kodlar/Dispatch2\x12'), '/Users/fatih/Kodlar/Dispatch'), false);
+  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///Users/dev/Work/Dispatch\x12'), '/Users/dev/Work/Dispatch'), true);
+  assert.equal(agyMetaHasFolder(Buffer.from('\x0afile:///Users/dev/Work/Dispatch2\x12'), '/Users/dev/Work/Dispatch'), false);
 });
 test('agy: a conversation in a folder with a space and Turkish letters is found (chat no longer stuck on Thinking)', async () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
