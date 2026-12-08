@@ -81,7 +81,7 @@ export function RemoteSettings() {
   return <section className="settings-group">
     <h2 className="label">Other computers</h2>
     {connected ? <div className="setting-row"><div><b>Connected to {s.target!.name}</b><p>Everything you do here runs on {s.target!.name}. Your own computer is not touched.</p></div><Button className="secondary" onClick={() => void leaveRemote()}>Disconnect</Button></div> : <>
-      <label className="setting-row"><div><b>Share on my network</b><p>Another computer on the same network can use this one: its agents, files, ComfyUI and voice typing. Leave this computer on.</p></div>
+      <label className="setting-row"><div><b>Share on my network</b><p>Another computer on the same network can use this one: its agents, files, ComfyUI and voice typing. Leave this computer on. Off by default: while it is on, this computer can be reached from your local network and the connection is not encrypted, so use it only on a network you trust (home or office), never on public Wi-Fi.</p></div>
         <input type="checkbox" aria-label="Share on my network" checked={st.share} disabled={busy} onChange={e => void run(() => remote().share(e.target.checked))} /></label>
       {st.share && <>
         <div className="setting-row remote-link-row"><div><b>Link</b><p>Paste it on the other computer under Connect to a computer. Anyone with the link on this network can use this computer.{st.clients > 0 ? ` ${st.clients} connected now.` : ""}</p><code className="remote-link">{st.link}</code></div>
