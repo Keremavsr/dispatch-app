@@ -18,11 +18,6 @@ type Tpl = {
 const api = () => (window as any).army.templates;
 const PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot", "local"];
 const SCOPE_LABEL: Record<string, string> = { project: "Project", global: "Global", claude: "Claude Code", "built-in": "Built-in" };
-const PERMISSION_LABEL: Record<string, string> = {
-  acceptEdits: "Accept edits", bypassPermissions: "Bypass permissions", plan: "Plan only",
-  "read-only": "Sandbox: read-only", "workspace-write": "Sandbox: workspace write", "danger-full-access": "Sandbox: full access", never: "Never ask for approval", bypass: "Bypass approvals and sandbox",
-  "accept-edits": "Accept edits", auto: "Auto", autopilot: "Autopilot",
-};
 const blank = (): Tpl => ({ scope: "project", name: "", description: "", provider: "claude", model: "claude-opus-5-5", body: "You are a focused specialist. Report back with dispatch send when you finish." });
 
 function Section({ title, help, children }: { title: string; help?: string; children: React.ReactNode }) {
@@ -201,17 +196,11 @@ export function Templates({ hasBoss, activeBossFile, onReloadBoss }: { hasBoss: 
           <Section title="Model" help="Which CLI runs this agent and with which model.">
             <div className="tpl-fields two">
               <div className="field wide">Provider and model
-                <ModelPicker value={{ provider: draft.provider, model: draft.model, effort: draft.effort || "" }} health={providerHealth}
+                <ModelPicker inline value={{ provider: draft.provider, model: draft.model, effort: draft.effort || "", permission: draft.permission || "", extra: draft.extra }} health={providerHealth}
                   providers={[...PROVIDERS.filter(p => p !== "local").map(p => ({ id: p, name: labels[p] || p })), ...localProviders.map(p => ({ id: p.id, name: p.name })), ...(draft.provider === "local" ? [{ id: "local", name: "Local AI (legacy)" }] : [])]}
-                  models={models} efforts={efforts}
-                  onChange={v => set({ provider: v.provider, model: v.model, effort: v.effort || "", ...(v.provider !== draft.provider ? { permission: (permissions[v.provider] || []).includes(draft.permission || "") ? draft.permission : "" } : {}) })} />
+                  models={models} efforts={efforts} permissions={permissions}
+                  onChange={v => set({ provider: v.provider, model: v.model, effort: v.effort || "", permission: v.permission || "", extra: v.extra || draft.extra })} />
               </div>
-              {(permissions[draft.provider] || []).length > 0 && <label className="field">Permission mode
-                <select aria-label="Permission mode" value={draft.permission || ""} onChange={e => set({ permission: e.target.value })}>
-                  <option value="">Default</option>
-                  {permissions[draft.provider].map(x => <option key={x} value={x}>{PERMISSION_LABEL[x] || x}</option>)}
-                </select>
-              </label>}
             </div>
           </Section>
           <Section title="Instructions" help="The role prompt the agent starts with.">

@@ -32,10 +32,10 @@ test('configure local AI and use it for a boss', async () => {
   await expect(page.locator('.local-saved-row').filter({ hasText: 'local-qwen' })).toHaveCount(1);
   await expect(page.locator('.local-saved-row').filter({ hasText: 'Ornith' })).toHaveCount(1);
   await page.getByRole('button', { name: 'Agent templates', exact: true }).click();
-  await page.locator('.tpl-form .mp-trigger').click();
-  await page.locator('.mp-prov', { hasText: 'Ornith' }).click();
+  // The Agents editor shows the picker in the page, always open.
+  await page.locator('.tpl-form .mp-prov', { hasText: 'Ornith' }).click();
   await page.getByRole('option', { name: 'local-qwen', exact: true }).click();
-  await expect(page.locator('.tpl-form .mp-trigger')).toContainText('local-qwen');
+  await expect(page.locator('.tpl-form .mp-model.on')).toContainText('local-qwen');
   await page.getByRole('button', { name: 'Home', exact: true }).first().click();
   await page.getByLabel('Provider', { exact: true }).selectOption('local:local-qwen');
   await expect(page.getByLabel('Model', { exact: true })).toHaveValue('local-qwen');

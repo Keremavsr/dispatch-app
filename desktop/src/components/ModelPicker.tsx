@@ -4,19 +4,46 @@ import { ProviderIcon } from "./common";
 import { labels } from "../lib/data";
 import "./model-picker.css";
 
-export type Choice = { provider: string; model: string; effort?: string };
+export type Choice = { provider: string; model: string; effort?: string; permission?: string; extra?: Record<string, string> };
 type Props = {
   value: Choice;
   onChange: (next: Choice) => void;
   providers: { id: string; name: string }[];
   models: Record<string, string[]>;
   efforts?: Record<string, string[]>;
+  /** Permission modes per provider: given, the panel shows each provider's own modes (and Codex's Fast). */
+  permissions?: Record<string, string[]>;
   /** Health per provider id ("Ready", "Signed out"...), shown under its name. */
   health?: Record<string, string>;
   label?: string;
+  /** Laid out in the page, always open (the Agents editor); otherwise a one-line trigger with a floating panel. */
+  inline?: boolean;
 };
 
 const EFFORT_LABEL: Record<string, string> = { minimal: "Min", low: "Low", medium: "Med", high: "High", xhigh: "XHigh", max: "Max" };
+/** Each CLI's own words for its modes. Antigravity calls skipping every prompt YOLO. */
+const PERMISSION_LABEL: Record<string, Record<string, string>> = {
+  claude: { acceptEdits: "Accept edits", plan: "Plan", bypassPermissions: "Bypass" },
+  codex: { "read-only": "Read-only", "workspace-write": "Workspace", "danger-full-access": "Full access", never: "Never ask", bypass: "Bypass" },
+  antigravity: { "accept-edits": "Accept edits", auto: "Auto", plan: "Plan", bypass: "YOLO" },
+  copilot: { plan: "Plan", autopilot: "Autopilot", bypass: "Allow all" },
+};
+/** Modes that drop the safety prompts: shown in warning colour. */
+const RISKY = new Set(["bypassPermissions", "bypass", "danger-full-access", "never"]);
+/** The levels a model really takes: small models stop at high, Haiku has no effort setting. */
+export function effortsFor(provider: string, model: string, list: string[]) {
+  const m = (model || "").toLowerCase();
+  if (provider === "claude") {
+    if (m.includes("haiku")) return [];
+    if (m.includes("sonnet")) return list.filter(x => x !== "xhigh" && x !== "max");
+  }
+  if (provider === "codex" && /mini|nano|luna|auto-review/.test(m)) return list.filter(x => x !== "xhigh");
+  if (provider === "antigravity") {
+    // Antigravity puts the level in the model id (…-high, …-low); a separate effort would fight it.
+    if (/-(low|medium|high|xhigh)$/.test(m)) return [];
+  }
+  return list;
+}
 const modelsOf = (models: Record<string, string[]>, provider: string) =>
   provider.startsWith("local:") ? [decodeURIComponent(provider.slice(6))] : models[provider] || [];
 
@@ -24,8 +51,9 @@ const modelsOf = (models: Record<string, string[]>, provider: string) =>
  * Provider, model and effort in one control. Closed it reads as one line; open, the providers sit on the left,
  * the chosen provider's models slide in on the right and the effort rides a glider along the bottom.
  */
-export function ModelPicker({ value, onChange, providers, models, efforts = {}, health = {}, label = "Model" }: Props) {
-  const [open, setOpen] = useState(false);
+export function ModelPicker({ value, onChange, providers, models, efforts = {}, permissions, health = {}, label = "Model", inline = false }: Props) {
+  const [openState, setOpen] = useState(false);
+  const open = inline || openState;
   const [closing, setClosing] = useState(false);
   const [browse, setBrowse] = useState(value.provider);
   const [query, setQuery] = useState("");
@@ -34,7 +62,7 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
   // The panel floats above everything (fixed to the window), so a scrolling form or a dialog footer never clips it.
   const [place, setPlace] = useState<React.CSSProperties>({});
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || inline) return;
     const at = () => {
       const r = wrap.current?.getBoundingClientRect(); if (!r) return;
       const width = Math.max(r.width, Math.min(480, window.innerWidth - 24));
@@ -50,10 +78,10 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
     return () => { window.removeEventListener("resize", at); window.removeEventListener("scroll", at, true); };
   }, [open]);
 
-  const close = () => { if (!open || closing) return; setClosing(true); window.setTimeout(() => { setOpen(false); setClosing(false); }, 170); };
+  const close = () => { if (inline || !open || closing) return; setClosing(true); window.setTimeout(() => { setOpen(false); setClosing(false); }, 170); };
   const toggle = () => { if (open) close(); else { setBrowse(value.provider); setQuery(""); setOpen(true); } };
   useEffect(() => {
-    if (!open) return;
+    if (!open || inline) return;
     const away = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) close(); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
     document.addEventListener("mousedown", away); window.addEventListener("keydown", esc, true);
@@ -64,33 +92,43 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
     const q = query.trim().toLowerCase();
     return modelsOf(models, browse).filter(m => !q || m.toLowerCase().includes(q));
   }, [models, browse, query]);
-  const effortList = efforts[value.provider] || [];
-  const effortIndex = Math.max(0, effortList.indexOf(value.effort || ""));
+  const effortList = effortsFor(value.provider, value.model, efforts[value.provider] || []);
+  const effortIndex = value.effort ? effortList.indexOf(value.effort) + 1 : 0;
+  const permList = permissions?.[value.provider] || [];
+  const permLabel = (x: string) => PERMISSION_LABEL[value.provider]?.[x] || x;
+  const fast = value.extra?.codex_fast === "on";
+  const setFast = (on: boolean) => { const extra = { ...(value.extra || {}) }; if (on) extra.codex_fast = "on"; else delete extra.codex_fast; onChange({ ...value, extra }); };
   const name = (id: string) => providers.find(p => p.id === id)?.name || labels[id] || id;
   const pickProvider = (id: string) => {
     const from = providers.findIndex(p => p.id === browse), to = providers.findIndex(p => p.id === id);
     setDir(to >= from ? 1 : -1); setBrowse(id); setQuery("");
   };
   const pickModel = (model: string) => {
-    const keep = (efforts[browse] || []).includes(value.effort || "") ? value.effort : "";
-    onChange({ provider: browse, model, effort: keep });
-    // Without efforts the choice is complete; with them the panel stays a moment so the effort can be set too.
-    if (!(efforts[browse] || []).length) close();
+    const levels = effortsFor(browse, model, efforts[browse] || []);
+    const keep = levels.includes(value.effort || "") ? value.effort : "";
+    const sameProvider = browse === value.provider;
+    const permission = sameProvider && (permissions?.[browse] || []).includes(value.permission || "") ? value.permission : "";
+    const extra = { ...(value.extra || {}) }; if (browse !== "codex") delete extra.codex_fast;
+    onChange({ ...value, provider: browse, model, effort: keep, permission, extra });
+    // Nothing more to set for this model: the choice is complete.
+    if (!levels.length && !(permissions?.[browse] || []).length && browse !== "codex") close();
   };
 
   return (
-    <div className="mp" ref={wrap}>
-      <button type="button" className={"mp-trigger" + (open && !closing ? " open" : "")} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${name(value.provider)}, ${value.model || "default"}${value.effort ? `, effort ${value.effort}` : ""}`} onClick={toggle}>
+    <div className={"mp" + (inline ? " inline" : "")} ref={wrap}>
+      {!inline && <button type="button" className={"mp-trigger" + (open && !closing ? " open" : "")} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${name(value.provider)}, ${value.model || "default"}${value.effort ? `, effort ${value.effort}` : ""}`} onClick={toggle}>
         <ProviderIcon className="mp-icon" provider={value.provider} alt="" />
         <span className="mp-text"><b>{name(value.provider)}</b><small>{value.model || "default"}</small></span>
-        {value.effort && <span className="mp-effort-tag">{EFFORT_LABEL[value.effort] || value.effort}</span>}
+        {fast && value.provider === "codex" && <span className="mp-tag fast">Fast</span>}
+        {value.permission && <span className={"mp-tag" + (RISKY.has(value.permission) ? " risky" : "")}>{permLabel(value.permission)}</span>}
+        {value.effort && <span className="mp-tag">{EFFORT_LABEL[value.effort] || value.effort}</span>}
         <ChevronDownIcon className="mp-chev" aria-hidden="true" />
-      </button>
-      {open && <div className={"mp-pop" + (closing ? " out" : "")} style={place} role="dialog" aria-label={`Choose ${label.toLowerCase()}`}>
+      </button>}
+      {open && <div className={"mp-pop" + (closing ? " out" : "")} style={inline ? undefined : place} role={inline ? "group" : "dialog"} aria-label={`Choose ${label.toLowerCase()}`}>
         <div className="mp-grid">
           <div className="mp-provs" role="listbox" aria-label="Provider">
             {providers.map(p => (
-              <button type="button" role="option" aria-selected={browse === p.id} key={p.id} className={"mp-prov" + (browse === p.id ? " on" : "") + (value.provider === p.id ? " current" : "")} onClick={() => pickProvider(p.id)}>
+              <button type="button" role="option" aria-selected={browse === p.id} key={p.id} className={"mp-prov" + (browse === p.id ? " on" : "") + (value.provider === p.id ? " current" : "")} title={health[p.id] || undefined} onClick={() => pickProvider(p.id)}>
                 <ProviderIcon className="mp-icon" provider={p.id} alt="" />
                 <span><b>{p.name}</b>{health[p.id] && <small>{health[p.id]}</small>}</span>
               </button>
@@ -109,13 +147,32 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
             </div>
           </div>
         </div>
-        {effortList.length > 0 && <div className="mp-effort">
-          <span className="mp-effort-label">Effort</span>
-          <div className="mp-seg" role="radiogroup" aria-label="Effort" style={{ "--n": effortList.length + 1, "--at": value.effort ? effortIndex + 1 : 0 } as React.CSSProperties}>
-            <span className="mp-seg-glider" aria-hidden="true" />
-            <button type="button" role="radio" aria-checked={!value.effort} onClick={() => onChange({ ...value, effort: "" })}>Auto</button>
-            {effortList.map(x => <button type="button" role="radio" aria-checked={value.effort === x} key={x} onClick={() => onChange({ ...value, effort: x })}>{EFFORT_LABEL[x] || x}</button>)}
-          </div>
+        {(effortList.length > 0 || permList.length > 0 || (permissions && value.provider === "codex")) && <div className="mp-foot">
+          {effortList.length > 0 && <div className="mp-row">
+            <span className="mp-row-label">Effort</span>
+            <div className="mp-slider" style={{ "--n": effortList.length, "--at": effortIndex } as React.CSSProperties}>
+              <input type="range" min={0} max={effortList.length} step={1} value={effortIndex} aria-label="Effort"
+                aria-valuetext={effortIndex ? EFFORT_LABEL[effortList[effortIndex - 1]] : "Auto"}
+                onChange={e => { const i = Number(e.target.value); onChange({ ...value, effort: i ? effortList[i - 1] : "" }); }} />
+              <div className="mp-slider-marks" aria-hidden="true">
+                {["", ...effortList].map((x, i) => <button type="button" tabIndex={-1} key={x || "auto"} className={i === effortIndex ? "on" : ""} style={{ "--i": i } as React.CSSProperties} onClick={() => onChange({ ...value, effort: x })}>{x ? EFFORT_LABEL[x] || x : "Auto"}</button>)}
+              </div>
+            </div>
+          </div>}
+          {permissions && permList.length > 0 && <div className="mp-row">
+            <span className="mp-row-label">Mode</span>
+            <div className="mp-modes" role="radiogroup" aria-label="Permission mode">
+              <button type="button" role="radio" aria-checked={!value.permission} className={"mp-mode" + (!value.permission ? " on" : "")} onClick={() => onChange({ ...value, permission: "" })}>Default</button>
+              {permList.map(x => <button type="button" role="radio" aria-checked={value.permission === x} key={x} className={"mp-mode" + (value.permission === x ? " on" : "") + (RISKY.has(x) ? " risky" : "")} onClick={() => onChange({ ...value, permission: x })}>{permLabel(x)}</button>)}
+            </div>
+          </div>}
+          {permissions && value.provider === "codex" && <div className="mp-row">
+            <span className="mp-row-label">Speed</span>
+            <div className="mp-modes" role="radiogroup" aria-label="Codex speed">
+              <button type="button" role="radio" aria-checked={!fast} className={"mp-mode" + (!fast ? " on" : "")} onClick={() => setFast(false)}>Standard</button>
+              <button type="button" role="radio" aria-checked={fast} className={"mp-mode fast" + (fast ? " on" : "")} title="Faster answers; uses more of your plan's limit" onClick={() => setFast(true)}>Fast</button>
+            </div>
+          </div>}
         </div>}
       </div>}
     </div>

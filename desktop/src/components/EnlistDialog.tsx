@@ -6,7 +6,7 @@ import { Button, ProviderIcon, StatusDot } from "./common";
 import { Dialog } from "./Dialog";
 import { labels } from "../lib/data";
 
-type Template = { file: string; name: string; provider: string; model: string; description: string; body: string; scope?: string; effort?: string; extra?: Record<string, string> };
+type Template = { file: string; name: string; provider: string; model: string; description: string; body: string; scope?: string; effort?: string; permission?: string; extra?: Record<string, string> };
 const SCOPE: Record<string, string> = { project: "Project", global: "Global", claude: "Claude Code", "built-in": "Built-in" };
 // "New agent" needs no template: pick a provider and model, start right away.
 const QUICK_PROVIDERS = ["claude", "codex", "antigravity", "opencode", "qoder", "copilot"];
@@ -25,6 +25,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
   const [query, setQuery] = useState("");
   const [models, setModels] = useState<Record<string, string[]>>({});
   const [efforts, setEfforts] = useState<Record<string, string[]>>({});
+  const [permissions, setPermissions] = useState<Record<string, string[]>>({});
   const [locals, setLocals] = useState<{ id: string; name: string }[]>([]);
   const [identity, setIdentity] = useState("");
   const [more, setMore] = useState(false);
@@ -45,7 +46,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
     setName(n => (t.file === QUICK_FILE && /^agent-\d+$/.test(n) ? n : `${t.name}-${i}`));
   }
   useEffect(() => {
-    (window as any).army.templates.list().then((r: any) => { setItems(r.items); setModels(r.models || {}); setEfforts(r.efforts || {}); setLocals((r.localProviders || []).map((p: any) => ({ id: p.id, name: p.name }))); pick(quickTemplate("claude", (r.models?.claude || [""])[0])); });
+    (window as any).army.templates.list().then((r: any) => { setItems(r.items); setModels(r.models || {}); setEfforts(r.efforts || {}); setPermissions(r.permissions || {}); setLocals((r.localProviders || []).map((p: any) => ({ id: p.id, name: p.name }))); pick(quickTemplate("claude", (r.models?.claude || [""])[0])); });
   }, []);
 
   const shown = items.filter(t => (t.name + " " + t.description + " " + t.provider).toLowerCase().includes(query.toLowerCase()));
@@ -82,7 +83,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
           {choice && quick ? (
             <>
               <label className="field enlist-name">Name<input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} /></label>
-                <div className="field enlist-model">Model<ModelPicker value={choice} providers={pickerProviders} models={models} efforts={efforts} onChange={v => { setChoice({ ...choice, ...v }); checkHealth(v.provider); }} /></div>
+                <div className="field enlist-model">Model<ModelPicker value={choice} providers={pickerProviders} models={models} efforts={efforts} permissions={permissions} onChange={v => { setChoice({ ...choice, ...v }); checkHealth(v.provider); }} /></div>
               <label className="field">Identity<textarea className="enlist-identity" value={identity} onChange={e => setIdentity(e.target.value)} placeholder={IDENTITY_HINT} /></label>
             </>
           ) : null}

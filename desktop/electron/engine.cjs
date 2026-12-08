@@ -714,6 +714,8 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     else if (provider === 'qoder' || provider === 'copilot') args.push('--reasoning-effort', effort);
     else args.push('--effort', effort);
   }
+  // Codex Fast: the faster service tier (uses more of the plan's limit).
+  if (provider === 'codex' && template.extra?.codex_fast === 'on') args.push('-c', 'service_tier="fast"');
   // Permission / approval mode. '' means the CLI's own setting. Codex takes a sandbox mode or an approval policy.
   const permission = !localProvider && template.permission && (providersLib.PERMISSIONS[provider] || []).includes(template.permission) ? template.permission : '';
   if (permission) {

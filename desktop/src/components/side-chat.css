@@ -1,8 +1,9 @@
 /* Side chat: a sheet that slides in over the right edge; the work underneath stays where it is. */
 .side-chat { position: fixed; z-index: 65; top: calc(var(--topbar-h) + 8px); right: 10px; bottom: 10px; width: min(420px, calc(100vw - 120px)); display: flex; flex-direction: column;
   border-radius: var(--radius-lg); background: var(--overlay); border: var(--border); box-shadow: var(--shadow-pop);
-  transform: translateX(calc(100% + 24px)); opacity: 0; visibility: hidden;
-  transition: transform 460ms var(--ease-out), opacity 260ms var(--ease-out), visibility 0s linear 460ms; }
+  transform: translateX(calc(100% + 24px)); opacity: 0; visibility: hidden; will-change: transform;
+  /* Closing: one even glide out; the fade waits until it is mostly off screen, so it never blinks away mid-slide. */
+  transition: transform 380ms cubic-bezier(.4, 0, .2, 1), opacity 160ms linear 220ms, visibility 0s linear 380ms; }
 .side-chat.open { transform: none; opacity: 1; visibility: visible; transition: transform 460ms var(--ease-out), opacity 200ms var(--ease-out), visibility 0s; }
 .sc-head { display: flex; align-items: center; gap: 4px; padding: 16px 12px 10px 18px; }
 .sc-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

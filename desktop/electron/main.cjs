@@ -70,11 +70,13 @@ const sendTo = (tab, channel, value) => { try { if (tab && !tab.view.webContents
 // ── Dispatch Mobile: paired phones reach this desktop through the user's own Supabase (electron/mobile) ──
 const { createMobileApi } = require('./mobile/api.cjs');
 const { createRelay } = require('./mobile/relay.cjs');
+const mainHandlers = new Map();
+const ipc = { handle(channel, fn) { mainHandlers.set(channel, fn); ipcMain.handle(channel, fn); } };
 const tabCall = async (id, channel, ...args) => {
   const tab = (id != null ? tabs.find(t => t.id === id) : null) || active;
-  const fn = tab?.handlers?.get(channel);
+  const fn = tab?.handlers?.get(channel) || mainHandlers.get(channel);
   if (!fn) throw new Error(`Not available: ${channel}`);
-  return fn({ sender: tab.view.webContents, remote: true, mobile: true }, ...args);
+  return fn({ sender: tab?.view?.webContents, remote: true, mobile: true }, ...args);
 };
 const mobileApi = createMobileApi({ tabs: () => tabsState(), activate: id => activate(tabs.find(t => t.id === id)), open: folder => openTab(folder, active), close: id => closeTab(tabs.find(t => t.id === id)), call: tabCall });
 let mobileRelay = null;
@@ -363,11 +365,11 @@ ipcMain.handle('telegram:clipboard-token', () => { const t = require('electron')
 // ── Custom tools (Tools > Add tool): one process per tool for the whole app, every tab sees its terminal ──
 const customTools = require('./custom-tools.cjs').create({ dir: globalDir, spawn: (...a) => require('node-pty').spawn(...a) });
 customTools.on((channel, value) => broadcast(channel, value));
-ipcMain.handle('custom-tools:list', () => customTools.list());
-ipcMain.handle('custom-tools:save', (_e, tool) => customTools.save(tool));
-ipcMain.handle('custom-tools:remove', (_e, id) => customTools.remove(String(id)));
-ipcMain.handle('custom-tools:start', (_e, id) => customTools.start(String(id)));
-ipcMain.handle('custom-tools:stop', (_e, id) => customTools.stop(String(id), { remember: true }));
+ipc.handle('custom-tools:list', () => customTools.list());
+ipc.handle('custom-tools:save', (_e, tool) => customTools.save(tool));
+ipc.handle('custom-tools:remove', (_e, id) => customTools.remove(String(id)));
+ipc.handle('custom-tools:start', (_e, id) => customTools.start(String(id)));
+ipc.handle('custom-tools:stop', (_e, id) => customTools.stop(String(id), { remember: true }));
 ipcMain.handle('custom-tools:choose-file', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Program or script to run', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Programs and scripts', extensions: ['bat', 'cmd', 'exe', 'ps1', 'js', 'mjs', 'py'] }, { name: 'All files', extensions: ['*'] }] : [] });
   if (r.canceled || !r.filePaths[0]) return null;

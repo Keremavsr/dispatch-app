@@ -14,11 +14,18 @@ test('every desktop channel is classified for mobile (mobile, todo or desktop-on
   for (const [c, v] of Object.entries(coverage)) assert.ok(['mobile', 'todo', 'desktop-only'].includes(v), `${c}: ${v}`);
 });
 
-test('every desktop channel the mobile API calls still exists', () => {
+test('every desktop channel the mobile API calls still exists and is reachable by tabCall', () => {
   const have = new Set(desktopChannels());
+  const engineSrc = fs.readFileSync(path.join(__dirname, 'engine.cjs'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
+  const reachable = new Set([
+    ...[...engineSrc.matchAll(/(?:ipcMain|ipc)\.handle\('([^']+)'/g)].map(m => m[1]),
+    ...[...mainSrc.matchAll(/\bipc\.handle\('([^']+)'/g)].map(m => m[1]),
+  ]);
   const api = fs.readFileSync(path.join(__dirname, 'mobile', 'api.cjs'), 'utf8');
   const used = [...new Set([...api.matchAll(/call\((?:projectPath|null),\s*'([^']+)'/g)].map(m => m[1]))];
   assert.deepEqual(used.filter(c => !have.has(c)), []);
+  assert.deepEqual(used.filter(c => !reachable.has(c)), [], 'Channels called by mobile api.cjs must be registered in engine.cjs or via ipc.handle in main.cjs so tabCall can invoke them');
   for (const c of used) assert.equal(coverage[c], 'mobile', `${c} is used by the phone: mark it mobile in coverage.json`);
 });
 
@@ -153,4 +160,34 @@ test('overview:agentActivity returns AgentActivityPage with pagination', async (
   assert.equal(page2.events.length, 1);
   assert.equal(page2.nextCursor, null);
   assert.equal(page2.events[0].direction, 'in');
+});
+
+test('extensions:tools and extensions:restartTool map custom tools for mobile', async () => {
+  const started = [];
+  let grabRunning = false;
+  const api = createMobileApi({
+    tabs: () => ({ tabs: [] }),
+    call: async (_tab, ch, ...args) => {
+      if (ch === 'custom-tools:list') {
+        return [
+          { id: 'grab', name: 'Grab', command: 'npm run grab', cwd: '/tmp/grab', note: 'Downloads media', page: 'http://127.0.0.1:3240', autostart: true, running: grabRunning, log: '/tmp/grab.log' },
+          { id: 'studio', name: 'Studio', command: 'npm run studio', note: 'Design library', page: 'http://127.0.0.1:3230', autostart: false, running: true },
+        ];
+      }
+      if (ch === 'custom-tools:start') {
+        started.push(args[0]);
+        if (args[0] === 'grab') grabRunning = true;
+        return 'ctool-grab';
+      }
+      return null;
+    },
+  });
+  const before = await api.invoke('extensions:tools', []);
+  assert.deepEqual(before, [
+    { id: 'grab', name: 'Grab', note: 'Downloads media', page: 'http://127.0.0.1:3240', autostart: true, running: false },
+    { id: 'studio', name: 'Studio', note: 'Design library', page: 'http://127.0.0.1:3230', autostart: false, running: true },
+  ]);
+  const after = await api.invoke('extensions:restartTool', ['grab']);
+  assert.deepEqual(started, ['grab']);
+  assert.equal(after[0].running, true);
 });
