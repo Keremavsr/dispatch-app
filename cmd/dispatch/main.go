@@ -214,7 +214,7 @@ func main() {
 			fatal(fmt.Errorf("usage: dispatch workspaces [list|forget PATH]"))
 		}
 	case "doctor":
-		for _, n := range provider.Names[:6] {
+		for _, n := range provider.Names[:len(provider.Names)-1] {
 			p, e := provider.Binary(n)
 			if e != nil {
 				fmt.Printf("%-12s not found\n", n)

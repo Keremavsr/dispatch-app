@@ -211,7 +211,7 @@ func (m model) viewScreen() string {
 }
 
 func (m model) bossChoices() []string {
-	names := append([]string{}, provider.Names[:6]...)
+	names := append([]string{}, provider.Names[:len(provider.Names)-1]...)
 	custom, _ := provider.CustomProviders()
 	for name := range custom {
 		names = append(names, name)
