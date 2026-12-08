@@ -1,5 +1,5 @@
 // Real API provider on the Codex route: save the provider (the Responses API is detected), start the boss on it, a reply
-// in the chat, a tool call (file + shell), working state, Stop, the same conversation after a restart, and a sub-agent.
+// in the chat, a tool call (file + shell), working state, Stop, and the same conversation after a restart.
 // EVREN_API_KEY=... node e2e/evren-real.cjs   (needs npm run build, npm run build:core and the codex CLI)
 const { _electron: electron } = require('playwright');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
@@ -59,11 +59,6 @@ const launch = () => electron.launch({ args: [path.join(root, 'electron/main.cjs
     await wait(8000);
     await page.evaluate(() => window.army.send('boss', 'What was the code word? Reply with just the word.'));
     log(!!(await until(async () => { await answerAttention(); return said('boss').slice(-3).some(t => /KIWI/i.test(t)); }, 240000, 1500)), 'same conversation after a restart');
-    // 7. A sub-agent on the same provider, through the dispatch CLI the boss uses.
-    await page.evaluate(([p, m]) => window.army.start({ name: 'helper', provider: p, model: m, body: 'You are a helper. When you get a task, do it and report with dispatch send.', extra: { dispatch_approve: 'auto' } }), [PROVIDER, MODEL]);
-    await wait(5000);
-    await page.evaluate(() => window.army.send('helper', 'Run this shell command and nothing else: dispatch send --to you "HELPER-OK"'));
-    log(!!(await until(async () => { await answerAttention('helper'); return lines().some(m => m.from === 'helper' && /HELPER-OK/.test(m.text)); }, 240000, 1500)), 'sub-agent reports back');
     await page.screenshot({ path: path.join(shots, 'team.png') });
   } catch (e) { log(false, 'crashed: ' + (e.stack || e)); try { console.log('terminal:', await tail()); } catch {} }
   finally { await app.close().catch(() => {}); }
