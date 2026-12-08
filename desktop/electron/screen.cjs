@@ -124,7 +124,7 @@ function agyState(lines) {
 function shownMode(provider, lines) {
   const tail = lines.filter(x => x.trim()).slice(-4).join('\n').toLowerCase();
   if (provider === 'antigravity') return /(accept-edits|auto|plan)\s+·/.exec(tail)?.[1] || '';
-  if (provider === 'claude') return /bypass permissions on/.test(tail) ? 'bypassPermissions' : /accept edits on/.test(tail) ? 'acceptEdits' : /plan mode on/.test(tail) ? 'plan' : '';
+  if (provider === 'claude') return /bypass permissions on/.test(tail) ? 'bypassPermissions' : /accept edits on/.test(tail) ? 'acceptEdits' : /plan mode on/.test(tail) ? 'plan' : /auto mode on/.test(tail) ? 'auto' : '';
   return '';
 }
 // Keys that pick option `to` in an open menu.

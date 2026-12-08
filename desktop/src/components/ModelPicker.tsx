@@ -23,11 +23,14 @@ type Props = {
 const EFFORT_LABEL: Record<string, string> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 /** Each CLI's own words for its modes. Antigravity calls skipping every prompt YOLO. */
 const PERMISSION_LABEL: Record<string, Record<string, string>> = {
-  claude: { acceptEdits: "Accept edits", plan: "Plan", bypassPermissions: "Bypass" },
-  codex: { "read-only": "Read-only", "workspace-write": "Workspace", "danger-full-access": "Full access", never: "Never ask", bypass: "Bypass" },
+  claude: { acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", bypassPermissions: "Bypass" },
+  codex: { "read-only": "Read only", "workspace-write": "Workspace", "danger-full-access": "Full access", never: "Never ask", bypass: "Full access" },
   antigravity: { "accept-edits": "Accept edits", auto: "Auto", plan: "Plan", bypass: "YOLO" },
   copilot: { plan: "Plan", autopilot: "Autopilot", bypass: "Allow all" },
 };
+/** The modes offered per provider, like each app's own short list (Codex: Read only, Auto, Full access). Older saved values still show. */
+const SHOWN: Record<string, string[]> = { codex: ["read-only", "bypass"] };
+const DEFAULT_LABEL: Record<string, string> = { codex: "Auto" };
 /** Modes that drop the safety prompts: shown in warning colour. */
 const RISKY = new Set(["bypassPermissions", "bypass", "danger-full-access", "never"]);
 /** The levels a model really takes: small models stop at high, Haiku has no effort setting. */
@@ -94,7 +97,8 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
   }, [models, browse, query]);
   const effortList = effortsFor(value.provider, value.model, efforts[value.provider] || []);
   const effortIndex = value.effort ? effortList.indexOf(value.effort) + 1 : 0;
-  const permList = permissions?.[value.provider] || [];
+  const allPerms = permissions?.[value.provider] || [];
+  const permList = SHOWN[value.provider] ? allPerms.filter(x => SHOWN[value.provider].includes(x) || x === value.permission) : allPerms;
   const permLabel = (x: string) => PERMISSION_LABEL[value.provider]?.[x] || x;
   const speed = value.extra?.codex_fast === "on" ? "fast" : value.extra?.codex_fast === "ultra" ? "ultra" : "";
   const fast = !!speed;
@@ -152,28 +156,28 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
         {browse === value.provider && (effortList.length > 0 || permList.length > 0 || (permissions && value.provider === "codex")) && <div className="mp-foot">
           {effortList.length > 0 && <div className="mp-row">
             <span className="mp-row-label">Effort</span>
-            <div className="mp-slider" style={{ "--n": effortList.length, "--at": effortIndex } as React.CSSProperties}>
-              <input type="range" min={0} max={effortList.length} step={1} value={effortIndex} aria-label="Effort"
-                aria-valuetext={effortIndex ? EFFORT_LABEL[effortList[effortIndex - 1]] : "Auto"}
-                onChange={e => { const i = Number(e.target.value); onChange({ ...value, effort: i ? effortList[i - 1] : "" }); }} />
-              <div className="mp-slider-marks" aria-hidden="true">
-                {["", ...effortList].map((x, i) => <button type="button" tabIndex={-1} key={x || "auto"} className={i === effortIndex ? "on" : ""} style={{ "--i": i } as React.CSSProperties} onClick={() => onChange({ ...value, effort: x })}>{x ? EFFORT_LABEL[x] || x : "Auto"}</button>)}
+            <div className="mp-slider-wrap">
+              <div className="mp-slider" style={{ "--n": effortList.length, "--at": effortIndex } as React.CSSProperties}>
+                <input type="range" min={0} max={effortList.length} step={1} value={effortIndex} aria-label="Effort"
+                  aria-valuetext={effortIndex ? EFFORT_LABEL[effortList[effortIndex - 1]] : "Auto"}
+                  onChange={e => { const i = Number(e.target.value); onChange({ ...value, effort: i ? effortList[i - 1] : "" }); }} />
               </div>
+              <span className="mp-slider-value">{effortIndex ? EFFORT_LABEL[effortList[effortIndex - 1]] || effortList[effortIndex - 1] : "Auto"}</span>
             </div>
           </div>}
           {permissions && permList.length > 0 && <div className="mp-row">
-            <span className="mp-row-label">Mode</span>
+            <span className="mp-row-label">Access</span>
             <div className="mp-modes" role="radiogroup" aria-label="Permission mode">
-              <button type="button" role="radio" aria-checked={!value.permission} className={"mp-mode" + (!value.permission ? " on" : "")} onClick={() => onChange({ ...value, permission: "" })}>Default</button>
+              <button type="button" role="radio" aria-checked={!value.permission} className={"mp-mode" + (!value.permission ? " on" : "")} onClick={() => onChange({ ...value, permission: "" })}>{DEFAULT_LABEL[value.provider] || "Default"}</button>
               {permList.map(x => <button type="button" role="radio" aria-checked={value.permission === x} key={x} className={"mp-mode" + (value.permission === x ? " on" : "") + (RISKY.has(x) ? " risky" : "")} onClick={() => onChange({ ...value, permission: x })}>{permLabel(x)}</button>)}
             </div>
           </div>}
           {permissions && value.provider === "codex" && <div className="mp-row">
             <span className="mp-row-label">Speed</span>
             <div className="mp-modes" role="radiogroup" aria-label="Codex speed">
-              <button type="button" role="radio" aria-checked={!speed} className={"mp-mode" + (!speed ? " on" : "")} onClick={() => setSpeed("")}>Standard</button>
+              <button type="button" role="radio" aria-checked={!speed} className={"mp-mode" + (!speed ? " on" : "")} onClick={() => setSpeed("")}>Normal</button>
               <button type="button" role="radio" aria-checked={speed === "fast"} className={"mp-mode fast" + (speed === "fast" ? " on" : "")} title="Faster answers; uses more of your plan's limit" onClick={() => setSpeed("fast")}>Fast</button>
-              <button type="button" role="radio" aria-checked={speed === "ultra"} className={"mp-mode fast" + (speed === "ultra" ? " on" : "")} title="The fastest tier, on models that offer it" onClick={() => setSpeed("ultra")}>Ultrafast</button>
+              <button type="button" role="radio" aria-checked={speed === "ultra"} className={"mp-mode fast" + (speed === "ultra" ? " on" : "")} title="The fastest tier, on models that offer it" onClick={() => setSpeed("ultra")}>Ultra</button>
             </div>
           </div>}
         </div>}

@@ -116,3 +116,15 @@
 .mp.inline .mp-search { height: 34px; padding: 0 4px; margin-bottom: 2px; background: none; border: 0; border-bottom: var(--border); border-radius: 0; }
 .mp-foot-hint { margin: 0; padding: 14px 18px 16px; border-top: var(--border); color: var(--text-3); font-size: var(--text-sm); }
 .mp.inline .mp-foot-hint { padding: 12px 0 0; border-top: 0; }
+
+/* Compact footer: slider with its value beside it; modes and speed as one segmented strip each. */
+.mp-slider-wrap { display: flex; align-items: center; gap: 12px; }
+.mp-slider-wrap .mp-slider { flex: 1; }
+.mp-slider-value { min-width: 64px; text-align: right; font: 500 12px var(--font-ui); color: var(--text); }
+.mp-modes { display: inline-flex; flex-wrap: nowrap; gap: 2px; padding: 2px; border-radius: 999px; background: var(--raised); width: max-content; max-width: 100%; }
+.mp-mode { height: 24px; padding: 0 10px; background: transparent; font-size: 12px; white-space: nowrap; }
+.mp-mode.on { background: var(--text); color: var(--bg); }
+.mp-mode.risky.on { background: var(--status-waiting); color: #1a1205; }
+.mp-row { align-items: center; }
+.mp-row-label { padding-top: 0; }
+.mp-foot { gap: 10px; padding: 12px 18px 14px; }

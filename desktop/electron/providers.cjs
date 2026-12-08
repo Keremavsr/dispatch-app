@@ -41,7 +41,7 @@ const EFFORTS = {
 // Claude: --permission-mode. Codex: sandbox mode (-s) or approval policy (-a never / bypass). Antigravity: --mode.
 // Copilot: --mode plan|autopilot, bypass = --allow-all (tools, paths and URLs).
 const PERMISSIONS = {
-  claude: ['acceptEdits', 'bypassPermissions', 'plan'],
+  claude: ['acceptEdits', 'auto', 'plan', 'bypassPermissions'],
   codex: ['read-only', 'workspace-write', 'danger-full-access', 'never', 'bypass'],
   antigravity: ['accept-edits', 'auto', 'plan', 'bypass'],
   copilot: ['plan', 'autopilot', 'bypass'],
