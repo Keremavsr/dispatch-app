@@ -1,0 +1,71 @@
+# Builds the macOS (Apple Silicon) app on a GitHub-hosted Mac and attaches it to a release.
+# Run it from the Actions tab (or `gh workflow run mac-build.yml -f tag=v1.0.0 --ref <branch>`), or push to a release branch.
+# The release (draft or published) must already exist; the files go up with --clobber, so a rerun replaces them.
+name: mac-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the macOS files to (for example v1.0.0)
+        required: true
+  push:
+    branches: ['release/**', 'kerem/windows-copilot-1.0']
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install
+        working-directory: desktop
+        run: npm ci
+      - name: Test
+        working-directory: desktop
+        run: npm test
+      - name: Build core, UI and app
+        working-directory: desktop
+        run: |
+          npm run build:core
+          npm run build
+          npx electron-builder --mac --arm64 --publish never
+      - name: Check the app starts
+        working-directory: desktop/release
+        run: |
+          ls -la
+          app="$(find . -maxdepth 3 -name Dispatch.app -type d | head -1)"
+          codesign -dv "$app" 2>&1 || true
+          "$app/Contents/MacOS/Dispatch" > start.log 2>&1 &
+          pid=$!
+          sleep 25
+          if kill -0 "$pid" 2>/dev/null; then echo "Dispatch is still running after 25 s"; kill "$pid"; else echo "Dispatch exited early"; cat start.log; exit 1; fi
+      - name: Keep the files as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dispatch-mac
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
+            desktop/release/*.blockmap
+            desktop/release/latest-mac.yml
+      - name: Attach to the release
+        run: |
+          tag="${{ github.event.inputs.tag }}"
+          [ -n "$tag" ] || tag="v$(node -p "require('./desktop/package.json').version")"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" desktop/release/*.dmg desktop/release/*.zip desktop/release/*.blockmap desktop/release/latest-mac.yml --clobber
+          else
+            echo "No release $tag yet; the files are in the workflow artifact."
+          fi
