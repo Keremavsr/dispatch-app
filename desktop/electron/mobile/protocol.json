@@ -15,6 +15,7 @@
     "overview:agentAction": { "since": 1 },
     "overview:tasks": { "since": 1 },
     "overview:messages": { "since": 1 },
+    "overview:agentActivity": { "since": 1 },
     "approvals:list": { "since": 1 },
     "approvals:resolve": { "since": 1 },
     "providers:list": { "since": 1 },

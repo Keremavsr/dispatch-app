@@ -66,3 +66,58 @@ test('shapes the phone expects', async () => {
   await assert.rejects(api.invoke('chat:send', ['  ']), /Empty/);
   await assert.rejects(api.invoke('overview:agentAction', ['boss', 'rm -rf']), /Unknown action/);
 });
+
+test('servers:list enriches authType, vpnName and icon for mobile', async () => {
+  const api = createMobileApi({
+    tabs: () => ({ tabs: [] }),
+    call: async (_tab, ch) => {
+      if (ch === 'servers:list') {
+        return [
+          { id: 's1', name: 'Prod', host: '10.0.0.1', port: 2222, user: 'deploy', key: '/Users/a/.ssh/id_ed25519', hasPassphrase: true, hasPassword: false, access: 'ask', vpnId: 'v1', note: 'api box', icon: 'data:image/png;base64,abc' },
+          { id: 's2', name: 'Staging', host: '10.0.0.2', port: 22, user: '', key: '', hasPassphrase: false, hasPassword: true, access: 'off', vpnId: '', note: '', icon: '' },
+        ];
+      }
+      if (ch === 'vpns:list') return [{ id: 'v1', name: 'Home WG', type: 'wireguard' }];
+      return null;
+    },
+  });
+  const list = await api.invoke('servers:list', []);
+  assert.equal(list.length, 2);
+  assert.deepEqual(
+    { name: list[0].name, user: list[0].user, port: list[0].port, authType: list[0].authType, vpnName: list[0].vpnName, vpnType: list[0].vpnType, access: list[0].access, icon: list[0].icon },
+    { name: 'Prod', user: 'deploy', port: 2222, authType: 'SSH key + passphrase', vpnName: 'Home WG', vpnType: 'wireguard', access: 'ask', icon: 'data:image/png;base64,abc' },
+  );
+  for (const forbidden of ['key', 'hasPassword', 'hasPassphrase', 'secret', 'passSecret', 'vpnId']) {
+    assert.equal(Object.hasOwn(list[0], forbidden), false, `servers:list must not leak ${forbidden}`);
+  }
+  assert.deepEqual(
+    { name: list[1].name, user: list[1].user, port: list[1].port, authType: list[1].authType, vpnName: list[1].vpnName, access: list[1].access, icon: list[1].icon },
+    { name: 'Staging', user: '', port: 22, authType: 'Password', vpnName: undefined, access: 'off', icon: '' },
+  );
+});
+
+test('overview:agentActivity returns AgentActivityPage with pagination', async () => {
+  const api = createMobileApi({
+    tabs: () => ({ tabs: [] }),
+    call: async (_tab, ch) => {
+      if (ch === 'info') return { workspace: '/w/app', operations: [{ name: 'Build', agents: [{ name: 'hyd2', template: { provider: 'claude', description: 'Mobile UI' } }] }] };
+      if (ch === 'chat:recent') return [
+        { id: 'm1', from: 'boss', to: 'hyd2', text: 'Check servers', time: '2026-01-01T10:00:00Z' },
+        { id: 'm2', from: 'hyd2', to: 'boss', text: 'Done', time: '2026-01-01T10:05:00Z' },
+        { id: 'm3', from: 'boss', to: 'hyd1', text: 'Other agent', time: '2026-01-01T10:06:00Z' },
+      ];
+      if (ch === 'agent:working') return true;
+      return null;
+    },
+  });
+  const page1 = await api.invoke('overview:agentActivity', ['hyd2', undefined, 1]);
+  assert.equal(page1.events.length, 1);
+  assert.equal(page1.nextCursor, 1);
+  assert.equal(page1.events[0].live, true);
+  assert.equal(page1.events[0].task, 'Mobile UI');
+  assert.equal(page1.events[0].direction, 'out');
+  const page2 = await api.invoke('overview:agentActivity', ['hyd2', page1.nextCursor, 10]);
+  assert.equal(page2.events.length, 1);
+  assert.equal(page2.nextCursor, null);
+  assert.equal(page2.events[0].direction, 'in');
+});

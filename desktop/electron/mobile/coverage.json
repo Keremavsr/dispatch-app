@@ -241,7 +241,7 @@
     "voice:transcribe": "desktop-only",
     "voice:warm": "desktop-only",
     "vpns:choose-conf": "desktop-only",
-    "vpns:list": "desktop-only",
+    "vpns:list": "mobile",
     "vpns:remove": "desktop-only",
     "vpns:save": "desktop-only",
     "vpns:test": "desktop-only",

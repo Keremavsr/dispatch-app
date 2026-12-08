@@ -400,4 +400,58 @@ function questionKeys(questions, answers) {
   });
 }
 
-module.exports = { watch, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys };
+/** Read recent transcript steps for one agent without starting a watcher. */
+function readSteps({ provider, cwd, session, accountDir, limit = 120 }) {
+  const out = [];
+  const push = (step, time) => out.push({ ...step, ...(time ? { time } : {}) });
+  try {
+    if ((provider === 'claude' || provider === 'codex') && session) {
+      const file = provider === 'claude' ? (cwd ? claudeFile(cwd, session, accountDir) : null) : codexFile(session, accountDir);
+      if (!file || !fs.existsSync(file)) return out;
+      const parse = provider === 'claude' ? parseClaude : parseCodex;
+      // Only the end of the transcript: a long session file is many MB and this runs on the main process.
+      const TAIL = 2 * 1024 * 1024, size = fs.statSync(file).size, fd = fs.openSync(file, 'r');
+      const buf = Buffer.alloc(Math.min(TAIL, size));
+      try { fs.readSync(fd, buf, 0, buf.length, size - buf.length); } finally { fs.closeSync(fd); }
+      const lines = buf.toString('utf8').split('\n');
+      if (size > TAIL) lines.shift();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let o; try { o = JSON.parse(line); } catch { continue; }
+        const e = parse(o);
+        for (const s of e.steps) push(s, o.timestamp || null);
+      }
+    } else if (provider === 'antigravity' && session) {
+      const file = agyFile(session, accountDir);
+      if (!fs.existsSync(file)) return out;
+      const db = openAgy(file);
+      try {
+        const rows = db.prepare('select step_type, status, step_payload from steps order by idx').all();
+        for (const r of rows) {
+          if (!r.step_payload) continue;
+          const e = parseAgyStep(r.step_type, r.step_payload, r.status);
+          for (const s of e.steps) push(s, null);
+        }
+      } finally { db.close(); }
+    } else if ((provider === 'opencode' || provider === 'local' || String(provider || '').startsWith('local:')) && session) {
+      const file = opencodeDb();
+      if (!fs.existsSync(file)) return out;
+      const db = openAgy(file);
+      try {
+        const seen = new Set();
+        const msgs = db.prepare('select id, time_created, data from message where session_id = ? order by time_created').all(session);
+        for (const m of msgs) {
+          let d; try { d = JSON.parse(m.data); } catch { continue; }
+          if (d.role === 'user') continue;
+          const parts = db.prepare('select id, data from part where message_id = ? order by time_created, id').all(m.id).map(p => { try { return { id: p.id, data: JSON.parse(p.data) }; } catch { return null; } }).filter(Boolean);
+          const e = parseOpencode(d, parts, seen);
+          const t = m.time_created ? new Date(m.time_created).toISOString() : null;
+          for (const s of e.steps) push(s, t);
+        }
+      } finally { db.close(); }
+    }
+  } catch {}
+  return out.slice(-Math.max(1, limit));
+}
+
+module.exports = { watch, readSteps, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys };

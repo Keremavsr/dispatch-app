@@ -4,6 +4,7 @@
 const protocol = require('./protocol.json');
 const fs = require('node:fs');
 const path = require('node:path');
+const activity = require('../activity.cjs');
 
 const PALETTE = ['#27324A', '#23382E', '#6B2E22', '#333842', '#4F3833'];
 const hhmm = t => { const d = new Date(t || Date.now()); return Number.isNaN(d.getTime()) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -117,6 +118,57 @@ function createMobileApi(ctx) {
       status: ['done', 'completed'].includes(t.status) ? 'done' : ['waiting', 'blocked'].includes(t.status) ? 'waiting' : 'working', age: t.updatedAt ? ago(t.updatedAt) : 'now',
     })),
     'overview:messages': async (_machine, projectPath) => ((await call(projectPath, 'chat:recent', 200)) || []).slice(-50).reverse().map(m => ({ id: str(m.id), from: str(m.from), to: str(m.to), time: hhmm(m.time), text: str(m.text) })),
+    'overview:agentActivity': async (agentId, cursor, limit = 60, projectPath) => {
+      const id = str(agentId);
+      const max = Math.max(1, Math.min(100, Number(limit) || 60));
+      const [info, msgs, working] = await Promise.all([
+        call(projectPath, 'info').catch(() => null),
+        call(projectPath, 'chat:recent', 200).catch(() => []),
+        call(projectPath, 'agent:working', id).catch(() => false),
+      ]);
+      const op = (info?.operations || []).find(o => !o.ended) || (info?.operations || [])[0];
+      const agent = (op?.agents || []).find(a => a.name === id);
+      const task = str(agent?.template?.description) || str(op?.name) || 'Session';
+      const provider = str(agent?.template?.provider);
+      const steps = provider && agent?.sessionId
+        ? activity.readSteps({ provider, cwd: str(info?.workspace), session: str(agent.sessionId), accountDir: agent.accountDir, limit: 180 })
+        : [];
+      const events = steps.map((s, idx) => {
+        const text = str(s.text);
+        if (s.kind === 'tool') {
+          const sep = text.indexOf(' · ');
+          const title = sep > 0 ? text.slice(0, sep) : text || 'Tool';
+          const command = sep > 0 ? text.slice(sep + 3) : undefined;
+          return { id: `${id}-step-${idx}`, kind: 'tool', task, title, time: s.time ? ago(s.time) : '', ...(command ? { command } : {}) };
+        }
+        if (s.kind === 'thinking') {
+          return { id: `${id}-step-${idx}`, kind: 'thinking', task, title: 'Thinking', time: s.time ? ago(s.time) : '', ...(text ? { text } : {}) };
+        }
+        const firstLine = text.split('\n')[0].trim().slice(0, 80) || 'Message';
+        return { id: `${id}-step-${idx}`, kind: 'message', task, title: firstLine, time: s.time ? ago(s.time) : '', ...(text ? { text } : {}) };
+      });
+      if (events.length === 0 && Array.isArray(msgs)) {
+        for (const [idx, m] of msgs.filter(x => x && (x.from === id || x.to === id)).slice(-180).entries()) {
+          const incoming = m.to === id;
+          events.push({
+            id: `${id}-msg-${str(m.id, String(idx))}`,
+            kind: 'message',
+            task,
+            title: incoming ? `${str(m.from, 'user')} → ${id}` : `${id} → ${str(m.to, 'boss')}`,
+            time: m.time ? ago(m.time) : '',
+            direction: incoming ? 'in' : 'out',
+            peer: incoming ? str(m.from) : str(m.to),
+            text: str(m.text),
+          });
+        }
+      }
+      if (working && events.length > 0) {
+        events[events.length - 1] = { ...events[events.length - 1], live: true, time: events[events.length - 1].time || 'now' };
+      }
+      const end = typeof cursor === 'number' ? Math.min(cursor, events.length) : events.length;
+      const start = Math.max(0, end - max);
+      return { events: events.slice(start, end), nextCursor: start > 0 ? start : null };
+    },
     'approvals:list': () => approvals(null),
     'approvals:resolve': async (id, decision, projectPath) => {
       const name = String(id || '').replace(/^q:/, '');
@@ -125,7 +177,33 @@ function createMobileApi(ctx) {
       return approvals(projectPath);
     },
     'providers:list': () => providers(),
-    'servers:list': async () => (await ctx.call(null, 'servers:list') || []).map(s => ({ ...s, icon: asSmallIcon(s.icon) })),
+    'servers:list': async () => {
+      const [list, vpns] = await Promise.all([
+        ctx.call(null, 'servers:list'),
+        ctx.call(null, 'vpns:list').catch(() => []),
+      ]);
+      const vpnById = Object.fromEntries((Array.isArray(vpns) ? vpns : []).map(v => [v.id, v]));
+      return (Array.isArray(list) ? list : []).map(s => {
+        const vpn = s.vpnId ? vpnById[s.vpnId] : null;
+        const authType = s.key
+          ? (s.hasPassphrase ? 'SSH key + passphrase' : 'SSH key')
+          : s.hasPassword
+            ? 'Password'
+            : 'SSH agent';
+        return {
+          id: str(s.id),
+          name: str(s.name),
+          host: str(s.host),
+          port: Number(s.port) || 22,
+          user: str(s.user),
+          note: str(s.note),
+          icon: asSmallIcon(s.icon),
+          access: s.access === 'on' || s.access === 'ask' ? s.access : 'off',
+          authType,
+          ...(vpn ? { vpnName: str(vpn.name), vpnType: str(vpn.type) } : {}),
+        };
+      });
+    },
     'outputs:list': async () => mapOutputs(await call(null, 'outputs:list')),
     'outputs:media': async id => {
       const item = mapOutputs(await call(null, 'outputs:list')).find(o => o.id === String(id));
