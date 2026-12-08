@@ -1,0 +1,41 @@
+﻿/* Usage limits: sidebar chips, hover card and the Providers detail panel. Colours come from tokens.css. */
+.usage-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: var(--border); flex: none; }
+.usage-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 6px; border: var(--border-strong); border-radius: 13px; background: var(--raised); color: var(--text); font: 600 var(--text-sm) var(--font-ui); cursor: pointer; }
+.usage-chip:hover { background: var(--hover); }
+.usage-icon { width: 16px; height: 16px; object-fit: contain; }
+.usage-chip.warn { border-color: var(--status-waiting); color: var(--status-waiting); }
+.usage-chip.crit { border-color: var(--status-error); color: var(--status-error); }
+.usage-chip.stale { opacity: 0.7; }
+.usage-tip { position: fixed; z-index: 60; width: 340px; padding: 14px 16px 16px; border-radius: var(--radius-lg); background: var(--overlay); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 14px; font-size: var(--text-sm); }
+.usage-tip-title { display: flex; align-items: center; gap: 8px; font-size: var(--text-md); }
+.usage-tip-title small { color: var(--text-2); font-size: var(--text-sm); }
+.usage-tip-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: baseline; }
+.usage-tip-row > b { justify-self: end; font-size: var(--text-md); font-variant-numeric: tabular-nums; color: var(--status-working); }
+.usage-tip-row.warn > b { color: var(--status-waiting); }
+.usage-tip-row.crit > b { color: var(--status-error); }
+.usage-tip-row .usage-meter { grid-column: 1 / -1; height: 10px; border-radius: 5px; background: var(--bg); }
+.usage-tip-row .usage-meter i { border-radius: 5px; }
+.usage-tip-row small { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.usage-tip-row small:last-child { justify-self: end; }
+.usage-warn { color: var(--text-3); }
+.prov-wrap { flex-wrap: wrap; }
+.usage-details { flex-basis: 100%; display: flex; flex-direction: column; gap: 12px; padding: 4px 0 4px 38px; max-width: 640px; }
+.usage-details-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.usage-refresh { height: 26px; padding: 0 10px; font-size: var(--text-sm); }
+.usage-win { display: flex; flex-direction: column; gap: 4px; }
+.usage-win-head { display: flex; justify-content: space-between; gap: 12px; font-size: var(--text-md); }
+.usage-win-head span, .usage-win small, .usage-foot small { color: var(--text-2); font-size: var(--text-sm); }
+.usage-meter { height: 8px; border-radius: 4px; background: var(--raised); border: var(--border); overflow: hidden; }
+.usage-meter i { display: block; height: 100%; background: var(--status-working); }
+.usage-meter.warn i { background: var(--status-waiting); }
+.usage-meter.crit i { background: var(--status-error); }
+.usage-note { margin: 0; color: var(--text-2); font-size: var(--text-sm); }
+.usage-error { color: var(--text); }
+.usage-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* Home: the live usage switch (off by default). */
+.usage-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 640px; margin-top: 20px; padding: 12px 14px; border: var(--border); border-radius: var(--radius-lg); background: var(--raised); cursor: pointer; }
+.usage-switch-text { display: flex; flex-direction: column; gap: 3px; }
+.usage-switch-text small { color: var(--text-2); font-size: var(--text-sm); line-height: 1.45; }
+.usage-preview { display: flex; align-items: center; gap: 6px; margin-top: 6px; pointer-events: none; }
+.usage-preview .usage-chip { cursor: default; }
+html[data-theme="frosted"] .usage-tip { -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur)); }

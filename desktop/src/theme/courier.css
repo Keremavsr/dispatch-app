@@ -1,0 +1,453 @@
+/*
+  Courier theme (default). Only rules scoped to :root[data-theme="courier"]; the other themes are untouched.
+  Layout: one 16px gutter around floating rounded panels on true black, a pill rail, condensed display type,
+  white as the only action colour. Motion: expo-out (--ease-out), nothing changes with a hard cut.
+*/
+:root[data-theme="courier"] {
+  --c: 1; /* marker */
+}
+
+/* ---------- Shell: floating panels on black ---------- */
+:root[data-theme="courier"] body { background: var(--bg); }
+:root[data-theme="courier"] .app {
+  column-gap: var(--gutter);
+  padding: 0 var(--gutter);
+}
+:root[data-theme="courier"] .topbar { border-bottom: 0; background: transparent; padding: 0 0 0 4px; gap: 12px; }
+/* Windows draws its min / max / close buttons over the top right: keep Search clear of them */
+:root[data-theme="courier"].os-win .topbar, :root[data-theme="courier"] .os-win .topbar { padding-right: calc(150px / var(--zoom, 1)); }
+/* macOS places the window buttons on the top left: keep the brand clear of them (unless fullscreen, where they hide) */
+:root[data-theme="courier"].os-mac .topbar, :root[data-theme="courier"] .os-mac .topbar { padding-left: max(4px, calc(84px / var(--zoom, 1) - var(--gutter))); }
+:root[data-theme="courier"].os-mac.mac-fs .topbar, :root[data-theme="courier"] .os-mac.mac-fs .topbar { padding-left: 4px; }
+:root[data-theme="courier"] .brand strong { font: 700 20px/1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; }
+:root[data-theme="courier"] .brand img { width: 24px; height: 24px; border-radius: 7px; }
+:root[data-theme="courier"] .search-trigger { width: 240px; height: 34px; border: 0; border-radius: 999px; background: var(--surface); }
+:root[data-theme="courier"] .search-trigger:hover:not(:disabled) { background: var(--raised); }
+:root[data-theme="courier"] .search-trigger kbd { border: 0; background: transparent; }
+:root[data-theme="courier"] .live { height: 30px; padding: 0 12px; border-radius: 999px; background: var(--surface); }
+
+/* Rail: a floating pill with big icons and labels */
+:root[data-theme="courier"] .rail {
+  border: 0; border-radius: 26px; background: var(--surface); padding: 8px; gap: 2px; margin-bottom: 0;
+  scrollbar-width: none;
+}
+:root[data-theme="courier"] .rail::-webkit-scrollbar { display: none; }
+:root[data-theme="courier"] .rail-item {
+  min-height: 56px; padding: 8px 0 6px; gap: 4px; border-radius: 16px; font-size: 10.5px; color: var(--text-3);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: color var(--dur) var(--ease-out), background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .rail-item svg { width: 22px; height: 22px; transition: transform var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .rail-item .rail-art { width: 30px; height: 30px; object-fit: contain; opacity: .62; filter: saturate(.75); transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .rail-item .rail-tool-icon { width: 22px; height: 22px; border-radius: 6px; }
+:root[data-theme="courier"] .rail-item:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+:root[data-theme="courier"] .rail-item:hover:not(:disabled) svg,
+:root[data-theme="courier"] .rail-item:hover:not(:disabled) .rail-art { transform: translateY(-1px) scale(1.06); opacity: .9; }
+/* Selected: no white fill (the ink-drawn icons would vanish on it); a dark well with a white hairline ring. */
+:root[data-theme="courier"] .rail-item.active { background: var(--selected); color: var(--text); font-weight: 500; box-shadow: inset 0 0 0 1.5px var(--text); }
+:root[data-theme="courier"] .rail-item.active .rail-art { opacity: 1; filter: none; }
+:root[data-theme="courier"] .rail-item:nth-child(2) { margin-bottom: 0; }
+
+/* Main column and the right sidebar sit in rounded panels */
+:root[data-theme="courier"] .main { min-width: 0; }
+:root[data-theme="courier"] .view { border-radius: var(--radius-lg); overflow: hidden; margin-bottom: 0; }
+:root[data-theme="courier"] .sidebar { border: 0; background: transparent; margin-bottom: 0; }
+:root[data-theme="courier"] .side-panes { gap: 0; }
+:root[data-theme="courier"] .side-section,
+:root[data-theme="courier"] .side-files { border: 0; border-radius: var(--radius-lg); background: var(--surface); padding: 14px 16px 16px; }
+:root[data-theme="courier"] .side-toggle { font: 700 17px/1 var(--font-display); letter-spacing: .06em; color: var(--text); height: 30px; }
+:root[data-theme="courier"] .side-toggle:hover { color: var(--text); }
+:root[data-theme="courier"] .side-meta { font-size: 11px; }
+:root[data-theme="courier"] .side-sash { height: 10px; background: transparent; box-shadow: none; }
+:root[data-theme="courier"] .side-sash:not(.idle):hover, :root[data-theme="courier"] .side-sash.dragging { background: transparent; box-shadow: none; }
+:root[data-theme="courier"] .side-sash::before { content: ""; position: absolute; left: 40%; right: 40%; top: 4px; height: 2px; border-radius: 1px; background: transparent; transition: background var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .side-sash:not(.idle):hover::before, :root[data-theme="courier"] .side-sash.dragging::before { background: var(--line-strong); }
+
+/* Changes / Outputs / Terminals: a pill segment */
+:root[data-theme="courier"] .side-tabs { border: 0; padding: 3px; gap: 2px; border-radius: 999px; background: var(--bg); margin-bottom: 12px; }
+:root[data-theme="courier"] .side-tabs button { flex: 1; justify-content: center; height: 28px; border-radius: 999px; color: var(--text-3); }
+:root[data-theme="courier"] .side-tabs button.pane-chev { flex: none; }
+:root[data-theme="courier"] .side-tabs button[aria-selected="true"] { background: var(--selected); color: var(--text); }
+
+/* ---------- Team: the wallet stack (Daily Grind) ---------- */
+:root[data-theme="courier"] .team { gap: 0; padding-top: 4px; }
+:root[data-theme="courier"] .team-row { margin-top: -10px; --card: var(--card-0); }
+:root[data-theme="courier"] .team-row:first-child { margin-top: 0; }
+:root[data-theme="courier"] .team-row:hover { z-index: 2; }
+:root[data-theme="courier"] .team-row .agent {
+  min-height: 58px; padding: 11px 40px 20px 14px; align-items: flex-start; border: 0; border-radius: 18px;
+  background: var(--card); color: var(--card-ink);
+  box-shadow: 0 -1px 0 rgba(255, 255, 255, .12) inset, 0 -8px 22px rgba(0, 0, 0, .45);
+  transition: background var(--dur-slow) var(--ease-out), padding var(--dur-slow) var(--ease-out), transform var(--dur) var(--ease-out), filter var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .team-row .agent.button:hover:not(:disabled) { background: var(--card); transform: translateY(-3px); filter: brightness(1.05); }
+:root[data-theme="courier"] .team-row:nth-child(6n+2) { --card: var(--card-1); }
+:root[data-theme="courier"] .team-row:nth-child(6n+3) { --card: var(--card-2); }
+:root[data-theme="courier"] .team-row:nth-child(6n+4) { --card: var(--card-3); }
+:root[data-theme="courier"] .team-row:nth-child(6n+5) { --card: var(--card-4); }
+:root[data-theme="courier"] .team-row:nth-child(6n+6) { --card: var(--card-5); }
+:root[data-theme="courier"] .team-row:has(.agent.selected) { --card: var(--card-front); }
+:root[data-theme="courier"] .team-row .agent.selected, :root[data-theme="courier"] .team-row .agent.list-row.selected { box-shadow: 0 -10px 26px rgba(0, 0, 0, .5); background: var(--card); padding-bottom: 18px; }
+:root[data-theme="courier"] .team-row:last-child .agent { padding-bottom: 14px; }
+:root[data-theme="courier"] .team-row .row-text b { font: 700 19px/1.05 var(--font-display); letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme="courier"] .team-row .row-text small { color: rgba(17, 17, 17, .8); font: 500 11px var(--font-mono); margin-top: 2px; }
+:root[data-theme="courier"] .team-row .status { color: rgba(17, 17, 17, .85); font: 500 11px var(--font-mono); }
+:root[data-theme="courier"] .team-row .status i { box-shadow: 0 0 0 1.5px rgba(17, 17, 17, .55); }
+:root[data-theme="courier"] .team-row .row-icon { margin-top: 2px; }
+:root[data-theme="courier"] .team-row .row-more { top: 10px; color: var(--card-ink); }
+:root[data-theme="courier"] .team-row .row-more:hover { background: rgba(0, 0, 0, .1); color: var(--card-ink); }
+:root[data-theme="courier"] .team-row .row-start { color: var(--card-ink); border-color: rgba(0, 0, 0, .2); background: rgba(255, 255, 255, .35); }
+:root[data-theme="courier"] .team-row .row-actions { position: absolute; right: 58px; top: 10px; margin: 0; }
+:root[data-theme="courier"] .team-row.has-actions .agent .status > span { display: none; }
+:root[data-theme="courier"] .team-row .row-start { height: 22px; padding: 0 9px; font-size: 11px; }
+:root[data-theme="courier"] .save-team { margin-top: 12px; }
+
+/* Activity feed */
+:root[data-theme="courier"] .feed { gap: 14px; padding: 0 2px; }
+:root[data-theme="courier"] .feed li { grid-template-columns: 46px 1fr; gap: 10px; }
+
+/* ---------- Bottom bar: servers + version ---------- */
+:root[data-theme="courier"] .rail-servers { border: 0; background: transparent; padding: 8px 0 8px 4px; gap: 8px; min-height: 0; }
+:root[data-theme="courier"] .rail-servers-label { font: 700 13px var(--font-display); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); margin-right: 4px; }
+:root[data-theme="courier"] .rail-server { height: 30px; padding: 0 12px 0 4px; border-radius: 999px; background: var(--surface); }
+:root[data-theme="courier"] .rail-server:hover { background: var(--raised); }
+:root[data-theme="courier"] .version-text, :root[data-theme="courier"] .site-link { font-family: var(--font-mono); }
+:root[data-theme="courier"] .version-update { height: 30px; border-radius: 999px; padding: 0 14px; color: var(--text-on-primary); }
+
+/* ---------- Controls ---------- */
+:root[data-theme="courier"] .button { border-radius: 999px; padding: 0 14px; border-color: transparent; background: var(--raised); }
+:root[data-theme="courier"] .button:hover:not(:disabled) { background: var(--selected); }
+:root[data-theme="courier"] .button.primary { background: var(--primary); color: var(--text-on-primary); }
+:root[data-theme="courier"] .button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+:root[data-theme="courier"] .button.ghost { background: transparent; }
+:root[data-theme="courier"] .button.ghost:hover:not(:disabled) { background: var(--hover); }
+:root[data-theme="courier"] .button.danger { background: var(--danger); color: #fff; }
+:root[data-theme="courier"] .icon-button { border-radius: 999px; width: 30px; height: 30px; }
+:root[data-theme="courier"] input:where(:not([type=checkbox]):not([type=radio])),
+:root[data-theme="courier"] select,
+:root[data-theme="courier"] textarea { border-radius: var(--radius); border-color: var(--line-strong); background: var(--bg); }
+:root[data-theme="courier"] .tabs { border: 0; border-radius: 999px; padding: 3px; background: var(--surface); }
+:root[data-theme="courier"] .tab { height: 26px; }
+:root[data-theme="courier"] .tab-indicator { top: 3px; left: 3px; height: 26px; border-radius: 999px; background: var(--selected); box-shadow: none; }
+:root[data-theme="courier"] .seg { border: 0; border-radius: 999px; padding: 3px; background: var(--surface); }
+:root[data-theme="courier"] .list-row { border-radius: var(--radius); }
+:root[data-theme="courier"] .list-row.selected { background: var(--selected); box-shadow: none; }
+:root[data-theme="courier"] .popover, :root[data-theme="courier"] .menu { border-radius: 18px; padding: 6px; }
+:root[data-theme="courier"] .menu-item { border-radius: 10px; height: 34px; }
+:root[data-theme="courier"] .dialog { border-radius: 24px; background: var(--surface); }
+:root[data-theme="courier"] .dialog-head h2 { font: 700 24px/1.1 var(--font-display); letter-spacing: .02em; text-transform: uppercase; }
+:root[data-theme="courier"] .dialog-overlay { background: rgba(0, 0, 0, .66); }
+:root[data-theme="courier"] .toast { border-radius: 18px; }
+
+/* ---------- Pages: big condensed titles, generous padding ---------- */
+:root[data-theme="courier"] .page { background: var(--surface); }
+:root[data-theme="courier"] .page h1 { font: 700 44px/.95 var(--font-display); letter-spacing: .005em; text-transform: uppercase; }
+:root[data-theme="courier"] .page h2 { font: 700 20px/1.1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; }
+:root[data-theme="courier"] .label { font: 700 13px var(--font-display); letter-spacing: .08em; }
+:root[data-theme="courier"] .page-switch { border: 0; padding: 14px 16px 6px; background: var(--surface); }
+
+/* ---------- Chat ---------- */
+:root[data-theme="courier"] .chat-head { border: 0; height: 52px; padding: 0 12px; background: var(--surface); }
+:root[data-theme="courier"] .chat-title > b { font: 700 18px/1 var(--font-display); letter-spacing: .06em; text-transform: uppercase; }
+:root[data-theme="courier"] .chat-title .model-switch { border-radius: 999px; border: 0; background: var(--raised); padding: 4px 8px; min-height: 30px; }
+:root[data-theme="courier"] .chat { border-radius: var(--radius-lg); overflow: hidden; }
+:root[data-theme="courier"] .chat, :root[data-theme="courier"] .chat-pane { background: var(--surface); }
+:root[data-theme="courier"] .msg-bubble { border: 0; background: var(--raised); border-radius: 6px 18px 18px 18px; }
+:root[data-theme="courier"] .composer { border: 0; border-radius: var(--radius-lg); background: var(--raised); padding: 12px 12px 10px 18px; }
+:root[data-theme="courier"] .composer:focus-within { box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root[data-theme="courier"] .composer .send { width: 40px; height: 40px; padding: 0; border-radius: 50%; }
+:root[data-theme="courier"] .mic-button { width: 40px; height: 40px; }
+:root[data-theme="courier"] .recipient { height: 30px; border-radius: 999px; background: var(--surface); padding: 0 10px 0 12px; }
+:root[data-theme="courier"] .stop { border-radius: 999px; }
+:root[data-theme="courier"] .jump-bottom { border: 0; background: var(--raised); }
+
+/* Office / music stage: rounded, sits inside the view panel */
+:root[data-theme="courier"] .stage { background: var(--bg); }
+:root[data-theme="courier"] .office-bar { border: 0; background: rgba(0, 0, 0, .66); backdrop-filter: blur(10px); top: 14px; right: 14px; padding: 3px; }
+:root[data-theme="courier"] .splitter::after { background: transparent; }
+
+/* Page transitions: rise in, never a hard cut */
+:root[data-theme="courier"] .view { animation: courier-in var(--dur-slow) var(--ease-out); }
+@keyframes courier-in { from { opacity: 0; transform: translateY(8px) scale(.995); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] .view { animation: fade var(--dur) linear; }
+  :root[data-theme="courier"] .team-row:hover { transform: none; }
+}
+
+/* Colourful pixel light under the message box (PixelBeam): clipped to the box, never catches the pointer */
+.pixel-beam-clip { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; z-index: 0; }
+.pixel-beam { position: absolute; inset: 0; width: 100%; height: 100%; }
+:root[data-theme="courier"] .composer > :not(.pixel-beam-clip):not(.jump-bottom):not(.mention-menu):not(.drop-hint) { position: relative; z-index: 1; }
+
+/* Usage in the top bar: provider icon, ten LED cells, percent. Cells light up one after another. */
+.usage-bar-leds { border: 0; padding: 0; gap: 4px; flex-wrap: nowrap; }
+.usage-bar-leds .usage-chip { height: 32px; padding: 0 10px; gap: 8px; border: 0; border-radius: 999px; background: transparent; font: 500 11px var(--font-mono); color: var(--text-2); transition: background var(--dur) var(--ease-out); }
+.usage-bar-leds .usage-chip:hover, .usage-bar-leds .usage-chip:focus-visible { background: var(--surface); color: var(--text); }
+.usage-leds { display: grid; grid-template-columns: repeat(10, 4px); gap: 2px; }
+.usage-leds i { height: 12px; border-radius: 1.5px; background: var(--selected); transition: background var(--dur) var(--ease-out); }
+.usage-leds i.on { background: var(--status-working); }
+.usage-chip.warn .usage-leds i.on { background: var(--status-waiting); }
+.usage-chip.crit .usage-leds i.on { background: var(--status-error); }
+:root[data-theme="courier"] .usage-tip { border-radius: 18px; background: var(--raised); animation: pop var(--dur) var(--ease-out); }
+
+/* ---------- Music scene: the courier woodblock behind the agent ---------- */
+:root[data-theme="courier"] .music-scene { background: #000; }
+:root[data-theme="courier"] .music-backdrop { inset: 0; background: #000 url("/scenes/courier.jpg") right 68% / cover no-repeat !important; filter: none; transform: none; animation: courier-pan 40s ease-in-out infinite alternate; }
+:root[data-theme="courier"] .music-backdrop::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #000 0%, rgba(0,0,0,.72) 32%, rgba(0,0,0,0) 62%), linear-gradient(0deg, rgba(0,0,0,.55), transparent 40%); }
+@keyframes courier-pan { to { background-position: right 58%; } }
+/* Spotify-style: the cover big at the top left, the track and its controls under it */
+:root[data-theme="courier"] .music-main { display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: start; align-content: stretch; gap: 12px; padding: 20px 24px 10px; max-width: none; }
+:root[data-theme="courier"] .music-art { height: 100%; width: auto; max-height: 280px; min-height: 72px; aspect-ratio: 1; border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, .6); animation: courier-cover var(--dur-slow) var(--ease-out); }
+@keyframes courier-cover { from { opacity: 0; transform: scale(.94); } }
+:root[data-theme="courier"] .music-info { gap: 2px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: end; max-width: 520px; width: 100%; }
+:root[data-theme="courier"] .music-info > :not(.music-controls) { grid-column: 1; }
+:root[data-theme="courier"] .music-info > .music-controls { grid-column: 2; grid-row: 1 / span 5; align-self: end; }
+:root[data-theme="courier"] .music-title { font-size: 15px; font-weight: 600; -webkit-line-clamp: 1; }
+:root[data-theme="courier"] .music-artist { font-size: 12px; }
+:root[data-theme="courier"] .music-source { font-size: 11px; }
+:root[data-theme="courier"] .music-progress { height: 3px; margin-top: 6px; }
+:root[data-theme="courier"] .music-controls { position: static; margin: 0; gap: 6px; }
+:root[data-theme="courier"] .music-btn { width: 32px; height: 32px; }
+:root[data-theme="courier"] .music-btn svg { width: 18px; height: 18px; }
+:root[data-theme="courier"] .music-btn.main { width: 36px; height: 36px; }
+:root[data-theme="courier"] .music-viz { height: 18%; min-height: 32px; margin: 0; width: 100%; opacity: .55; }
+
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .music-backdrop, :root[data-theme="courier"] .music-art { animation: none; } }
+
+/* Message box: the textarea has no field look of its own */
+:root[data-theme="courier"] .composer textarea { background: transparent; border: 0; border-radius: 0; padding-left: 0; }
+/* Quiet scrollbars: visible only while the pointer is over the panel */
+:root[data-theme="courier"] .sidebar *, :root[data-theme="courier"] .page { scrollbar-color: transparent transparent; }
+:root[data-theme="courier"] .sidebar *:hover, :root[data-theme="courier"] .page:hover { scrollbar-color: var(--line-strong) transparent; }
+:root[data-theme="courier"] .workbench:not(.ide-open) .ide-resizer::after { background: transparent; }
+:root[data-theme="courier"] .chat-title select { field-sizing: content; max-width: 240px; }
+:root[data-theme="courier"] .team-row .agent.selected + .row-actions, :root[data-theme="courier"] .team-row .row-actions { z-index: 3; }
+
+/* Pages rendered straight into main (Home, Servers…) get the same rounded panel */
+:root[data-theme="courier"] .main > .page, :root[data-theme="courier"] .main > .view > .page { border-radius: var(--radius-lg); }
+:root[data-theme="courier"] .main > .page { margin-bottom: 0; }
+/* Composer bits */
+:root[data-theme="courier"] .recipient select { background: transparent; border: 0; }
+:root[data-theme="courier"] .composer-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* Search palette: the last row is never cut */
+:root[data-theme="courier"] .palette { border-radius: 22px; padding: 8px; }
+:root[data-theme="courier"] .palette-list { padding-bottom: 6px; scroll-padding-bottom: 6px; }
+/* Colour swatches */
+:root[data-theme="courier"] input[type="color"] { border-radius: 999px; border: 1px solid var(--line-strong); overflow: hidden; padding: 2px; }
+:root[data-theme="courier"] input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+:root[data-theme="courier"] input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 999px; }
+/* List columns inside pages: a tonal well instead of a 1px divider */
+:root[data-theme="courier"] .threads, :root[data-theme="courier"] .tpl-list, :root[data-theme="courier"] .server-list { border-right: 0; background: var(--raised); border-radius: 18px; margin: 12px 0 12px 12px; align-self: stretch; }
+:root[data-theme="courier"] .mem-list { border-right: 0; background: var(--raised); border-radius: 18px; padding: 10px; margin-right: 16px; }
+/* Disabled buttons: quiet, readable */
+:root[data-theme="courier"] .button:disabled { opacity: 1; background: var(--raised); color: var(--text-3); }
+:root[data-theme="courier"] .tpl-tabs .tab { padding: 0 10px; }
+/* Files / IDE panel: a rounded panel of its own beside the chat */
+:root[data-theme="courier"] .ide-slot { border-radius: var(--radius-lg); overflow: hidden; }
+:root[data-theme="courier"] .ide { background: var(--surface); border-radius: var(--radius-lg); overflow: hidden; }
+:root[data-theme="courier"] .workbench.ide-open { grid-template-columns: var(--ide-w) var(--gutter) minmax(0, 1fr); column-gap: 0; }
+:root[data-theme="courier"] .ide-resizer::after { background: transparent; }
+
+/* ---------- Home: the new operation starts on the courier print ---------- */
+:root[data-theme="courier"] .view:has(> .page.home) { background: var(--surface); }
+:root[data-theme="courier"] .page.home { background: transparent; max-width: 1080px; padding-top: 24px; }
+:root[data-theme="courier"] .home-start { position: relative; isolation: isolate; padding: 44px 32px 28px; border-radius: 24px; overflow: hidden; background: #000 url("/scenes/courier.jpg") right 64% / cover no-repeat; animation: courier-in var(--dur-slow) var(--ease-out); }
+:root[data-theme="courier"] .home-start::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, #000 0%, rgba(0,0,0,.78) 38%, rgba(0,0,0,.15) 70%), linear-gradient(0deg, rgba(0,0,0,.7), transparent 55%); }
+:root[data-theme="courier"] .home-start h1 { font-size: clamp(48px, 8vh, 80px); line-height: .9; }
+:root[data-theme="courier"] .home-start .lead { margin-top: 12px; max-width: 420px; color: var(--text-2); }
+:root[data-theme="courier"] .start-row { margin-top: 120px; border: 0; border-radius: 18px; background: rgba(17, 17, 19, .82); backdrop-filter: blur(14px); }
+:root[data-theme="courier"] .home-lists .label { font-size: 15px; color: var(--text-2); }
+
+/* ---------- Settings: rows breathe, pickers keep a sane width ---------- */
+:root[data-theme="courier"] .setting-row { padding: 16px 0; }
+:root[data-theme="courier"] .setting-row select, :root[data-theme="courier"] .setting-row input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]) { max-width: 340px; background: var(--raised); border-color: transparent; }
+
+:root[data-theme="courier"] .tpl-list { overflow-x: hidden; }
+:root[data-theme="courier"] .palette-list { max-height: min(440px, 60vh); -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent); }
+:root[data-theme="courier"] .button.primary:disabled, :root[data-theme="courier"] .button.danger:disabled { opacity: 1; background: var(--raised); color: var(--text-3); }
+:root[data-theme="courier"] .tpl-list-head { flex-wrap: nowrap; min-width: 0; }
+:root[data-theme="courier"] .tpl-list-head .tpl-tabs { flex: 1 1 auto; min-width: 0; margin-left: 0; }
+:root[data-theme="courier"] .tpl-list-head .tpl-tabs .tab { padding: 0 6px; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:root[data-theme="courier"] .tpl-list-head > :not(.tpl-tabs) { flex: none; }
+
+/* Sub-tabs (Team/Tasks/Messages, Tools/Plugins, Templates/Skills/Memory) and the page under them are one panel: no seam */
+:root[data-theme="courier"] .main > .view > .page-switch + .page { border-radius: 0; }
+:root[data-theme="courier"] .page-switch { border-bottom: 0; box-shadow: none; }
+
+/* ---------- Overview > Team: a wall of agent monitors ---------- */
+:root[data-theme="courier"] .overview { padding: 16px; background: var(--surface); }
+:root[data-theme="courier"] .tile-grid { gap: 14px; }
+:root[data-theme="courier"] .tile {
+  border: 0; border-radius: 22px; background: var(--term-bg); box-shadow: inset 0 0 0 1px var(--line);
+  animation: courier-tile var(--dur-slow) var(--ease-out) both;
+  transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .tile:nth-child(2) { animation-delay: 70ms; } :root[data-theme="courier"] .tile:nth-child(3) { animation-delay: 140ms; } :root[data-theme="courier"] .tile:nth-child(n+4) { animation-delay: 210ms; }
+@keyframes courier-tile { from { opacity: 0; transform: translateY(16px) scale(.985); } }
+:root[data-theme="courier"] .tile:hover { transform: translateY(-3px); box-shadow: inset 0 0 0 1px var(--line-strong), 0 22px 50px rgba(0, 0, 0, .45); }
+/* A working agent's monitor breathes with a soft white ring */
+:root[data-theme="courier"] .tile:has(.status-working) { animation: courier-tile var(--dur-slow) var(--ease-out) both, courier-live 2.4s ease-in-out 600ms infinite; }
+@keyframes courier-live { 50% { box-shadow: inset 0 0 0 1.5px rgba(245, 245, 247, .55); } }
+:root[data-theme="courier"] .tile-head { height: 50px; padding: 0 10px 0 16px; border: 0; background: var(--raised); }
+:root[data-theme="courier"] .tile-head .agent-id b, :root[data-theme="courier"] .tile-head b { font: 700 19px/1 var(--font-display); letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme="courier"] .tile .terminal { padding: 12px 0 12px 16px; }
+
+/* ---------- Overview > Tasks: columns are folder-tab stacks (R08) ---------- */
+:root[data-theme="courier"] .task-board { gap: 14px; padding: 8px 24px 24px; }
+:root[data-theme="courier"] .task-col { border: 0; border-radius: 22px; background: var(--raised); }
+:root[data-theme="courier"] .task-col-head { padding: 16px 16px 10px; font: 700 17px/1 var(--font-display); letter-spacing: .06em; text-transform: uppercase; }
+:root[data-theme="courier"] .task-card { border: 0; border-radius: 14px; padding: 12px 14px; background: var(--bg); transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out); animation: courier-tile var(--dur) var(--ease-out) both; }
+:root[data-theme="courier"] .task-card:hover { transform: translateY(-2px); background: var(--hover); }
+
+/* ---------- Settings: sticky section index on the left, rows on the right (R07) ---------- */
+:root[data-theme="courier"] .page.settings { max-width: none; padding: 32px max(40px, calc((100% - 1000px) / 2)); }
+:root[data-theme="courier"] .settings-group { display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 32px; margin-bottom: 36px; animation: courier-in var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .settings-group > .label, :root[data-theme="courier"] .settings-group > h2 { grid-column: 1; grid-row: 1 / span 40; align-self: start; position: sticky; top: 0; padding-top: 16px; font: 700 24px/1 var(--font-display); letter-spacing: .04em; color: var(--text); }
+:root[data-theme="courier"] .settings-group > :not(.label):not(h2) { grid-column: 2; }
+:root[data-theme="courier"] .setting-row { border-bottom-color: var(--line); }
+
+/* ---------- Search palette: big type, results rise in ---------- */
+:root[data-theme="courier"] .palette { max-width: 620px; background: var(--raised); }
+:root[data-theme="courier"] .palette-input { border: 0; padding: 4px 12px; border-radius: 16px; background: var(--bg); }
+:root[data-theme="courier"] .palette-input input { height: 52px; font: 600 22px var(--font-ui); background: transparent; border: 0; }
+:root[data-theme="courier"] .palette-list > * { animation: courier-row var(--dur) var(--ease-out) both; }
+:root[data-theme="courier"] .palette-list > :nth-child(2) { animation-delay: 25ms; } :root[data-theme="courier"] .palette-list > :nth-child(3) { animation-delay: 50ms; } :root[data-theme="courier"] .palette-list > :nth-child(4) { animation-delay: 75ms; } :root[data-theme="courier"] .palette-list > :nth-child(n+5) { animation-delay: 100ms; }
+@keyframes courier-row { from { opacity: 0; transform: translateY(6px); } }
+:root[data-theme="courier"] .palette-list .menu-item, :root[data-theme="courier"] .palette-list button { border-radius: 12px; min-height: 40px; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] .tile, :root[data-theme="courier"] .task-card, :root[data-theme="courier"] .settings-group, :root[data-theme="courier"] .palette-list > * { animation: none; }
+}
+
+/* ---------- Brain / Share: form pages read like a printed spec sheet ---------- */
+:root[data-theme="courier"] .tpl-section, :root[data-theme="courier"] .share-section { border-color: var(--line); padding: 26px 0; animation: courier-in var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .tpl-section:nth-of-type(2), :root[data-theme="courier"] .share-section:nth-of-type(2) { animation-delay: 60ms; }
+:root[data-theme="courier"] .tpl-section:nth-of-type(3), :root[data-theme="courier"] .share-section:nth-of-type(3) { animation-delay: 120ms; }
+:root[data-theme="courier"] .tpl-section:nth-of-type(n+4), :root[data-theme="courier"] .share-section:nth-of-type(n+4) { animation-delay: 180ms; }
+:root[data-theme="courier"] .tpl-section header h2, :root[data-theme="courier"] .share-section h2 { font: 700 22px/1 var(--font-display); letter-spacing: .05em; text-transform: uppercase; color: var(--text); }
+:root[data-theme="courier"] .tpl-section header { position: sticky; top: 12px; align-self: start; }
+:root[data-theme="courier"] .share-card { border: 0; border-radius: 18px; background: var(--raised); }
+:root[data-theme="courier"] .share-bar { border-top: 0; background: var(--raised); }
+/* List rows (templates, memory, skills, servers): rows slide right a touch on hover */
+:root[data-theme="courier"] .tpl-list .list-row, :root[data-theme="courier"] .mem-row, :root[data-theme="courier"] .server-row { border-radius: 12px; transition: background var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .tpl-list .list-row:hover, :root[data-theme="courier"] .mem-row:hover, :root[data-theme="courier"] .server-row:hover { transform: translateX(3px); }
+:root[data-theme="courier"] .skill-item { border-color: var(--line); }
+/* Skills board groups: rounded wells that lift when a skill is dragged over them */
+:root[data-theme="courier"] .sb-group { border: 0; border-radius: 22px; background: var(--raised); padding: 14px 16px 16px; transition: background var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .sb-group.over { transform: translateY(-3px); box-shadow: inset 0 0 0 1.5px var(--text); background: var(--hover); }
+:root[data-theme="courier"] .sb-group header b { font: 700 18px/1 var(--font-display); letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme="courier"] .sb-chip { border-radius: 999px; }
+/* Servers: the empty state and list in the same voice */
+:root[data-theme="courier"] .server-list-head h1 { font-size: 40px; }
+:root[data-theme="courier"] .server-empty h2, :root[data-theme="courier"] .empty h2 { font: 700 26px/1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .tpl-section, :root[data-theme="courier"] .share-section { animation: none; } }
+/* Servers with nothing saved yet: the pagoda from the rail stands over the empty state */
+:root[data-theme="courier"] .page.servers .empty::before { content: ""; display: block; width: 120px; height: 120px; margin: 0 auto 18px; background: url("/rail/servers.png") center / contain no-repeat; animation: courier-rise-art 700ms var(--ease-out) both; }
+@keyframes courier-rise-art { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+
+/* ---------- Sliding selection (theme/glider.ts): the highlight slides between buttons ---------- */
+.glider { display: none; }
+:root[data-theme="courier"] .has-glider { position: relative; isolation: isolate; }
+:root[data-theme="courier"] .has-glider > .glider {
+  display: block; position: absolute; left: 0; top: 0; z-index: 0; border-radius: 999px; background: var(--selected); pointer-events: none;
+  transition: transform var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out), height var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .has-glider > .glider.no-anim { transition: none; }
+:root[data-theme="courier"] .has-glider > button { position: relative; z-index: 1; transition: color var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .has-glider > button[aria-selected="true"], :root[data-theme="courier"] .has-glider > button.on, :root[data-theme="courier"] .has-glider > button[aria-pressed="true"] { background: transparent; }
+:root[data-theme="courier"] .mem-seg { border: 0; border-radius: 999px; padding: 3px; background: var(--raised); }
+:root[data-theme="courier"] .mem-seg button { border-radius: 999px; height: 28px; padding: 0 12px; }
+:root[data-theme="courier"] .seg.has-glider > .glider { background: var(--primary); }
+:root[data-theme="courier"] .seg button.on { color: var(--text-on-primary); }
+:root[data-theme="courier"] .sb-filters.has-glider > .glider { background: var(--text); }
+:root[data-theme="courier"] .sb-filters button { border-radius: 999px; }
+:root[data-theme="courier"] .sb-filters button[aria-selected="true"] { border-color: transparent; }
+:root[data-theme="courier"] .side-tabs.has-glider > .glider { background: var(--selected); }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .has-glider > .glider { transition: none; } }
+
+/* ---------- Sliding selection (theme/glider.ts): one pill glides under the chosen tab ---------- */
+:root[data-theme="courier"] .has-glider { position: relative; isolation: isolate; }
+:root[data-theme="courier"] .has-glider > .glider {
+  position: absolute; left: 0; top: 0; z-index: -1; border-radius: 999px; background: var(--selected); pointer-events: none;
+  transition: transform var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out), height var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out);
+}
+:root[data-theme="courier"] .has-glider > :not(.glider)[aria-selected="true"],
+:root[data-theme="courier"] .has-glider > :not(.glider)[aria-checked="true"],
+:root[data-theme="courier"] .has-glider > :not(.glider)[aria-pressed="true"],
+:root[data-theme="courier"] .has-glider > :not(.glider).on { background: transparent !important; box-shadow: none !important; }
+:root[data-theme="courier"] .has-glider > button, :root[data-theme="courier"] .has-glider > [role="tab"] { transition: color var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .has-glider > .tab-indicator { display: none; }
+/* Skill group filters are white pills: the glider is white there too */
+:root[data-theme="courier"] .sb-filters.has-glider > .glider { background: var(--text); }
+:root[data-theme="courier"] .mem-seg, :root[data-theme="courier"] .ide-seg { border: 0; border-radius: 999px; padding: 3px; background: var(--bg); }
+:root[data-theme="courier"] .mem-seg button, :root[data-theme="courier"] .ide-seg button { border-radius: 999px; }
+
+/* The content under a tab fades and rises in when the tab changes (bodies that are keyed by tab remount) */
+:root[data-theme="courier"] .side-tab-body, :root[data-theme="courier"] .tpl-page > *, :root[data-theme="courier"] .mem-page > :not(.mem-toolbar),
+:root[data-theme="courier"] .skills-view > *, :root[data-theme="courier"] .share-page > * { animation: courier-in var(--dur-slow) var(--ease-out) both; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] .has-glider > .glider { transition: none; }
+}
+/* Templates list: tabs on their own row, the second row is search (Agents) or a full-width New button (Teams, Workflows) */
+.tpl-new { width: 100%; justify-content: flex-start; height: 34px; }
+
+/* ---------- Template editor: numbered sections on a vertical rail, the plumb marker sits on the section in use (R14) ---------- */
+:root[data-theme="courier"] .tpl-form, :root[data-theme="courier"] .tpl-scroll { counter-reset: tplsec; }
+:root[data-theme="courier"] .tpl-section { position: relative; counter-increment: tplsec; }
+:root[data-theme="courier"] .tpl-section header { padding-left: 26px; }
+:root[data-theme="courier"] .tpl-section header::before { content: counter(tplsec, decimal-leading-zero); display: block; margin-bottom: 8px; font: 500 11px var(--font-mono); color: var(--text-3); letter-spacing: .08em; }
+:root[data-theme="courier"] .tpl-section::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+:root[data-theme="courier"] .tpl-section::after { content: ""; position: absolute; left: 2px; top: 30px; width: 9px; height: 9px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--text-3); transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .tpl-section:focus-within::after { background: var(--text); box-shadow: 0 0 0 5px rgba(245, 245, 247, .12); transform: scale(1.15); }
+:root[data-theme="courier"] .tpl-section header h2 { transition: color var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .tpl-page:has(.tpl-section:focus-within) .tpl-section:not(:focus-within) header h2 { color: var(--text-3); }
+
+/* ---------- Skills: numbered sections, hover a skill and the others dim (R13) ---------- */
+:root[data-theme="courier"] .page:has(.skill-label) { counter-reset: sksec; }
+:root[data-theme="courier"] .skill-label { counter-increment: sksec; font: 700 22px/1 var(--font-display) !important; letter-spacing: .05em; color: var(--text) !important; margin-top: 36px; }
+:root[data-theme="courier"] .skill-label::before { content: "(" counter(sksec, decimal-leading-zero) ") "; font: 500 12px var(--font-mono); color: var(--text-3); letter-spacing: .04em; vertical-align: 4px; }
+:root[data-theme="courier"] .skill-item { border: 0; border-radius: 16px; padding: 4px 12px; margin: 2px 0; transition: opacity var(--dur) var(--ease-out), background var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); animation: courier-row var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .skill-item:hover { background: var(--raised); transform: translateX(4px); }
+:root[data-theme="courier"] :has(> .skill-item:hover) > .skill-item:not(:hover) { opacity: .42; }
+
+/* ---------- Memory: the entry opens like a museum label sliding in; activity rows arrive one by one ---------- */
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) { padding: 22px 24px; margin-left: 4px; border-radius: 22px; background: var(--raised); animation: courier-label var(--dur-slow) var(--ease-out) both; }
+@keyframes courier-label { from { opacity: 0; transform: translateX(28px); clip-path: inset(0 0 0 12% round 22px); } to { clip-path: inset(0 0 0 0 round 22px); } }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > * { animation: courier-in var(--dur-slow) var(--ease-out) both; }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > :nth-child(2) { animation-delay: 80ms; }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > :nth-child(3) { animation-delay: 140ms; }
+:root[data-theme="courier"] .mem-editor:not(.mem-empty) > :nth-child(n+4) { animation-delay: 200ms; }
+:root[data-theme="courier"] .mem-editor.mem-empty { font: 700 18px var(--font-display); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+:root[data-theme="courier"] .mem-facts { border-radius: 16px; background: var(--bg); line-height: 1.8; }
+:root[data-theme="courier"] .mem-table th { border-color: var(--line); font: 700 13px var(--font-display); letter-spacing: .08em; text-transform: uppercase; }
+:root[data-theme="courier"] .mem-table td { border-color: var(--line); }
+:root[data-theme="courier"] .mem-table tbody tr { animation: courier-row var(--dur) var(--ease-out) both; }
+:root[data-theme="courier"] .mem-table tbody tr:nth-child(2) { animation-delay: 30ms; }
+:root[data-theme="courier"] .mem-table tbody tr:nth-child(3) { animation-delay: 60ms; }
+:root[data-theme="courier"] .mem-table tbody tr:nth-child(n+4) { animation-delay: 90ms; }
+
+/* ---------- Share: numbered steps, the step you are in stays bright (giga), the bar is a console with one big button ---------- */
+:root[data-theme="courier"] .share-page { counter-reset: shstep; }
+:root[data-theme="courier"] .share-section { counter-increment: shstep; transition: opacity var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .share-section h2::before { content: counter(shstep, decimal-leading-zero) "  "; font: 500 12px var(--font-mono); color: var(--text-3); vertical-align: 5px; white-space: pre; }
+:root[data-theme="courier"] .share-page:has(.share-section:focus-within) .share-section:not(:focus-within) { opacity: .5; }
+:root[data-theme="courier"] .share-bar { margin: 0 16px 16px; border-radius: 22px; min-height: 64px; }
+:root[data-theme="courier"] .share-bar .button.primary { height: 44px; padding: 0 22px; font-weight: 600; transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out); }
+:root[data-theme="courier"] .share-bar .button.primary:not(:disabled):hover { transform: scale(1.04); }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] .mem-editor:not(.mem-empty), :root[data-theme="courier"] .mem-editor > *, :root[data-theme="courier"] .skill-item, :root[data-theme="courier"] .mem-table tbody tr { animation: none; }
+}
+/* Mic while listening: same size as at rest, white with a soft pulse; the level itself is the pixel light below */
+:root[data-theme="courier"] .mic-button.recording { width: 40px; padding: 0; background: var(--selected); color: var(--text); animation: courier-mic 1.6s ease-in-out infinite; }
+:root[data-theme="courier"] .mic-button.starting { background: var(--selected); color: var(--text); }
+@keyframes courier-mic { 50% { box-shadow: 0 0 0 6px rgba(245, 245, 247, .16); } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="courier"] .mic-button.recording { animation: none; } }
+/* Long track names stop before the play controls instead of running under them */
+:root[data-theme="courier"] .music-info { max-width: 520px; }
+:root[data-theme="courier"] .music-title, :root[data-theme="courier"] .music-artist, :root[data-theme="courier"] .music-source { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+/* Collapsed side panels: the header fits whole, with even space above and below (the panel padding used to clip it) */
+:root[data-theme="courier"] .side-section.side-pane:not(.open) { min-height: 54px; padding-top: 12px; padding-bottom: 12px; }
+:root[data-theme="courier"] .side-files.side-pane:not(.open) { min-height: 62px; padding-top: 12px; padding-bottom: 12px; }
+:root[data-theme="courier"] .side-files:not(.open) .side-tabs { margin-bottom: 0; }
+:root[data-theme="courier"] .side-section, :root[data-theme="courier"] .side-files { transition: flex-grow 280ms var(--ease-out), min-height 280ms var(--ease-out), padding 280ms var(--ease-out); }
+:root[data-theme="courier"] .live { white-space: nowrap; flex: none; }
+:root[data-theme="courier"] button.recipient { padding-right: 30px; }

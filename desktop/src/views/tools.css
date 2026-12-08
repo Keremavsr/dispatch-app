@@ -1,0 +1,50 @@
+/* Extensions > Tools: every tool is a pass card in a bento grid; its logo sits in a dark inset tile, tossed at a small
+   angle (the tilted full-colour logo tiles the user liked, Daily Grind's integration passes). The tile straightens and
+   the card lifts on hover. Tokens only. */
+.tools-page .prov-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; align-content: start; }
+.tools-page .prov-list > :not(.prov-row) { grid-column: 1 / -1; }
+.tools-page .prov-row {
+  position: relative; flex-direction: column; align-items: stretch; gap: 12px; padding: 18px 18px 16px; border: 0; border-radius: 22px; background: var(--raised);
+  animation: tool-in var(--dur-slow) var(--ease-out) both;
+  transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+.tools-page .prov-row:hover { background: var(--hover); transform: translateY(-3px); box-shadow: 0 18px 40px rgba(0, 0, 0, .35); }
+@keyframes tool-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+.tools-page .prov-row:nth-child(3n+1) { animation-delay: 40ms; } .tools-page .prov-row:nth-child(3n+2) { animation-delay: 100ms; } .tools-page .prov-row:nth-child(3n) { animation-delay: 160ms; }
+/* The logo itself, big and in its own colour, tossed at a small angle: no tile or border behind it */
+.tools-page .prov-row > .prov-icon {
+  width: 46px; height: 46px; padding: 0; object-fit: contain;
+  transform: rotate(-8deg); transition: transform var(--dur-slow) var(--ease-out);
+}
+.tools-page .prov-row:nth-child(2n) > .prov-icon { transform: rotate(6deg); }
+.tools-page .prov-row:nth-child(3n) > .prov-icon { transform: rotate(-4deg); }
+.tools-page .prov-row:hover > .prov-icon { transform: rotate(0deg) scale(1.04); }
+.tools-page .prov-row > .prov-icon svg { width: 46px; height: 46px; }
+.tools-page .prov-main { gap: 6px; }
+.tools-page .prov-title b { font: 700 22px/1 var(--font-display, var(--font-ui)); letter-spacing: .04em; text-transform: uppercase; }
+.tools-page .prov-main small { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5; }
+.tools-page .prov-row > .prov-actions { margin-top: auto; justify-content: flex-start; padding-top: 4px; }
+/* Status sits top right, like the pill on a pass */
+.tools-page .prov-title .status { position: absolute; top: 20px; right: 18px; height: 24px; padding: 0 10px; border-radius: 999px; background: var(--bg); font-size: var(--text-xs); }
+@media (prefers-reduced-motion: reduce) {
+  .tools-page .prov-row, .tools-page .prov-row > .prov-icon { animation: none; transition: none; }
+  .tools-page .prov-row > .prov-icon { transform: none; }
+}
+
+/* Brand colours stay: Telegram blue with its white plane, the rest from --mark */
+.tools-page .prov-row > .tool-mark { color: var(--mark, var(--text)); }
+.tools-page .prov-row > .tool-mark.tg-blue { color: #26A5E4; position: relative; }
+.tools-page .prov-row > .tool-mark.tg-blue::before { content: ""; position: absolute; inset: 24%; border-radius: 50%; background: #fff; }
+.tools-page .prov-row > .tool-mark.tg-blue svg { position: relative; }
+
+/* Every card is the same size; a long card (Telegram's setup, its how-to) keeps the rest folded away. Hover or
+   keyboard focus grows the card open in place, over its neighbours, and it folds back when the pointer leaves. */
+/* The lead text and the add-tool form keep their own height (first two rows); every card row is one fixed size */
+.tools-page .prov-list { grid-template-rows: auto auto; grid-auto-rows: 272px; }
+.tools-page .prov-row { height: 100%; min-height: 272px; align-self: start; interpolate-size: allow-keywords; transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), height 360ms var(--ease-out); }
+/* clip, not hidden: a focused field inside can never scroll the text away, and the status pill (positioned on the card) stays visible */
+.tools-page .prov-row > .prov-main { flex: 1; min-height: 0; overflow: clip; }
+.tools-page .prov-row > .prov-main > * { flex-shrink: 0; } /* the card clips its text; the lines themselves never squeeze to nothing */
+.tools-page .prov-row:is(:hover, :focus-within) { height: auto; min-height: 100%; z-index: 4; transition-delay: 0s, 0s, 0s, 160ms; }
+/* The text stays clipped by the card while it grows, so it slides into view with the card instead of jumping ahead */
+@media (prefers-reduced-motion: reduce) { .tools-page .prov-row { transition: none; } }

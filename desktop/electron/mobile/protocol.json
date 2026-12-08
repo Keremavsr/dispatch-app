@@ -1,0 +1,42 @@
+{
+  "$comment": "Arguments are as the phone sends them (mobile/src/data/machines.ts): chat:list, overview:agents, overview:tasks and overview:messages take (machineId, projectPath). The contract between Dispatch desktop and Dispatch Mobile. Add, never change: a channel whose arguments or result change gets a new name (foo:barV2) and the old one stays until no supported phone uses it. Bump api when you add; bump minApi only to drop old phones. wire is the envelope format (mobile/wire.cjs) and changes almost never. The mobile repo keeps a copy (npm run sync-protocol) and a test fails when the copies differ.",
+  "wire": 1,
+  "api": 1,
+  "minApi": 1,
+  "channels": {
+    "tabs:list": { "since": 1 },
+    "tabs:switch": { "since": 1 },
+    "tabs:open": { "since": 1 },
+    "tabs:close": { "since": 1 },
+    "chat:list": { "since": 1 },
+    "chat:send": { "since": 1 },
+    "overview:agents": { "since": 1 },
+    "overview:agentSetting": { "since": 1 },
+    "overview:agentAction": { "since": 1 },
+    "overview:tasks": { "since": 1 },
+    "overview:messages": { "since": 1 },
+    "approvals:list": { "since": 1 },
+    "approvals:resolve": { "since": 1 },
+    "providers:list": { "since": 1 },
+    "servers:list": { "since": 1 },
+    "outputs:media": { "since": 1 },
+    "outputs:list": { "since": 1 },
+    "brain:skills": { "since": 1 },
+    "brain:templates": { "since": 1 },
+    "brain:memory": { "since": 1 },
+    "more:schedules": { "since": 1 },
+    "more:toggleSchedule": { "since": 1 },
+    "more:runSchedule": { "since": 1 },
+    "extensions:tools": { "since": 1 },
+    "extensions:restartTool": { "since": 1 },
+    "extensions:plugins": { "since": 1 }
+    ,"extensions:catalog": { "since": 1 },
+    "extensions:connectPlugin": { "since": 1 }
+  },
+  "events": {
+    "chat:update": { "since": 1 },
+    "agents:changed": { "since": 1 },
+    "approvals:changed": { "since": 1 },
+    "tabs:changed": { "since": 1 }
+  }
+}

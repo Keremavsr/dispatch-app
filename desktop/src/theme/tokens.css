@@ -1,0 +1,265 @@
+/*
+  Dispatch design tokens. The ONLY place colors, fonts, sizes and motion are defined.
+  Every other stylesheet and the xterm theme read these variables.
+*/
+:root {
+  /* Boot loader accent (amber from the logo) */
+  --boot-accent: #e9a43a;
+
+  /* Fonts */
+  --font-ui: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  /* Type scale */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+  --text-xl: 20px;
+  --leading: 1.5;
+  --tracking-label: 0.06em;
+
+  /* Surfaces (dark graphite, 4 steps) */
+  --bg: #0d0e10;
+  --surface: #131417;
+  --raised: #1a1c20;
+  --overlay: #1f2126;
+  --hover: #22252a;
+  --selected: #2c3037;
+  --selected-line: #454a53;
+  --line: #24262b;
+  --line-strong: #30333a;
+
+  /* Text (neutral steps; never tinted accent text) */
+  --text: #ebecee;
+  --text-2: #a3a6ad;
+  --text-3: #6b6f78;
+  --text-on-primary: #101114;
+
+  /* Actions */
+  --primary: #ebe7dc;
+  --primary-hover: #ffffff;
+  --danger: #e5484d;
+  --danger-hover: #f2555a;
+  --focus: #7aa2ff;
+
+  /* Switches */
+  --switch-on: #34c26b;
+  --switch-knob: #ffffff;
+
+  /* Status (dots and terminal prefixes only) */
+  --status-working: #4cc38a;
+  --status-waiting: #e2a336;
+  --status-needs: #ff7847;
+  --status-idle: #6b6f78;
+  --status-error: #e5484d;
+
+  /* Agent name colors (feed, chat author) */
+  --agent-0: #e9a46a;
+  --agent-1: #7fb4ff;
+  --agent-2: #c79cf2;
+  --agent-3: #6fd0b0;
+  --agent-4: #f08fb0;
+  --agent-5: #d6c66a;
+  --agent-you: #ebecee;
+
+  /* Provider brand fills (terminal tags) */
+  --provider-claude: #d97757;
+  --provider-codex: #ebecee;
+  --provider-antigravity: #4c8df6;
+  --provider-gemini: #4c8df6;
+  --provider-other: #454a53;
+  --provider-ink: #101114;
+
+  /* Voice */
+  --voice-bar: #ebe7dc;
+  --voice-pill: #000000;
+  --voice-pill-line: #262626;
+
+  /* Diff */
+  --diff-add: #4cc38a;
+  --diff-del: #e5484d;
+
+  /* Terminal */
+  --term-bg: #0b0c0e;
+  --term-fg: #d6d8dc;
+  --term-cursor: #ebe7dc;
+  --term-selection: #2c3038;
+
+  /* Extra fixed colors (previously hard-coded) */
+  --white: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.35);
+  --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.35);
+  --shadow-edge: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --inset-hi: rgba(255, 255, 255, 0.04);
+  --link-blue: #26a5e4;
+  --link-blue-soft: #4ea4f6;
+  --update: #2f6fed;
+  --update-hover: #3b7bff;
+  --update-glow: rgba(47, 111, 237, 0.55);
+  --update-glow-off: rgba(47, 111, 237, 0);
+  --pulse: rgba(76, 195, 138, 0.45);
+  --pulse-off: rgba(76, 195, 138, 0);
+  --spin: #3b82f6;
+  --spin-track: rgba(255, 255, 255, 0.25);
+  --spin-track-blue: rgba(59, 130, 246, 0.25);
+  --on-accent: #14161a;
+  --dictation-dim: #737373;
+  --dictation-bright: #d9d9d9;
+  --dictation-spinner: #dedede;
+  --dictation-error: #f87171;
+  --crown: #f2c14e;
+  --crown-edge: #b8862a;
+
+  /* Music scene */
+  --music-bg: #08090b;
+  --music-fg: #f4f4f5;
+  --music-fg-2: rgba(244, 244, 245, 0.72);
+  --music-fg-3: rgba(244, 244, 245, 0.6);
+  --music-fill: rgba(255, 255, 255, 0.06);
+  --music-track: rgba(255, 255, 255, 0.18);
+  --music-shadow: rgba(0, 0, 0, 0.5);
+  --music-on-fg: #0b0b0d;
+
+  /* Office scenes (canvas): floor, wall, props */
+  --office-floor-a: #b48355;
+  --office-floor-b: #ad7c4f;
+  --office-floor-edge: #9c6e45;
+  --office-wall: #d9caa9;
+  --office-wall-edge: #b4a78c;
+  --office-wall-line: #cbbd9a;
+  --office-shadow: rgba(0, 0, 0, 0.22);
+  --agent-6: #7fd0e0;
+  --agent-7: #e5846a;
+  --boss: #ebe7dc;
+
+  /* Glass (used by the Frosted Glass theme; harmless elsewhere) */
+  --glass-blur: 0px;
+  --glass-sat: 100%;
+  --glass-edge: transparent;
+  --glass-shine: transparent;
+
+  /* Boot loader */
+  --loader-bar: var(--primary);
+  --loader-track: var(--line);
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --border: 1px solid var(--line);
+  --border-strong: 1px solid var(--line-strong);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--line-strong);
+
+  /* Spacing (4px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Layout */
+  --topbar-h: 44px;
+  --rail-w: 68px;
+  --sidebar-w: 300px;
+  --row-h: 30px;
+  --control-h: 30px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur: 180ms;
+  --dur-slow: 260ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur: 0ms; --dur-slow: 0ms; }
+}
+
+/*
+  Themes. Each theme only re-declares tokens. Users can override accent, background, surface and text
+  for any theme in Settings > Appearance; the overrides are written inline on <html> by src/theme/theme.ts.
+*/
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f2; --surface: #ffffff; --raised: #f0f0ed; --overlay: #ffffff; --hover: #e9e9e5;
+  --selected: #deded9; --selected-line: #b9b9b2; --line: #e1e1dc; --line-strong: #cfcfc8;
+  --text: #17181a; --text-2: #55585f; --text-3: #8a8d94; --text-on-primary: #ffffff;
+  --primary: #1d1e21; --primary-hover: #000000;
+  --term-bg: #fbfbfa; --term-fg: #26282c; --term-cursor: #1d1e21; --term-selection: #d9dce2;
+  --voice-bar: #1d1e21; --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--line-strong);
+  --agent-you: #17181a; --provider-codex: #17181a;
+  --switch-on: #2ba35a;
+}
+
+:root[data-theme="frosted"] {
+  color-scheme: dark;
+  /* Not too dark: a blue-grey glass. Panels are translucent so the blurred window material shows through. */
+  --bg: rgba(38, 44, 56, 0.50);
+  --surface: rgba(52, 60, 76, 0.42);
+  --raised: rgba(68, 78, 96, 0.40);
+  --overlay: rgba(46, 54, 70, 0.78);
+  --hover: rgba(255, 255, 255, 0.08);
+  --selected: rgba(255, 255, 255, 0.14);
+  --selected-line: rgba(255, 255, 255, 0.34);
+  --line: rgba(255, 255, 255, 0.12);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --text: #f3f6fb; --text-2: #c3cad8; --text-3: #8e98ab; --text-on-primary: #10141c;
+  --primary: #eef3ff; --primary-hover: #ffffff;
+  --term-bg: rgba(24, 29, 40, 0.55); --term-fg: #e6ebf5; --term-cursor: #eef3ff; --term-selection: rgba(255, 255, 255, 0.2);
+  --voice-bar: #eef3ff;
+  --shadow-pop: 0 16px 40px rgba(8, 12, 22, 0.45), 0 0 0 1px var(--line-strong);
+  --glass-blur: 22px; --glass-sat: 150%;
+  --glass-edge: rgba(255, 255, 255, 0.14);
+  --glass-shine: rgba(255, 255, 255, 0.08);
+  --loader-track: rgba(255, 255, 255, 0.14);
+}
+/*
+  Courier (default since 0.1.44): Apple-style true black, neutral system greys, white as the only action colour.
+  The ukiyo-e courier art and the condensed display type are the brand; everything else stays quiet.
+*/
+:root[data-theme="courier"] {
+  color-scheme: dark;
+  --font-display: "Barlow Condensed", "Geist", system-ui, sans-serif;
+  --bg: #000000; --surface: #111113; --raised: #1c1c1e; --overlay: #1c1c1e; --hover: #232325;
+  --selected: #2c2c2e; --selected-line: #48484a; --line: #242426; --line-strong: #2f2f32;
+  --text: #f5f5f7; --text-2: #a1a1a6; --text-3: #6e6e73; --text-on-primary: #0b0b0c;
+  --primary: #f5f5f7; --primary-hover: #ffffff;
+  --danger: #ff453a; --danger-hover: #ff5b52; --focus: #0a84ff;
+  --switch-on: #30d158;
+  --status-working: #30d158; --status-waiting: #ff9f0a; --status-needs: #ff9f0a; --status-error: #ff453a; --status-idle: #6e6e73;
+  --diff-add: #30d158; --diff-del: #ff453a;
+  --update: #f5f5f7; --update-hover: #ffffff; --update-glow: rgba(245, 245, 247, 0.35); --update-glow-off: rgba(245, 245, 247, 0);
+  --term-bg: #0a0a0b; --term-fg: #e5e5ea; --term-cursor: #f5f5f7; --term-selection: #3a3a3c;
+  --voice-bar: #f5f5f7;
+  --music-bg: #000000;
+  /* Team wallet cards: each agent its own solid card, the front (selected) card cream */
+  --card-front: #efe9dc; --card-0: #e9b949; --card-1: #8fa08a; --card-2: #f46049; --card-3: #8b8ff0; --card-4: #d9a066; --card-5: #7fb4c9; --card-ink: #111111;
+  --radius-sm: 8px; --radius: 12px; --radius-lg: 22px;
+  --shadow-pop: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line-strong);
+  --topbar-h: 56px; --rail-w: 76px; --sidebar-w: 340px; --control-h: 32px; --row-h: 34px;
+  --gutter: 16px; --pad: 20px; --target: 44px;
+  --ease-out: cubic-bezier(0.19, 1, 0.22, 1);
+  --dur-fast: 160ms; --dur: 260ms; --dur-slow: 420ms;
+  --loader-bar: #f5f5f7; --loader-track: #242426; --boot-accent: #f46049;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="courier"] { --dur-fast: 0ms; --dur: 0ms; --dur-slow: 0ms; }
+}
+/* Opaque fallback when the window has no native material and the CSS blur has nothing to blur. */
+:root[data-theme="frosted"]:not([data-material]) body { background: #2b3342; }
+:root[data-theme="frosted"] body { background: transparent; }
+:root[data-theme="frosted"] .topbar,
+:root[data-theme="frosted"] .rail,
+:root[data-theme="frosted"] .sidebar,
+:root[data-theme="frosted"] .dialog,
+:root[data-theme="frosted"] .popover,
+:root[data-theme="frosted"] .menu {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+}
+:root[data-theme="frosted"] .dialog,
+:root[data-theme="frosted"] .popover,
+:root[data-theme="frosted"] .menu { box-shadow: var(--shadow-pop), inset 0 1px 0 var(--glass-shine); }

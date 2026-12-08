@@ -1,0 +1,155 @@
+@font-face { font-family: Geist; font-weight: 400; src: url(fonts/geist-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: Geist; font-weight: 500; src: url(fonts/geist-latin-500-normal.woff2) format('woff2'); }
+@font-face { font-family: Geist; font-weight: 600; src: url(fonts/geist-latin-600-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Geist Mono'; font-weight: 500; src: url(fonts/geist-mono-latin-500-normal.woff2) format('woff2'); }
+
+/* Dispatch's own tokens (desktop/src/theme/tokens.css): graphite surfaces, neutral text, off-white primary. */
+:root {
+  --ground: #0d0e10;
+  --frame: #0b0c0e;
+  --pane: #1a1c20;
+  --pane-2: #22252a;
+  --text: #ebecee;
+  --grey: #a3a6ad;
+  --grey-2: #6b6f78;
+  --primary: #ebe7dc;
+  --working: #4cc38a;
+  --switch-on: #34c26b;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-io: cubic-bezier(.65, 0, .35, 1);
+  --mono: 'Geist Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--ground); }
+body { width: 420px; color: var(--text); font: 400 13px/1.45 Geist, system-ui, 'Segoe UI', sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+.app { padding: 14px 12px 12px; }
+
+/* ── header: just the name and one line of state ───── */
+.top { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px 14px; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.mark { width: 18px; height: 18px; display: block; border-radius: 5px; }
+.brand-name { font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+.status { font: 500 12px/1 Geist, system-ui, sans-serif; color: var(--grey-2); display: flex; align-items: center; gap: 6px; }
+[data-conn="online"] .status-text { color: var(--grey); }
+[data-conn="connecting"] .status-text { animation: breathe 1.2s var(--ease-io) infinite; }
+@keyframes breathe { 50% { opacity: .35; } }
+
+/* ── the window: one black frame, panes behind mullions, a sill with the controls ── */
+.frame { position: relative; display: grid; gap: 6px; padding: 6px; border-radius: 22px; background: var(--frame); overflow: hidden; }
+.panes { list-style: none; display: grid; gap: 6px; grid-template-columns: 1fr 1fr; grid-auto-rows: 150px; max-height: 462px; overflow-y: auto; scrollbar-width: none; }
+.panes:empty { display: none; }
+[data-count="1"] .panes { grid-template-columns: 1fr; grid-auto-rows: 262px; }
+[data-count="2"] .panes { grid-auto-rows: 262px; }
+[data-count="3"] .panes { grid-template-columns: 1.15fr 1fr; grid-auto-rows: 128px; }
+[data-count="3"] .pane:first-child { grid-row: span 2; }
+
+.pane { position: relative; overflow: hidden; border-radius: 16px; background: var(--pane); isolation: isolate; }
+.shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; opacity: 0; transform: scale(1.04);
+  transition: opacity .6s var(--ease-out), transform .9s var(--ease-out), filter .4s; }
+.shot.ready { opacity: 1; transform: scale(1); }
+.pane[data-attached="false"] .shot { filter: grayscale(1) brightness(.5); }
+/* a scrim only under the words, so the name stays legible on any page */
+.pane::after { content: ''; position: absolute; inset: 45% 0 0; background: linear-gradient(to bottom, transparent, rgba(0,0,0,.82)); z-index: 1; pointer-events: none; }
+
+.bars i { width: 3px; height: 3px; border-radius: 1px; background: var(--text); opacity: .45; transition: height .35s var(--ease-out), opacity .35s; }
+.pane[data-rate] .bars i { opacity: 1; }
+
+.label { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; display: flex; align-items: center; gap: 10px; transition: transform .45s var(--ease-out); }
+.name { font: 600 22px/1.05 Geist, system-ui, sans-serif; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-count="1"] .name { font-size: 32px; }
+[data-count="2"] .name { font-size: 26px; }
+
+/* actions rise into the bottom of the pane; the name moves up to make room */
+.acts { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; display: flex; gap: 6px; transform: translateY(calc(100% + 10px)); transition: transform .45s var(--ease-out); }
+.act { flex: 1; height: 32px; border-radius: 10px; background: var(--primary); color: #000; font-weight: 600; font-size: 12px; transition: transform .15s var(--ease-out), background .2s; }
+.act-alt { background: var(--pane-2); color: var(--text); }
+.act:hover { background: #fff; }
+.act-alt:hover { background: #3a3a3c; }
+.act:active { transform: scale(.96); }
+.pane:hover .acts, .pane:focus-within .acts { transform: none; }
+.pane:hover .label, .pane:focus-within .label { transform: translateY(-40px); }
+.pane:hover .shot.ready { transform: scale(1.03); }
+
+/* ── blinds: slats that come down over a pane (paused) or over the whole window (offline) ── */
+.blind, .shutter { position: absolute; z-index: 2; pointer-events: none; transform-origin: top; transform: scaleY(0);
+  background: repeating-linear-gradient(to bottom, #232325 0 9px, #0e0e0f 9px 11px);
+  transition: transform .7s var(--ease-io); transition-delay: calc(var(--i, 0) * 70ms); }
+.blind { inset: 0; }
+[data-paused="true"] .blind { transform: scaleY(.5); }
+.shutter { inset: 6px 6px 56px; border-radius: 16px; z-index: 4; }
+[data-conn="offline"] .shutter { transform: scaleY(1); }
+[data-conn="offline"] .panes { visibility: hidden; }
+
+/* ── notes inside the window (offline, empty) ─────── */
+.note { display: none; position: relative; z-index: 5; min-height: 262px; border-radius: 16px; padding: 22px 20px 20px; flex-direction: column; justify-content: flex-end; gap: 10px; }
+.note h1 { font: 600 30px/1.08 Geist, system-ui, sans-serif; letter-spacing: -.025em; max-width: 12ch; }
+.note p { color: var(--grey); max-width: 31ch; }
+.note-empty { background: var(--pane); }
+.note-offline { background: transparent; grid-row: 1; }
+[data-conn="offline"] .note-offline { display: flex; }
+[data-conn="online"][data-count="0"] .note-empty { display: flex; }
+.note-offline h1 { text-shadow: 0 2px 12px #000; }
+.note-offline p { color: #c7c7cc; text-shadow: 0 1px 6px #000; }
+.btn { align-self: flex-start; height: 34px; padding: 0 16px; border-radius: 10px; background: var(--primary); color: #000; font-weight: 600; transition: transform .15s var(--ease-out); }
+.btn:active { transform: scale(.96); }
+[data-conn="offline"] .note-offline, [data-conn="offline"] .shutter { grid-row: 1; }
+
+/* the sill: the bottom rail of the frame holds the two controls */
+.sill { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 8px 0 12px; }
+[data-conn="offline"] .sill, [data-conn="connecting"] .sill, [data-count="0"] .sill { display: none; }
+[data-conn="offline"] .shutter { inset: 6px; }
+.pause { display: flex; align-items: center; gap: 10px; color: var(--grey); cursor: pointer; user-select: none; font-weight: 500; }
+.pause input { position: absolute; opacity: 0; pointer-events: none; }
+.switch { width: 32px; height: 20px; border-radius: 10px; background: var(--pane-2); position: relative; transition: background .25s; }
+.knob { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--grey); transition: transform .35s var(--ease-out), background .25s; }
+.pause input:checked + .switch { background: var(--switch-on); }
+.pause input:checked + .switch .knob { transform: translateX(12px); background: #fff; }
+.pause input:checked ~ span:last-child { color: var(--text); }
+.pause input:focus-visible + .switch { outline: 2px solid var(--text); outline-offset: 2px; }
+.sill-btn { height: 30px; padding: 0 12px; border-radius: 11px; color: var(--grey); font-weight: 500; transition: background .2s, color .2s, transform .15s var(--ease-out); }
+.sill-btn:hover { background: var(--pane); color: var(--text); }
+.sill-btn:active { transform: scale(.96); }
+
+/* ── opening: the window opens from the middle, the panes settle in ── */
+@media (prefers-reduced-motion: no-preference) {
+  .js-ready .top { animation: fade .5s var(--ease-out) both; }
+  .js-ready .frame { animation: open .62s var(--ease-out) both; }
+  .js-ready .note > * { animation: rise .5s var(--ease-out) both; animation-delay: .18s; }
+  .js-ready .note > :nth-child(2) { animation-delay: .24s; }
+  .js-ready .note > :nth-child(3) { animation-delay: .3s; }
+  .pane.enter { animation: settle .6s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 60ms + 120ms); }
+  ::view-transition-group(*) { animation-duration: .45s; animation-timing-function: var(--ease-out); }
+}
+@media (prefers-reduced-motion: reduce) { .blind, .shutter, .label, .acts, .shot { transition: none; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes open { from { clip-path: inset(48% 0 48% 0 round 22px); } to { clip-path: inset(0 0 0 0 round 22px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes settle { from { opacity: 0; transform: scale(.94); } }
+
+/* the agent: its provider's colour logo next to its name, and large in the middle until the page has a picture */
+.avatar { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #0d0e10; display: grid; place-items: center; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+.avatar svg { width: 18px; height: 18px; display: block; }
+[data-count="1"] .avatar { width: 38px; height: 38px; } [data-count="1"] .avatar svg { width: 22px; height: 22px; }
+.big { position: absolute; inset: 0 0 30% 0; display: grid; place-items: center; z-index: 1; transition: opacity .5s var(--ease-out), transform .6s var(--ease-out); }
+.big svg { width: 34%; max-width: 72px; height: auto; display: block; }
+.shot.ready ~ .big { opacity: 0; transform: scale(.9); }
+.bars { position: absolute; top: 12px; right: 12px; z-index: 2; display: flex; align-items: flex-end; gap: 2px; height: 12px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+
+/* the empty and offline windows look out on Dispatch's courier print: runners handing a parcel on, under the moon */
+.note-empty { background: linear-gradient(170deg, rgba(10,10,12,.82) 0%, rgba(10,10,12,.35) 45%, rgba(10,10,12,0) 70%), url(art/courier.jpg) 82% 60% / cover no-repeat, var(--pane); justify-content: flex-start; }
+.note-empty p { color: #c7c7cc; }
+.shutter { background: linear-gradient(170deg, rgba(10,10,12,.9) 0%, rgba(10,10,12,.72) 50%, rgba(10,10,12,.55) 100%), url(art/courier.jpg) 82% 60% / cover no-repeat; filter: grayscale(1); }
+@media (prefers-reduced-motion: no-preference) {
+  .js-ready .note-empty { animation: drift-art 18s ease-in-out infinite alternate; }
+}
+@keyframes drift-art { from { background-position: 0 0, 78% 60%; } to { background-position: 0 0, 86% 56%; } }
+
+/* a newer build came with Dispatch but this one runs from another folder */
+.update { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 10px; padding: 10px 12px 10px 14px; border-radius: 12px; background: #1a1c20; color: #ebecee; font-size: 12px; line-height: 1.4; }
+.update[hidden] { display: none; }
+.update-copy { flex: none; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: #ebe7dc; color: #0d0e10; font: 600 12px/1 inherit; cursor: pointer; }

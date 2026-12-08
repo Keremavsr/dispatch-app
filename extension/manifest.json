@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Dispatch",
+  "short_name": "Dispatch",
+  "version": "0.1.65",
+  "description": "Lets your Dispatch agents work in this browser, with your sign-ins, in tabs of their own.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjdFavhtG1qY9Nkau4/MMCg7RJE9fowlD99v+pY7JUfp91e1igZcr6hN6haNF0xCtdUOOIYVZs3clkq2r4G3VrkT3zVSBrv9ZqAHDq1EUCMXjEPUKm5/Po3JAMPMF8EV59BJVleUw/Z1sdINbAr2PZ17mHmA4jmMpuEAcD+Pz1iqnpGtalLk+Yi/dXw+nA+gM8uJtHQ79SueD0CSckWqp1gSexVcVfbUMxxa69vcxE6fvyhZO4J63E6/bHZOL2cdO85YG4NlU3TQ35sVWjO2BYQc5Q/uDW1zPRW0XA9Yi6aXlnWhgKt9cGL8S+biY9visQO7XYhywoPfm1xkK2cui7QIDAQAB",
+  "minimum_chrome_version": "125",
+  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "Dispatch",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+  },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
+}

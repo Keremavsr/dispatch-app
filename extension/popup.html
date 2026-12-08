@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Dispatch</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <!-- The popup is a window onto the Dispatch window where agents work: one pane per agent tab, live,
+       separated by mullions instead of borders. Blinds carry the state: half down when paused, shut when offline. -->
+  <main class="app" data-conn="connecting" data-count="0">
+    <header class="top">
+      <span class="brand"><img class="mark" src="icons/32.png" alt="" width="18" height="18"><span class="brand-name">Dispatch</span></span>
+      <p class="status" aria-live="polite"><span class="status-text">Connecting</span></p>
+    </header>
+    <p class="update" hidden><span>A newer version came with Dispatch. Load it from its folder.</span><button type="button" class="update-copy">Copy folder</button></p>
+
+    <section class="frame">
+      <ol class="panes" aria-label="Agents in this browser"></ol>
+
+      <div class="shutter" aria-hidden="true"></div>
+      <div class="note note-offline">
+        <h1>Dispatch isn’t running</h1>
+        <p>Open the app. This connects by itself.</p>
+        <button class="btn" data-action="retry">Try again</button>
+      </div>
+      <div class="note note-empty">
+        <h1>No agents here</h1>
+        <p>They open their own tabs, signed in as you.</p>
+      </div>
+
+      <div class="sill">
+        <label class="pause">
+          <input type="checkbox" role="switch" data-action="pause">
+          <span class="switch" aria-hidden="true"><span class="knob"></span></span>
+          <span>Pause</span>
+        </label>
+        <button class="sill-btn" data-action="stopAll">Stop all</button>
+      </div>
+    </section>
+  </main>
+
+  <template id="pane">
+    <li class="pane">
+      <img class="shot" alt="" width="420" height="263">
+      <span class="blind" aria-hidden="true"></span>
+      <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="big" aria-hidden="true"></span>
+      <span class="label">
+        <span class="avatar"></span>
+        <span class="name"></span>
+      </span>
+      <span class="acts">
+        <button class="act" data-action="watch">Watch</button>
+        <button class="act act-alt" data-action="takeOver">Take over</button>
+      </span>
+    </li>
+  </template>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

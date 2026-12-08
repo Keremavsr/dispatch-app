@@ -1,0 +1,169 @@
+// Dispatch boss memory: two knowledge graphs (project + global) over memory-graph.cjs,
+// settings, tiered reads and an activity log.
+// Tiers (idea from OpenViking's L0/L1/L2 context, no code taken; no extra LLM calls):
+//   L0 = entity name + one-line summary, injected into the boss prompt within a token budget
+//   L1 = memory_search: ranked entities with summary and only the matching observations
+//   L2 = memory_open: full entities with every observation and their relations
+const fs = require('node:fs');
+const path = require('node:path');
+const { KnowledgeGraphManager, withFileLock } = require('./memory-graph.cjs');
+
+const SCOPES = ['project', 'global'];
+const GLOBAL_DEFAULTS = { globalEnabled: true, autoInject: true, bossCanWrite: true, askBeforeSave: true, budgetTokens: 1200, disableProviderMemory: true };
+const PROJECT_DEFAULTS = { projectEnabled: true, includeGlobal: true };
+const tokens = text => Math.ceil(String(text || '').length / 4);
+const words = s => String(s || '').toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
+const readJson = f => { try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
+
+function create({ globalDir, projectDir, log }) {
+  const dirs = { global: path.join(globalDir, 'memory'), project: path.join(projectDir, 'memory') };
+  // Distinct names, so the two scopes never share a file even when the workspace is the home folder.
+  const files = { global: path.join(dirs.global, 'global.jsonl'), project: path.join(dirs.project, 'project.jsonl') };
+  const settingsFiles = { global: path.join(globalDir, 'memory-global.json'), project: path.join(projectDir, 'memory-project.json') };
+  const graphs = { global: new KnowledgeGraphManager(files.global), project: new KnowledgeGraphManager(files.project) };
+
+  const settings = () => ({ ...GLOBAL_DEFAULTS, ...readJson(settingsFiles.global), ...PROJECT_DEFAULTS, ...readJson(settingsFiles.project) });
+  function saveSettings(patch) {
+    const next = { ...settings(), ...patch };
+    next.budgetTokens = Math.max(0, Math.min(20000, Math.round(Number(next.budgetTokens) || 0)));
+    const pick = keys => Object.fromEntries(keys.map(k => [k, next[k]]));
+    for (const [scope, keys] of [['global', Object.keys(GLOBAL_DEFAULTS)], ['project', Object.keys(PROJECT_DEFAULTS)]]) {
+      fs.mkdirSync(path.dirname(settingsFiles[scope]), { recursive: true });
+      fs.writeFileSync(settingsFiles[scope], JSON.stringify(pick(keys), null, 2));
+    }
+    return next;
+  }
+  const enabled = scope => { const s = settings(); return scope === 'project' ? !!s.projectEnabled : !!(s.globalEnabled && s.includeGlobal); };
+  const active = () => SCOPES.filter(enabled);
+  function scopesFor(scope) {
+    if (scope === undefined || scope === null || scope === '' || scope === 'all') return active();
+    if (!SCOPES.includes(scope)) throw new Error(`Unknown memory scope "${scope}". Use project or global.`);
+    if (!enabled(scope)) throw new Error(`${scope} memory is turned off in Dispatch settings.`);
+    return [scope];
+  }
+  function writable(scope = 'project') {
+    const [s] = scopesFor(scope);
+    if (!settings().bossCanWrite) throw new Error('Memory is read-only: the user turned off "Boss can write" in Dispatch settings.');
+    return graphs[s];
+  }
+
+  function record(entry) {
+    if (!log) return;
+    try { fs.mkdirSync(path.dirname(log), { recursive: true }); fs.appendFileSync(log, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n'); } catch {}
+  }
+  function activity(limit = 200) {
+    try { return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).slice(-limit).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse(); } catch { return []; }
+  }
+
+  // Candidates: with askBeforeSave on, a boss write is queued here and only applied when the user approves it.
+  const candidatesFile = path.join(projectDir, 'memory-candidates.json');
+  const readCandidates = () => { const v = readJson(candidatesFile).items; return Array.isArray(v) ? v : []; };
+  const writeCandidates = items => { fs.mkdirSync(path.dirname(candidatesFile), { recursive: true }); const tmp = `${candidatesFile}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ items }, null, 2)); fs.renameSync(tmp, candidatesFile); };
+  const withCandidates = fn => withFileLock(`${candidatesFile}.lock`, async () => { const items = readCandidates(); const out = await fn(items); writeCandidates(items); return out; });
+  const candidates = () => readCandidates().filter(c => c.status === 'pending');
+  const WRITES = {
+    create_entities: (g, a) => g.createEntities(a.entities || []),
+    add_observations: (g, a) => g.addObservations(a.observations || []),
+    update_entity: (g, a) => g.updateEntity(a.name, a),
+    create_relations: (g, a) => g.createRelations(a.relations || []),
+    delete_observations: (g, a) => g.deleteObservations(a.deletions || []),
+    delete_entities: (g, a) => g.deleteEntities(a.entityNames || []),
+    delete_relations: (g, a) => g.deleteRelations(a.relations || []),
+  };
+  const apply = (tool, args) => { if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`); return WRITES[tool](writable(args.scope), args); };
+  function propose({ tool, args, note, by = 'boss' }) {
+    if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`);
+    writable(args.scope); // same checks as a direct write: scope on, boss may write
+    const { note: _n, ...clean } = args;
+    const key = JSON.stringify([tool, clean]);
+    return withCandidates(items => {
+      const same = items.find(c => c.status === 'pending' && JSON.stringify([c.tool, c.args]) === key);
+      if (same) return { ...same, duplicate: true };
+      // Guards against a boss that asks too often: each refusal tells it what to do instead.
+      if (!String(note || '').trim()) throw new Error('Give a note: one or two plain sentences telling the user what will be remembered and why it helps later.');
+      if (items.some(c => c.status === 'rejected' && JSON.stringify([c.tool, c.args]) === key)) throw new Error('The user already skipped this exact suggestion. Do not propose it again.');
+      const waiting = items.filter(c => c.status === 'pending').length;
+      if (waiting >= 3) throw new Error(`${waiting} memory suggestions already wait for the user. Do not add more until they decide; fold anything important into one later write.`);
+      const c = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), by, tool, scope: clean.scope || 'project', note: String(note || '').trim().slice(0, 300), args: clean, status: 'pending' };
+      items.push(c);
+      // Keep the file small: every pending one, and the last 50 decided.
+      const decided = items.filter(x => x.status !== 'pending');
+      if (decided.length > 50) for (const old of decided.slice(0, decided.length - 50)) items.splice(items.indexOf(old), 1);
+      return c;
+    });
+  }
+  // approve: apply the write, then mark it; a failed write stays pending and the error goes to the caller.
+  function resolve(id, approve) {
+    return withCandidates(async items => {
+      const c = items.find(x => x.id === id && x.status === 'pending');
+      if (!c) throw new Error('This suggestion was already handled.');
+      if (approve) {
+        await apply(c.tool, c.args);
+        record({ by: `${c.by} (you approved)`, tool: c.tool, scope: c.scope, detail: c.note.slice(0, 400), ok: true });
+      } else record({ by: 'you', tool: 'rejected', scope: c.scope, detail: c.note.slice(0, 400), ok: true });
+      c.status = approve ? 'saved' : 'rejected'; c.decidedAt = new Date().toISOString();
+      return c;
+    });
+  }
+
+  async function graph(scope) { return graphs[scope].readGraph(); }
+  // Synchronous read for the boss prompt (startAgent is synchronous). Same JSONL format.
+  function entitiesSync(scope) {
+    let data = ''; try { data = fs.readFileSync(files[scope], 'utf8'); } catch { return []; }
+    return data.split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } })
+      .filter(r => r && r.type === 'entity' && typeof r.name === 'string' && Array.isArray(r.observations))
+      .map(r => ({ name: r.name, entityType: String(r.entityType || ''), observations: r.observations.map(String), summary: r.summary || '', pinned: !!r.pinned, updatedAt: r.updatedAt || '', scope }));
+  }
+  const all = () => active().flatMap(entitiesSync);
+
+  // L0: pinned entities with all observations, then one line per entity, newest first.
+  function overview(budget = settings().budgetTokens) {
+    const items = all();
+    if (!items.length) return { text: '', shown: 0, total: 0, tokens: 0 };
+    const line = e => `- ${e.name} [${e.entityType}${e.scope === 'global' ? ', global' : ''}]: ${e.summary || e.observations[0] || ''}${e.observations.length > 1 ? ` (${e.observations.length} facts)` : ''}\n`;
+    const full = e => `- ${e.name} [${e.entityType}${e.scope === 'global' ? ', global' : ''}] (pinned)${e.summary ? ': ' + e.summary : ''}\n${e.observations.map(o => `  - ${o}`).join('\n')}\n`;
+    const ordered = [...items.filter(e => e.pinned), ...items.filter(e => !e.pinned).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))];
+    let body = '', shown = 0;
+    for (const e of ordered) { const entry = e.pinned ? full(e) : line(e); if (tokens(body + entry) > budget) continue; body += entry; shown++; }
+    const left = items.length - shown;
+    const text = `\n## Dispatch memory\n${body}${left ? `${left} more entries not listed; memory_search finds them.\n` : ''}`;
+    return { text, shown, total: items.length, tokens: tokens(text) };
+  }
+
+  // L1: BM25 over name, type, summary and observations; returns only matching observations.
+  async function search(query, { scope, limit = 6, perEntity = 3 } = {}) {
+    const terms = [...new Set(words(query))];
+    const docs = [];
+    for (const s of scopesFor(scope)) for (const e of (await graph(s)).entities) docs.push({ e, s, w: words([e.name, e.entityType, e.summary, ...e.observations].join(' ')) });
+    if (!terms.length) return [];
+    const avg = docs.reduce((a, d) => a + d.w.length, 0) / Math.max(1, docs.length);
+    const df = Object.fromEntries(terms.map(t => [t, docs.filter(d => d.w.includes(t)).length]));
+    const scored = docs.map(d => {
+      let score = 0;
+      for (const t of terms) { const tf = d.w.filter(w => w === t).length; if (!tf) continue; const idf = Math.log(1 + (docs.length - df[t] + 0.5) / (df[t] + 0.5)); score += idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * d.w.length / (avg || 1))); }
+      if (words(d.e.name).some(w => terms.includes(w))) score *= 1.5;
+      return { d, score };
+    }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, Math.max(1, Math.min(25, Number(limit) || 6)));
+    return scored.map(({ d }) => {
+      const hits = d.e.observations.map(o => ({ o, n: words(o).filter(w => terms.includes(w)).length })).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, perEntity).map(x => x.o);
+      return { name: d.e.name, scope: d.s, entityType: d.e.entityType, summary: d.e.summary, observations: hits, totalObservations: d.e.observations.length };
+    });
+  }
+
+  // L2: full entities and every relation touching them.
+  async function open(names, scope) {
+    const out = { entities: [], relations: [] };
+    for (const s of scopesFor(scope)) {
+      const g = await graph(s);
+      const found = g.entities.filter(e => names.includes(e.name));
+      const set = new Set(found.map(e => e.name));
+      out.entities.push(...found.map(e => ({ ...e, scope: s })));
+      out.relations.push(...g.relations.filter(r => set.has(r.from) || set.has(r.to)).map(r => ({ ...r, scope: s })));
+    }
+    return out;
+  }
+
+  return { dirs, files, settingsFiles, candidatesFile, candidates, propose, resolve, apply, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
+}
+
+module.exports = { create, SCOPES, tokens };

@@ -1,0 +1,17 @@
+/myarmy.exe
+/myarmy
+*.exe
+dist/
+.dispatch/
+
+/dispatch.exe
+/dispatch
+
+.myarmy/
+
+.DS_Store
+desktop/e2e/screens/
+ai-api.md
+.playwright-mcp/
+
+desktop/release*/

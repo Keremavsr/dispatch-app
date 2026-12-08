@@ -1,0 +1,80 @@
+/* MCP page: a catalogue in two columns, grouped like an app store, and the list of connected apps. */
+.mcp-page .view-heading { display: flex; align-items: center; gap: 16px; }
+.mcp-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 8px; }
+.mcp-top .page-lead { margin: 0; }
+.mcp-search { flex: 0 0 260px; }
+
+.mcp-group { padding: 26px 0 6px; }
+.mcp-group > header { margin-bottom: 10px; }
+.mcp-group h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
+.mcp-group p { margin: 2px 0 0; color: var(--text-3); font-size: var(--text-sm); }
+.mcp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+@media (max-width: 900px) { .mcp-grid { grid-template-columns: minmax(0, 1fr); } .mcp-top { flex-direction: column; align-items: stretch; } .mcp-search { flex-basis: auto; } }
+
+.mcp-item, .mcp-row { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 10px 8px; margin: 0 -8px; border-radius: var(--radius); transition: background-color var(--dur, .15s) ease; }
+.mcp-item:hover { background: var(--hover); }
+.mcp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mcp-text b { font-weight: 500; }
+.mcp-text small { color: var(--text-3); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-error { color: var(--danger); white-space: normal; }
+
+.mcp-logo { flex: none; display: grid; place-items: center; width: 38px; height: 38px; color: var(--text); }
+.mcp-logo svg { width: 20px; height: 20px; }
+.mcp-logo img { width: 20px; height: 20px; object-fit: contain; border-radius: 3px; }
+.mcp-logo b { font-size: 16px; font-weight: 600; }
+
+.mcp-state { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.mcp-state:hover { color: var(--text); background: var(--hover); }
+.mcp-state svg { width: 14px; height: 14px; }
+.mcp-wait { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--text-sm); white-space: nowrap; }
+
+.mcp-connected { display: flex; flex-direction: column; margin-top: 8px; }
+.mcp-row { margin: 0; padding: 12px 4px; border-radius: 0; border-bottom: var(--border); }
+.mcp-row:last-child { border-bottom: 0; }
+
+.mcp-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 520px; padding: 48px 0; }
+.mcp-empty h2 { margin: 0; font-size: var(--text-lg); }
+.mcp-empty p { margin: 0 0 10px; color: var(--text-2); }
+.mcp-foot { margin: 24px 0 0; color: var(--text-3); font-size: var(--text-sm); }
+.mcp-link { display: inline-flex; align-items: center; gap: 4px; color: var(--text); font-size: var(--text-sm); }
+.mcp-link svg { width: 12px; height: 12px; }
+
+/* Connected apps, one row per app; its accounts fold open under it (Studio motion floor: occasional UI, ease-out in <300ms, out ~20% faster). */
+.mcp-app { border-bottom: var(--border); }
+.mcp-app:last-child { border-bottom: 0; }
+.mcp-app-head { width: 100%; border: 0; border-bottom: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 12px 8px; margin: 0; border-radius: var(--radius); }
+.mcp-app-head:hover { background: var(--hover); }
+.mcp-app-head:focus-visible { outline: 2px solid var(--focus, var(--text)); outline-offset: -2px; }
+.mcp-chevron { flex: none; width: 16px; height: 16px; color: var(--text-3); transition: transform 220ms var(--ease-out), color 120ms ease-out; }
+.mcp-app-head:hover .mcp-chevron { color: var(--text); }
+.mcp-app.open .mcp-chevron { transform: rotate(180deg); }
+.mcp-flag { font-size: var(--text-sm); color: var(--danger); white-space: nowrap; }
+.mcp-fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 190ms var(--ease-out), opacity 150ms ease-out; }
+.mcp-fold > div { min-height: 0; overflow: hidden; }
+.mcp-app.open .mcp-fold { grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 240ms var(--ease-out), opacity 200ms ease-out 40ms; }
+.mcp-accounts { list-style: none; margin: 0; padding: 2px 8px 4px 60px; display: flex; flex-direction: column; gap: 2px; }
+.mcp-accounts li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 2px 0; interpolate-size: allow-keywords; overflow: hidden;
+  animation: mcp-in 220ms var(--ease-out) both; }
+.mcp-accounts li small { flex: 1; min-width: 0; color: var(--text-3); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-accounts li.leaving { animation: mcp-out 170ms ease-in forwards; pointer-events: none; }
+/* Specific enough to beat the app-wide (and Courier) input look: this reads as the account name until you edit it. */
+:root .mcp-accounts input.mcp-label { flex: none; width: 17ch; min-width: 0; min-height: 0; field-sizing: content; max-width: 240px; height: 30px; padding: 0 8px; margin-left: -8px; border: 0; border-radius: var(--radius-sm); box-shadow: none;
+  background: transparent; color: var(--text); font: 500 var(--text-md, 14px) var(--font-ui); transition: background-color 120ms ease-out; }
+.mcp-accounts input.mcp-label::placeholder { color: var(--text); }
+:root .mcp-accounts input.mcp-label:hover { background: var(--hover); }
+:root .mcp-accounts input.mcp-label:focus { outline: none; box-shadow: none; background: var(--raised); }
+.mcp-accounts input.mcp-label:focus-visible { outline: 2px solid var(--focus, var(--text)); outline-offset: 0; }
+.mcp-add { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 2px 8px 14px 60px; }
+.mcp-add small { color: var(--text-3); font-size: var(--text-sm); max-width: 62ch; }
+.mcp-add-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; margin-left: -10px; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out, transform 120ms ease-out; }
+.mcp-add-btn svg { width: 14px; height: 14px; }
+.mcp-add-btn:hover { background: var(--hover); color: var(--text); }
+.mcp-add-btn:active, .mcp-more:active, .mcp-app-head:active { transform: scale(.97); }
+.mcp-actions { display: inline-flex; align-items: center; gap: 2px; }
+.mcp-count { font: 600 11px/1 var(--font-mono); font-style: normal; color: var(--text-3); margin-left: 2px; font-variant-numeric: tabular-nums; }
+.mcp-more { opacity: 0; transition: opacity 120ms ease-out, transform 120ms ease-out; }
+.mcp-item:hover .mcp-more, .mcp-more:focus-visible { opacity: 1; }
+@keyframes mcp-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes mcp-out { to { opacity: 0; transform: translateX(10px); height: 0; min-height: 0; padding: 0; } }
+@media (prefers-reduced-motion: reduce) { .mcp-fold, .mcp-app.open .mcp-fold, .mcp-chevron { transition: none; } .mcp-accounts li, .mcp-accounts li.leaving { animation-duration: 1ms; } }
