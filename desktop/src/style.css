@@ -1089,18 +1089,20 @@ label.setting-row { cursor: pointer; }
 .sched { position: relative; margin-right: 8px; -webkit-app-region: no-drag; }
 .sched-trigger { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: var(--radius); border: var(--border-strong); background: var(--raised); color: var(--text-2); font-size: var(--text-sm); cursor: pointer; }
 .sched-trigger:hover, .sched-trigger[aria-expanded="true"] { color: var(--text); }
+.sched-trigger.on { color: var(--text); }
+.sched-trigger.on svg { color: var(--status-working); }
 .sched-trigger.needs { color: var(--text); border-color: var(--status-needs); }
 .sched-pop { right: 0; top: calc(100% + 6px); width: 340px; max-height: 70vh; overflow-y: auto; padding: 8px; display: grid; gap: 6px; }
 .sched-head { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px 4px; font-weight: 500; }
 .sched-head small { color: var(--text-3); font-weight: 400; }
-.sched-card { position: relative; padding: 10px 12px; border-radius: var(--radius); background: var(--surface); border: var(--border); display: grid; gap: 4px; }
-.sched-title { display: flex; align-items: center; gap: 8px; padding-right: 64px; }
-.sched-card p { margin: 0; color: var(--text-2); font-size: var(--text-sm); }
-.sched-when { color: var(--text); }
-.sched-last { color: var(--text-3); }
+.sched-card { position: relative; padding: 9px 12px; border-radius: var(--radius); background: var(--surface); border: var(--border); display: grid; gap: 2px; }
+.sched-card.idle .sched-name { color: var(--text-2); }
+.sched-name { font-weight: 600; font-size: var(--text-sm); padding-right: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-meta { color: var(--text-2); padding-right: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-meta i { font-style: normal; margin: 0 6px; color: var(--text-3); }
+.sched-pending-text { color: var(--text); font-weight: 600; }
 .sched-note { margin: 4px 4px 2px; font-size: 11px; line-height: 1.45; color: var(--text-3); }
-.sched-pending { background: var(--status-needs); color: var(--on-accent); }
-.sched-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; }
+.sched-actions { position: absolute; top: 50%; transform: translateY(-50%); right: 6px; display: flex; gap: 2px; }
 
 /* ---------- Share (.dispatch packs) ---------- */
 .share-page .view-heading { display: flex; align-items: center; gap: 16px; }
@@ -1929,3 +1931,15 @@ button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
 .sched-open { width: 100%; height: 34px; margin-top: 4px; border: var(--border-strong); border-radius: 999px; background: transparent; color: var(--text); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; }
 .sched-open:hover { background: var(--hover); }
 @media (prefers-reduced-motion: reduce) { .auto-item, .auto-edit, .auto-when { animation: none; } .auto-seg-glider { transition: none; } }
+
+.auto-view-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.auto-view-head h2 { margin: 0; font: 700 26px/1.1 var(--font-display); letter-spacing: .04em; text-transform: uppercase; padding-top: .12em; }
+.auto-state { height: 22px; padding: 0 10px; display: inline-flex; align-items: center; border: var(--border-strong); border-radius: 999px; font-size: var(--text-xs); color: var(--text-2); }
+.auto-state.active { color: var(--text); }
+.auto-state.pending { border-color: var(--status-needs); color: var(--text); }
+.auto-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px 20px; margin: 0; padding: 12px 0; border-top: var(--border); border-bottom: var(--border); }
+.auto-facts dt { font-size: var(--text-xs); color: var(--text-3); letter-spacing: var(--tracking-label); text-transform: uppercase; font-weight: 600; margin-bottom: 3px; }
+.auto-facts dd { margin: 0; font-size: var(--text-sm); color: var(--text); }
+.auto-task { display: grid; gap: 6px; }
+.auto-task h3 { margin: 0; font-size: var(--text-xs); color: var(--text-3); letter-spacing: var(--tracking-label); text-transform: uppercase; font-weight: 600; }
+.auto-task p { margin: 0; max-width: 64ch; font-size: 14px; line-height: 1.6; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
