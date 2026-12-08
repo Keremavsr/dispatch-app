@@ -153,5 +153,8 @@
       "deleteAppDataOnUninstall": false
     }
   },
-  "repository": "https://github.com/fatihacan1/dispatch-app"
+  "repository": "https://github.com/fatihacan1/dispatch-app",
+  "overrides": {
+    "dompurify": "^3.5.1"
+  }
 }

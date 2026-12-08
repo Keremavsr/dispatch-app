@@ -508,7 +508,22 @@ app.on('second-instance', (_e, argv) => { const f = packFromArgv(argv); if (f) s
 app.on('open-file', (e, file) => { e.preventDefault(); if (file.toLowerCase().endsWith('.' + PACK_EXT)) showPack(file); });
 pendingPack = packFromArgv(process.argv);
 
+// Hardening: the app's own pages (file://) never navigate away to a web page in place: links open in the browser.
+// Tool pages and other views keep working, they are not file:// pages.
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-navigate', (event, url) => {
+    const from = contents.getURL();
+    if (!from.startsWith('file:') || url.startsWith('file:') || (process.env.VITE_DEV_SERVER_URL && url.startsWith(process.env.VITE_DEV_SERVER_URL))) return;
+    event.preventDefault();
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+  });
+});
 app.whenReady().then(() => {
+  // Permissions no part of Dispatch needs are refused for every page (microphone, clipboard and notifications stay).
+  const DENIED = new Set(['geolocation', 'midi', 'midiSysex', 'hid', 'serial', 'usb', 'idle-detection', 'window-management', 'keyboardLock', 'pointerLock', 'storage-access', 'top-level-storage-access']);
+  const ses = require('electron').session.defaultSession;
+  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(!DENIED.has(permission)));
+  ses.setPermissionCheckHandler((_wc, permission) => !DENIED.has(permission));
   // Paired phones: reconnect to the user's Supabase on start (only once it was set up in Settings > Mobile).
   if (fs.existsSync(path.join(globalDir(), 'mobile.json'))) relayFor().connect().catch(() => {});
   // Stream local chat video/audio over dispatch-media:// with byte-range support and strict root/type checks.
