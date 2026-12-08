@@ -20,7 +20,7 @@ type Props = {
   inline?: boolean;
 };
 
-const EFFORT_LABEL: Record<string, string> = { minimal: "Min", low: "Low", medium: "Med", high: "High", xhigh: "XHigh", max: "Max" };
+const EFFORT_LABEL: Record<string, string> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 /** Each CLI's own words for its modes. Antigravity calls skipping every prompt YOLO. */
 const PERMISSION_LABEL: Record<string, Record<string, string>> = {
   claude: { acceptEdits: "Accept edits", plan: "Plan", bypassPermissions: "Bypass" },
@@ -96,8 +96,9 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
   const effortIndex = value.effort ? effortList.indexOf(value.effort) + 1 : 0;
   const permList = permissions?.[value.provider] || [];
   const permLabel = (x: string) => PERMISSION_LABEL[value.provider]?.[x] || x;
-  const fast = value.extra?.codex_fast === "on";
-  const setFast = (on: boolean) => { const extra = { ...(value.extra || {}) }; if (on) extra.codex_fast = "on"; else delete extra.codex_fast; onChange({ ...value, extra }); };
+  const speed = value.extra?.codex_fast === "on" ? "fast" : value.extra?.codex_fast === "ultra" ? "ultra" : "";
+  const fast = !!speed;
+  const setSpeed = (next: "" | "fast" | "ultra") => { const extra = { ...(value.extra || {}) }; if (next) extra.codex_fast = next === "fast" ? "on" : "ultra"; else delete extra.codex_fast; onChange({ ...value, extra }); };
   const name = (id: string) => providers.find(p => p.id === id)?.name || labels[id] || id;
   const pickProvider = (id: string) => {
     const from = providers.findIndex(p => p.id === browse), to = providers.findIndex(p => p.id === id);
@@ -119,7 +120,7 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
       {!inline && <button type="button" className={"mp-trigger" + (open && !closing ? " open" : "")} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${name(value.provider)}, ${value.model || "default"}${value.effort ? `, effort ${value.effort}` : ""}`} onClick={toggle}>
         <ProviderIcon className="mp-icon" provider={value.provider} alt="" />
         <span className="mp-text"><b>{name(value.provider)}</b><small>{value.model || "default"}</small></span>
-        {fast && value.provider === "codex" && <span className="mp-tag fast">Fast</span>}
+        {fast && value.provider === "codex" && <span className="mp-tag fast">{speed === "ultra" ? "Ultrafast" : "Fast"}</span>}
         {value.permission && <span className={"mp-tag" + (RISKY.has(value.permission) ? " risky" : "")}>{permLabel(value.permission)}</span>}
         {value.effort && <span className="mp-tag">{EFFORT_LABEL[value.effort] || value.effort}</span>}
         <ChevronDownIcon className="mp-chev" aria-hidden="true" />
@@ -135,7 +136,7 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
             ))}
           </div>
           <div className="mp-right">
-            {modelsOf(models, browse).length > 7 && <label className="mp-search"><MagnifyingGlassIcon aria-hidden="true" /><input autoFocus aria-label="Search models" placeholder={`Search ${name(browse)} models`} value={query} onChange={e => setQuery(e.target.value)} /></label>}
+            {modelsOf(models, browse).length > 1 && <label className="mp-search"><MagnifyingGlassIcon aria-hidden="true" /><input autoFocus={!inline} aria-label="Search models" placeholder={`Search ${name(browse)} models`} value={query} onChange={e => setQuery(e.target.value)} /></label>}
             <div className="mp-models" role="listbox" aria-label={`${name(browse)} models`} key={browse} style={{ "--dir": dir } as React.CSSProperties}>
               {list.map((m, i) => {
                 const on = value.provider === browse && value.model === m;
@@ -147,7 +148,8 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
             </div>
           </div>
         </div>
-        {(effortList.length > 0 || permList.length > 0 || (permissions && value.provider === "codex")) && <div className="mp-foot">
+        {browse !== value.provider && <p className="mp-foot-hint">Pick a {name(browse)} model to set its effort and mode.</p>}
+        {browse === value.provider && (effortList.length > 0 || permList.length > 0 || (permissions && value.provider === "codex")) && <div className="mp-foot">
           {effortList.length > 0 && <div className="mp-row">
             <span className="mp-row-label">Effort</span>
             <div className="mp-slider" style={{ "--n": effortList.length, "--at": effortIndex } as React.CSSProperties}>
@@ -169,8 +171,9 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
           {permissions && value.provider === "codex" && <div className="mp-row">
             <span className="mp-row-label">Speed</span>
             <div className="mp-modes" role="radiogroup" aria-label="Codex speed">
-              <button type="button" role="radio" aria-checked={!fast} className={"mp-mode" + (!fast ? " on" : "")} onClick={() => setFast(false)}>Standard</button>
-              <button type="button" role="radio" aria-checked={fast} className={"mp-mode fast" + (fast ? " on" : "")} title="Faster answers; uses more of your plan's limit" onClick={() => setFast(true)}>Fast</button>
+              <button type="button" role="radio" aria-checked={!speed} className={"mp-mode" + (!speed ? " on" : "")} onClick={() => setSpeed("")}>Standard</button>
+              <button type="button" role="radio" aria-checked={speed === "fast"} className={"mp-mode fast" + (speed === "fast" ? " on" : "")} title="Faster answers; uses more of your plan's limit" onClick={() => setSpeed("fast")}>Fast</button>
+              <button type="button" role="radio" aria-checked={speed === "ultra"} className={"mp-mode fast" + (speed === "ultra" ? " on" : "")} title="The fastest tier, on models that offer it" onClick={() => setSpeed("ultra")}>Ultrafast</button>
             </div>
           </div>}
         </div>}

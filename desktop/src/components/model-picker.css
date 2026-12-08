@@ -26,7 +26,7 @@
 .mp-prov b { font: 500 var(--text-sm) var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-prov small { font-size: var(--text-xs); color: var(--text-3); }
 .mp-prov:hover { background: var(--hover); color: var(--text); }
-.mp-prov.on { background: var(--raised); color: var(--text); }
+.mp-prov.on { background: var(--selected); box-shadow: inset 0 0 0 1px var(--selected-line); color: var(--text); }
 .mp-right { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mp-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-bottom: var(--border); }
 .mp-search svg { width: 14px; height: 14px; color: var(--text-3); flex: none; }
@@ -105,8 +105,14 @@
 .mp.inline .mp-prov.on { background: var(--text); color: var(--bg); }
 .mp.inline .mp-prov .mp-icon { width: 18px; height: 18px; border-radius: 5px; }
 .mp.inline .mp-prov small { display: none; }
-.mp.inline .mp-search { height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius); background: var(--raised); margin-bottom: 4px; }
 .mp.inline .mp-models { max-height: 196px; padding: 0; }
 .mp.inline .mp-model { min-height: 32px; }
 .mp.inline .mp-foot { padding: 14px 0 0; border-top: 0; }
 .mp.inline .mp-row { grid-template-columns: 64px 1fr; }
+
+/* Search: just the icon and the text, no box of its own. */
+.mp .mp-search input { min-height: 0; height: 100%; padding: 0 0 0 2px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.mp .mp-search { flex-direction: row; align-items: center; gap: 10px; padding: 0 16px; font-weight: 400; }
+.mp.inline .mp-search { height: 34px; padding: 0 4px; margin-bottom: 2px; background: none; border: 0; border-bottom: var(--border); border-radius: 0; }
+.mp-foot-hint { margin: 0; padding: 14px 18px 16px; border-top: var(--border); color: var(--text-3); font-size: var(--text-sm); }
+.mp.inline .mp-foot-hint { padding: 12px 0 0; border-top: 0; }
