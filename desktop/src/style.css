@@ -524,10 +524,14 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 /* ---------- Enlist ---------- */
 .enlist-dialog .dialog-body { padding: 0; overflow: hidden; }
 .enlist-body { display: grid; grid-template-columns: 300px 1fr; min-height: 420px; max-height: min(640px, 74vh); border-top: var(--border); margin-top: 12px; }
-.enlist-dialog .dialog-foot { padding: 10px 18px 14px; }
-/* Name is short: it sits beside the model, and alone it stays narrow. */
-.enlist-row { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: start; }
-.enlist-name { max-width: 260px; }
+/* The right column holds the form and, at its foot, the actions: no separate footer band under the whole dialog. */
+.enlist-side { display: flex; flex-direction: column; min-height: 0; }
+.enlist-side .enlist-form { flex: 1; }
+.enlist-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 14px; }
+/* Name and model share one width. */
+.enlist-name, .enlist-model { max-width: 400px; }
+/* Template rows are plain until hovered or chosen. */
+.enlist-list .list-row:not(.selected):not(:hover) { background: transparent; }
 .enlist-pick { display: flex; flex-direction: column; gap: 8px; padding: 12px 8px; border-right: var(--border); min-height: 0; }
 .enlist-pick .field-search { flex: none; }
 .enlist-list { overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }

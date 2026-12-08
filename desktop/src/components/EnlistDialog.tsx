@@ -59,10 +59,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
   const pickerProviders = [...QUICK_PROVIDERS.map(p => ({ id: p, name: labels[p] || p })), ...locals];
 
   return (
-    <Dialog title="New agent" onClose={close} size="lg" className="enlist-dialog" footer={<>
-      <Button className="ghost" onClick={close}>Cancel</Button>
-      <Button className="primary" disabled={blocked} onClick={submit}>Enlist</Button>
-    </>}>
+    <Dialog title="New agent" onClose={close} size="lg" className="enlist-dialog">
       <div className="enlist-body">
         <div className="enlist-pick">
           <label className="field-search"><MagnifyingGlassIcon aria-hidden="true" /><input aria-label="Filter templates" placeholder="Filter templates" value={query} onChange={e => setQuery(e.target.value)} /></label>
@@ -80,13 +77,12 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
             {shown.length === 0 && <p className="empty-line">No templates match.</p>}
           </div>
         </div>
+        <div className="enlist-side">
         <div className="enlist-form">
           {choice && quick ? (
             <>
-              <div className="enlist-row">
-                <label className="field">Name<input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} /></label>
-                <div className="field">Model<ModelPicker value={choice} providers={pickerProviders} models={models} efforts={efforts} onChange={v => { setChoice({ ...choice, ...v }); checkHealth(v.provider); }} /></div>
-              </div>
+              <label className="field enlist-name">Name<input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} /></label>
+                <div className="field enlist-model">Model<ModelPicker value={choice} providers={pickerProviders} models={models} efforts={efforts} onChange={v => { setChoice({ ...choice, ...v }); checkHealth(v.provider); }} /></div>
               <label className="field">Identity<textarea className="enlist-identity" value={identity} onChange={e => setIdentity(e.target.value)} placeholder={IDENTITY_HINT} /></label>
             </>
           ) : null}
@@ -118,6 +114,11 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
               </div></div>
             </>
           ) : <p className="empty-line">Pick a template.</p>}
+        </div>
+        <div className="enlist-actions">
+          <Button className="ghost" onClick={close}>Cancel</Button>
+          <Button className="primary" disabled={blocked} onClick={submit}>Enlist</Button>
+        </div>
         </div>
       </div>
     </Dialog>
