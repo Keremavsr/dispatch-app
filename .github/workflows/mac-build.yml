@@ -20,6 +20,8 @@ jobs:
     runs-on: macos-latest
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # The Vite build (Monaco, three.js) runs out of Node's default heap on the 7 GB runner.
+      NODE_OPTIONS: --max-old-space-size=6144
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
