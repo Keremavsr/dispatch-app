@@ -63,7 +63,7 @@ test('custom tools: a tool stopped by hand stays off at the next launch until st
   next.save({ ...next.list().find(t => t.id === a.id), note: 'edited' });
   assert.equal(next.list().find(t => t.id === a.id).stopped, true, 'editing keeps it off');
   next.start(a.id); assert.equal(next.list().find(t => t.id === a.id).stopped, undefined, 'starting by hand turns autostart back on');
-  next.stopAll(); fs.rmSync(dir, { recursive: true, force: true });
+  next.stopAll(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {}
 });
 
 test('custom tools: windows runs the command line through cmd as typed; ANSI is stripped from the log', () => {
@@ -75,7 +75,7 @@ test('custom tools: windows runs the command line through cmd as typed; ANSI is 
   assert.equal(calls[0].args, `/d /s /c ""${bat}" --port 1"`);
   assert.equal(calls[0].opts.cwd, dir, 'a command given by its path runs in that folder');
   assert.equal(strip('\x1b[1mbold\x1b[0m\x1b]0;title\x07 ok\x1b[2Cx'), 'bold ok x');
-  tools.stopAll(); fs.rmSync(dir, { recursive: true, force: true });
+  tools.stopAll(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {} // the stopped process may still hold its log for a moment on Windows
 });
 
 test('custom tools: the boss is told how to restart and read logs; log tail returns the last lines', () => {
