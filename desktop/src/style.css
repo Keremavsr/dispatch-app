@@ -523,7 +523,11 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 
 /* ---------- Enlist ---------- */
 .enlist-dialog .dialog-body { padding: 0; overflow: hidden; }
-.enlist-body { display: grid; grid-template-columns: 300px 1fr; min-height: 420px; max-height: 60vh; border-top: var(--border); border-bottom: var(--border); margin-top: 12px; }
+.enlist-body { display: grid; grid-template-columns: 300px 1fr; min-height: 420px; max-height: min(640px, 74vh); border-top: var(--border); margin-top: 12px; }
+.enlist-dialog .dialog-foot { padding: 10px 18px 14px; }
+/* Name is short: it sits beside the model, and alone it stays narrow. */
+.enlist-row { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: start; }
+.enlist-name { max-width: 260px; }
 .enlist-pick { display: flex; flex-direction: column; gap: 8px; padding: 12px 8px; border-right: var(--border); min-height: 0; }
 .enlist-pick .field-search { flex: none; }
 .enlist-list { overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
@@ -534,7 +538,7 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .enlist-desc { color: var(--text-2); }
 .enlist-health { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
 .enlist-health .status { white-space: normal; }
-.enlist-form textarea { min-height: 96px; }
+.enlist-form textarea { min-height: 72px; }
 .enlist-new-icon { display: grid; place-items: center; background: var(--hover); color: var(--text); }
 .enlist-new-icon svg { width: 12px; height: 12px; }
 .enlist-providers { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }

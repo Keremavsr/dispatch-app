@@ -83,11 +83,38 @@ function createMobileApi(ctx) {
     return out;
   }
 
+// Vite copies public/ into dist/: the packaged app only has dist/providers, a dev checkout has public/providers.
+const PROVIDERS_DIRS = [path.join(__dirname, '..', '..', 'dist', 'providers'), path.join(__dirname, '..', '..', 'public', 'providers')];
+const svgUri = svg => svg ? `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` : null;
+let MCP_ICONS = null;
+// A plugin's brand mark as an image the phone can draw. Near-black marks (colour '') are drawn light on the phone's dark tiles.
+function pluginIcon(key) {
+  MCP_ICONS ||= (() => { try { return require('../mcp-icons.json'); } catch { return {}; } })();
+  const m = typeof key === 'string' && key ? MCP_ICONS[key] : null;
+  if (!m) return null;
+  if (m.src) return m.src;
+  if (m.svg) return svgUri(m.svg);
+  if (m.d) return svgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="${m.color || '#F5F5F7'}" d="${m.d}"/></svg>`);
+  return null;
+}
+function providerIcon(id) {
+  if (typeof id !== 'string' || !/^[a-z0-9-]+$/i.test(id)) return null;
+  try {
+    const file = PROVIDERS_DIRS.map(d => path.join(d, `${id}.svg`)).find(f => fs.existsSync(f));
+    if (!file) return null;
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > 64 * 1024) return null;
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
   async function providers() {
     const [list, usage] = await Promise.all([ctx.call(null, 'providers:list'), ctx.call(null, 'usage:get').catch(() => ({}))]);
     const byProvider = {};
     for (const u of Object.values(usage || {})) if (u?.provider) (byProvider[u.provider] ||= []).push({ plan: u.plan, updatedAt: str(u.updatedAt), windows: Array.isArray(u.windows) ? u.windows : [] });
-    return Promise.all((list || []).map(async p => ({ id: p.id, models: await ctx.call(null, 'providers:models', p.id).catch(() => []) || [], usage: byProvider[p.id] || [] })));
+    return Promise.all((list || []).map(async p => ({ id: p.id, icon: providerIcon(p.id), iconUri: svgUri(providerIcon(p.id)), models: await ctx.call(null, 'providers:models', p.id).catch(() => []) || [], usage: byProvider[p.id] || [] })));
   }
 
   const handlers = {
@@ -224,8 +251,8 @@ function createMobileApi(ctx) {
     'more:runSchedule': async id => { await ctx.call(null, 'schedules:run-now', String(id)); return mapSchedules(await ctx.call(null, 'schedules:list')); },
     'extensions:tools': async () => (await ctx.call(null, 'custom-tools:list') || []).map(t => ({ id: str(t.id), name: str(t.name), note: str(t.note), page: str(t.page), autostart: !!t.autostart, running: !!t.running })),
     'extensions:restartTool': async id => { await ctx.call(null, 'custom-tools:start', String(id)); return handlers['extensions:tools'](); },
-    'extensions:plugins': async () => ((await ctx.call(null, 'connectors:list'))?.connections || []).map(c => ({ id: str(c.id), name: str(c.name), url: str(c.url), auth: str(c.auth), status: str(c.status, 'connected'), addedAt: Number(c.addedAt) || 0, icon: c.icon || null })),
-    'extensions:catalog': async () => { const r = await ctx.call(null, 'connectors:catalog'); return { groups: r?.groups || [], items: (r?.items || []).map(i => ({ ...i, icon: asSmallIcon(i.icon) })) }; },
+    'extensions:plugins': async () => ((await ctx.call(null, 'connectors:list'))?.connections || []).map(c => ({ id: str(c.id), name: str(c.name), url: str(c.url), auth: str(c.auth), status: str(c.status, 'connected'), addedAt: Number(c.addedAt) || 0, icon: c.icon || null, iconUri: pluginIcon(c.icon) || pluginIcon(str(c.catalog)) || pluginIcon(str(c.id).split('__')[0]) })),
+    'extensions:catalog': async () => { const r = await ctx.call(null, 'connectors:catalog'); return { groups: r?.groups || [], items: (r?.items || []).map(i => ({ ...i, icon: asSmallIcon(i.icon), iconUri: pluginIcon(i.icon) || pluginIcon(i.id) })) }; },
     'extensions:connectPlugin': async input => ctx.call(null, 'connectors:connect', input),
   };
 

@@ -83,9 +83,11 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
         <div className="enlist-form">
           {choice && quick ? (
             <>
-              <label className="field">Name<input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} /></label>
+              <div className="enlist-row">
+                <label className="field">Name<input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} /></label>
+                <div className="field">Model<ModelPicker value={choice} providers={pickerProviders} models={models} efforts={efforts} onChange={v => { setChoice({ ...choice, ...v }); checkHealth(v.provider); }} /></div>
+              </div>
               <label className="field">Identity<textarea className="enlist-identity" value={identity} onChange={e => setIdentity(e.target.value)} placeholder={IDENTITY_HINT} /></label>
-              <div className="field">Model<ModelPicker value={choice} providers={pickerProviders} models={models} efforts={efforts} onChange={v => { setChoice({ ...choice, ...v }); checkHealth(v.provider); }} /></div>
             </>
           ) : null}
           {choice ? (
@@ -102,7 +104,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
                   : h.auth === "unknown" ? <StatusDot tone="idle" label={`${h.name} is installed. If it asks you to sign in, open its Terminal.`} />
                   : <StatusDot tone="working" label={`${h.name} is ready`} />}
               </div>
-              {!quick && <label className="field">Agent name<input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} /></label>}
+              {!quick && <label className="field enlist-name">Agent name<input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submit(); }} /></label>}
               <label className="field">First task <span className="field-hint">optional</span><textarea value={task} onChange={e => setTask(e.target.value)} placeholder="What should this agent start with?" /></label>
               <button type="button" className={"enlist-more" + (more ? " open" : "")} aria-expanded={more} onClick={e => { const el = e.currentTarget, box = el.closest(".enlist-form") as HTMLElement | null; setMore(v => { if (!v && box) window.setTimeout(() => box.scrollTo({ top: el.offsetTop - box.offsetTop - 8, behavior: "smooth" }), 300); return !v; }); }}><span>All settings</span><small>Tools, approvals, connected apps</small><ChevronDownIcon aria-hidden="true" /></button>
               <div className={"enlist-more-body" + (more ? " open" : "")} inert={!more}><div>

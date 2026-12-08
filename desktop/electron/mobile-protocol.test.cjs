@@ -67,6 +67,39 @@ test('shapes the phone expects', async () => {
   await assert.rejects(api.invoke('overview:agentAction', ['boss', 'rm -rf']), /Unknown action/);
 });
 
+test('providers:list includes svg icon when available and null otherwise', async () => {
+  const api = createMobileApi({
+    tabs: () => ({ tabs: [] }),
+    call: async (_tab, ch) => {
+      if (ch === 'providers:list') return [{ id: 'copilot' }, { id: 'unknown-provider' }];
+      if (ch === 'providers:models') return ['gpt-5'];
+      return {};
+    },
+  });
+  const list = await api.invoke('providers:list', []);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].id, 'copilot');
+  assert.ok(typeof list[0].icon === 'string' && list[0].icon.includes('<svg'), 'copilot should include svg icon');
+  assert.equal(list[1].id, 'unknown-provider');
+  assert.equal(list[1].icon, null);
+});
+
+test('plugin catalog and connections carry a brand image the phone can draw', async () => {
+  const api = createMobileApi({
+    tabs: () => ({ tabs: [] }),
+    call: async (_tab, ch) => {
+      if (ch === 'connectors:catalog') return { groups: [], items: [{ id: 'github', name: 'GitHub', icon: '' }, { id: 'no-such-plugin', name: 'X' }] };
+      if (ch === 'connectors:list') return { connections: [{ id: 'github__2', catalog: 'github', name: 'GitHub' }] };
+      return {};
+    },
+  });
+  const cat = await api.invoke('extensions:catalog', []);
+  assert.match(cat.items[0].iconUri, /^data:image\//);
+  assert.equal(cat.items[1].iconUri, null);
+  const [conn] = await api.invoke('extensions:plugins', []);
+  assert.match(conn.iconUri, /^data:image\//);
+});
+
 test('servers:list enriches authType, vpnName and icon for mobile', async () => {
   const api = createMobileApi({
     tabs: () => ({ tabs: [] }),

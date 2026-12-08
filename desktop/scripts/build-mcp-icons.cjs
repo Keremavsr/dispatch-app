@@ -323,6 +323,8 @@ async function main() {
     `export type McpIcon = { svg: string } | { d: string; color: string } | { src: string };\n` +
     `export const MCP_ICONS: Record<string, McpIcon> = `;
   fs.writeFileSync(outPath, `${header}${JSON.stringify(icons, null, 1)};\n`);
+  // The same marks for the main process: the mobile API sends them to the phone as images.
+  fs.writeFileSync(path.resolve(__dirname, '../electron/mcp-icons.json'), JSON.stringify(icons));
   console.log(`Wrote ${Object.keys(icons).length} icons (${logoCount} Iconify logos, ${siCount} simple-icons mono, ${svglCount} svgl, ${siteCount} site icons, ${missing.length} letter fallback: ${missing.join(', ')}).`);
 }
 
