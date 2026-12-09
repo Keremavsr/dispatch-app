@@ -7,12 +7,13 @@ const path = require('path');
 const crypto = require('crypto');
 const wire = require('./wire.cjs');
 const protocol = require('./protocol.json');
+const { createPush } = require('./push.cjs');
 
 const PAIR_TTL_MS = 10 * 60 * 1000;
 const SCHEMA = '1';
 const EVENT_GAP_MS = 700;
 
-function createRelay({ dir, api, appVersion, machineName, createClient = require('@supabase/supabase-js').createClient, log = () => {} }) {
+function createRelay({ dir, api, appVersion, machineName, createClient = require('@supabase/supabase-js').createClient, fetchFn, log = () => {} }) {
   const file = path.join(dir, 'mobile.json');
   const sessionFile = path.join(dir, 'mobile-session.json');
   let config = read(file) || {};
@@ -21,6 +22,8 @@ function createRelay({ dir, api, appVersion, machineName, createClient = require
   const listeners = new Set();
   let pairing = null;              // { device, code, key, expiresAt, timer }
   const lastEvent = new Map();     // event key -> pending { data }
+  // A phone counts as in the foreground only while it keeps greeting us (it greets every ~15 s).
+  const push = createPush({ dir, fetchFn, log, isLive: id => { const e = channels.get(id); return !!(e?.joined && Date.now() - (e.lastSeen || 0) < 45_000); } });
 
   function read(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } }
   function writePrivate(f, data) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(data, null, 2), { mode: 0o600 }); try { fs.chmodSync(f, 0o600); } catch {} }
@@ -82,7 +85,7 @@ function createRelay({ dir, api, appVersion, machineName, createClient = require
     if (r.error) throw new Error(r.error.message);
     const rows = new Map(r.data.filter(d => d.user_id).map(d => [d.id, d]));
     config.devices ||= {};
-    for (const id of Object.keys(config.devices)) if (!rows.has(id)) { delete config.devices[id]; leave(id); }
+    for (const id of Object.keys(config.devices)) if (!rows.has(id)) { delete config.devices[id]; leave(id); push.forget(id); }
     for (const [id, row] of rows) if (config.devices[id]) { config.devices[id].name = row.name; config.devices[id].pairedAt = row.paired_at; join(id); }
     save();
   }
@@ -105,6 +108,7 @@ function createRelay({ dir, api, appVersion, machineName, createClient = require
   async function onFrame(id, entry, payload) {
     let msg; try { msg = entry.decoder.feed(payload); } catch (e) { log('mobile frame dropped', e.message); return; }
     if (!msg) return;
+    entry.lastSeen = Date.now();
     if (msg.t === 'hello') return send(entry, { t: 'welcome', id: msg.id, wire: protocol.wire, api: protocol.api, minApi: protocol.minApi, channels: api.channels, events: api.events, app: appVersion, machine: machineName() });
     if (msg.t !== 'req' || typeof msg.id !== 'string' || typeof msg.ch !== 'string') return;
     // A replayed request (same id within the freshness window) is ignored.
@@ -112,7 +116,7 @@ function createRelay({ dir, api, appVersion, machineName, createClient = require
     for (const [k, at] of entry.seen) if (now - at > 11 * 60 * 1000) entry.seen.delete(k);
     if (entry.seen.has(msg.id)) return; entry.seen.set(msg.id, now);
     let reply;
-    try { reply = { t: 'res', id: msg.id, ok: true, data: await api.invoke(msg.ch, msg.args) }; }
+    try { reply = { t: 'res', id: msg.id, ok: true, data: await api.invoke(msg.ch, msg.args, { device: id, push }) }; }
     catch (e) { reply = { t: 'res', id: msg.id, ok: false, err: e?.message || String(e) }; }
     try { await send(entry, reply); } catch (e) { log('mobile reply failed', e.message); }
   }
@@ -157,7 +161,7 @@ function createRelay({ dir, api, appVersion, machineName, createClient = require
   function cancelPairing() { if (pairing) { clearInterval(pairing.timer); pairing = null; } }
 
   async function revoke(id) {
-    leave(id); delete config.devices?.[id]; save();
+    leave(id); push.forget(id); delete config.devices?.[id]; save();
     if (client) await client.from('dispatch_devices').delete().eq('id', id);
     setState(state, error); return status();
   }
@@ -179,7 +183,7 @@ function createRelay({ dir, api, appVersion, machineName, createClient = require
     stop(); config = {}; save(); try { fs.rmSync(sessionFile, { force: true }); } catch {} schemaOk = false; setState('off'); return status();
   }
 
-  return { status, connect, setup, pair, cancelPairing: async () => { const dead = pairing?.device; cancelPairing(); if (dead && client) await client.from('dispatch_devices').delete().eq('id', dead).is('user_id', null); setState(state, error); return status(); }, revoke, forget, stop, event, onStatus: fn => (listeners.add(fn), () => listeners.delete(fn)), _test: { onFrame, channels } };
+  return { status, connect, setup, pair, cancelPairing: async () => { const dead = pairing?.device; cancelPairing(); if (dead && client) await client.from('dispatch_devices').delete().eq('id', dead).is('user_id', null); setState(state, error); return status(); }, revoke, forget, stop, event, push, onStatus: fn => (listeners.add(fn), () => listeners.delete(fn)), _test: { onFrame, channels } };
 }
 
 module.exports = { createRelay };

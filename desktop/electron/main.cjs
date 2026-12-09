@@ -102,6 +102,29 @@ function mobileEvent(tab, channel, value) {
     mobileRelay.event('chat:update', () => mobileApi.invoke('chat:list', [null, projectId]).then(messages => ({ projectId, messages })), 'chat:' + projectId);
   if (MOBILE_AGENTS.has(channel)) mobileRelay.event('agents:changed', { projectId }, 'agents:' + projectId);
   if (channel === 'attention' || channel === 'question') mobileRelay.event('approvals:changed', { projectId }, 'approvals:' + projectId);
+  mobilePush(tab, channel, value, projectId);
+}
+// Pushes to paired phones (mobile/push.cjs). Short plain text only: names and a few words, never file contents.
+const pushedOutputs = new WeakMap();
+function mobilePush(tab, channel, value, projectId) {
+  const push = mobileRelay?.push; if (!push?.registered().length) return;
+  const project = path.basename(projectId) || 'Dispatch', data = { projectId };
+  const approvals = () => mobileApi.invoke('approvals:list', []).then(l => l.length).catch(() => undefined);
+  if (channel === 'message' && value?.from === 'boss' && value.to === 'you') {
+    push.notify(/(done|complete[d]?|finished|shipped)/i.test(String(value.text || '').slice(0, 200)) ? 'done' : 'boss', { title: `Boss · ${project}`, body: String(value.text || '').replace(/^\[via [^\]]*\]\s*/, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').slice(0, 140) || 'New message', data: { ...data, screen: 'chat' } });
+  } else if (channel === 'message' && value?.from === 'dispatch' && value.to === 'you' && /exited unexpectedly/.test(String(value.text || ''))) {
+    push.notify('error', { title: `Agent stopped · ${project}`, body: String(value.text).slice(0, 100), data: { ...data, screen: 'agents' } });
+  } else if (channel === 'question' && value?.question) {
+    approvals().then(badge => push.notify('approval', { title: `${value.name} needs you`, body: `${project}: waiting for your answer`, badge, data: { ...data, screen: 'approvals' } }));
+  } else if (channel === 'attention' && value?.reason && value.reason !== 'Exited') {
+    approvals().then(badge => push.notify('approval', { title: `${value.name} needs you`, body: `${project}: ${String(value.reason).slice(0, 80)}`, badge, data: { ...data, screen: 'approvals' } }));
+  } else if (channel === 'outputs' && Array.isArray(value)) {
+    const ids = new Set(value.map(o => o.id || o.file || o.path)), seen = pushedOutputs.get(tab);
+    pushedOutputs.set(tab, ids);
+    if (!seen) return;
+    const fresh = value.filter(o => !seen.has(o.id || o.file || o.path));
+    if (fresh.length) push.notify('output', { title: `New output · ${project}`, body: fresh.length > 1 ? `${fresh.length} new files` : String(fresh[0].name || path.basename(String(fresh[0].file || fresh[0].path || '')) || 'New file').slice(0, 80), data: { ...data, screen: 'outputs' } });
+  }
 }
 const broadcast = (channel, value) => { for (const t of tabs) sendTo(t, channel, value); };
 

@@ -256,14 +256,15 @@ function providerIcon(id) {
     'extensions:plugins': async () => ((await ctx.call(null, 'connectors:list'))?.connections || []).map(c => ({ id: str(c.id), name: str(c.name), url: str(c.url), auth: str(c.auth), status: str(c.status, 'connected'), addedAt: Number(c.addedAt) || 0, icon: c.icon || null, iconUri: pluginIcon(c.icon) || pluginIcon(str(c.catalog)) || pluginIcon(str(c.id).split('__')[0]) })),
     'extensions:catalog': async () => { const r = await ctx.call(null, 'connectors:catalog'); return { groups: r?.groups || [], items: (r?.items || []).map(i => ({ ...i, icon: asSmallIcon(i.icon), iconUri: pluginIcon(i.icon) || pluginIcon(i.id) })) }; },
     'extensions:connectPlugin': async input => ctx.call(null, 'connectors:connect', input),
+    'push:register': async (input, from) => { if (!from?.push) throw new Error('Push is not available'); return from.push.register(from.device, input); },
   };
 
   return {
     channels: Object.keys(protocol.channels),
     events: Object.keys(protocol.events),
-    async invoke(channel, args) {
+    async invoke(channel, args, from) {
       if (!Object.hasOwn(protocol.channels, channel) || !handlers[channel]) throw new Error(`Not available on this desktop: ${channel}`);
-      return handlers[channel](...(Array.isArray(args) ? args : []));
+      return handlers[channel](...(Array.isArray(args) ? args : []), ...(channel === 'push:register' ? [from] : []));
     },
     _handlers: handlers,
   };
