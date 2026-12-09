@@ -115,6 +115,9 @@ function contextsOf(json) {
   }
   return out;
 }
+// Servers that tag models by task (EVREN: chat, vision chat, ocr, embedding...): every chat kind can run an agent,
+// the rest cannot. Matching the non-chat tasks keeps a vision chat model (qwen3-vl) in the list.
+const NOT_CHAT_TASK = /ocr|embed|rerank|guard|moderat|transcri|asr|tts|speech|decision|classif/i;
 function headers(key) { return key ? { Authorization: `Bearer ${key}` } : {}; }
 async function check(config) {
   // The model may still be unchosen: connecting is how the user gets the list to choose from.
@@ -128,7 +131,7 @@ async function check(config) {
       if (code === 'terms_not_accepted') throw new Error('Accept the provider\'s terms of use first (on its website), then test again.');
       throw new Error(`Server returned HTTP ${response.status}${code ? ` (${code})` : ''}`);
     }
-    const json = await response.json(); const all = Array.isArray(json.data) ? json.data.filter(x => !x.task || x.task === 'chat').map(x => x.id).filter(Boolean) : [];
+    const json = await response.json(); const all = Array.isArray(json.data) ? json.data.filter(x => !x.task || !NOT_CHAT_TASK.test(String(x.task))).map(x => x.id).filter(Boolean) : [];
     const ids = [...all.filter(id => !NOT_CHAT.test(id)).sort((a, b) => a.localeCompare(b)), ...all.filter(id => NOT_CHAT.test(id))];
     return { ok: true, models: ids, other: ids.filter(id => NOT_CHAT.test(id)), matches: ids.includes(value.model), contexts: contextsOf(json) };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }

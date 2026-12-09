@@ -58,7 +58,7 @@ export function SideChat({ open, onClose }: { open: boolean; onClose: () => void
       </header>
       <div className="sc-model">
         <ModelPicker label="Side chat model" value={value} onChange={v => void choose(v)} models={models} efforts={efforts}
-          providers={[{ id: "claude", name: labels.claude }, { id: "codex", name: labels.codex }, ...locals.map(p => ({ id: p.id, name: p.name }))]} />
+          providers={[{ id: "claude", name: labels.claude }, { id: "codex", name: labels.codex }, ...locals.map((p: any) => ({ id: p.id, name: p.name, group: p.group }))]} />
       </div>
       <div className="sc-list" ref={list}>
         {!state?.messages.length && <div className="sc-empty"><b>Ask anything.</b><p>A command you forgot, what an error means, a word for a commit message. The answer stays here.</p></div>}

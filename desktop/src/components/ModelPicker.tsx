@@ -8,7 +8,8 @@ export type Choice = { provider: string; model: string; effort?: string; permiss
 type Props = {
   value: Choice;
   onChange: (next: Choice) => void;
-  providers: { id: string; name: string }[];
+  /** A custom provider is saved once per model (local:<model>); entries sharing a group show as one provider with its models. */
+  providers: { id: string; name: string; group?: string }[];
   models: Record<string, string[]>;
   efforts?: Record<string, string[]>;
   /** Permission modes per provider: given, the panel shows each provider's own modes (and Codex's Fast). */
@@ -47,14 +48,33 @@ export function effortsFor(provider: string, model: string, list: string[]) {
   }
   return list;
 }
-const modelsOf = (models: Record<string, string[]>, provider: string) =>
+const modelsOfId = (models: Record<string, string[]>, provider: string) =>
   provider.startsWith("local:") ? [decodeURIComponent(provider.slice(6))] : models[provider] || [];
 
 /**
  * Provider, model and effort in one control. Closed it reads as one line; open, the providers sit on the left,
  * the chosen provider's models slide in on the right and the effort rides a glider along the bottom.
  */
-export function ModelPicker({ value, onChange, providers, models, efforts = {}, permissions, health = {}, label = "Model", inline = false }: Props) {
+export function ModelPicker({ value, onChange, providers: entries, models, efforts = {}, permissions, health = {}, label = "Model", inline = false }: Props) {
+  // One row per custom provider (Evren), not one per saved model: the row's id is the chosen entry when the current
+  // choice is in that group, otherwise the group's first entry; its models are every entry of the group.
+  const groupOf = (p: { id: string; name: string; group?: string }) => p.id.startsWith("local:") ? p.group || p.name.split(" · ")[0] : "";
+  const groupById = useMemo(() => Object.fromEntries(entries.map(p => [p.id, groupOf(p)])), [entries]);
+  const providers = useMemo(() => {
+    const seen = new Set<string>(); const out: { id: string; name: string }[] = [];
+    for (const p of entries) {
+      const g = groupOf(p); if (!g) { out.push(p); continue; }
+      if (seen.has(g)) continue; seen.add(g);
+      const current = entries.find(x => groupOf(x) === g && x.id === value.provider);
+      out.push({ id: current?.id || p.id, name: g });
+    }
+    return out;
+  }, [entries, value.provider]);
+  const sameGroup = (a: string, b: string) => a === b || (!!groupById[a] && groupById[a] === groupById[b]);
+  const modelsOf = (models: Record<string, string[]>, provider: string) => {
+    const g = groupById[provider];
+    return g ? entries.filter(p => groupOf(p) === g).map(p => decodeURIComponent(p.id.slice(6))) : modelsOfId(models, provider);
+  };
   const [openState, setOpen] = useState(false);
   const open = inline || openState;
   const [closing, setClosing] = useState(false);
@@ -94,7 +114,7 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
     return modelsOf(models, browse).filter(m => !q || m.toLowerCase().includes(q));
-  }, [models, browse, query]);
+  }, [models, browse, query, groupById]);
   const effortList = effortsFor(value.provider, value.model, efforts[value.provider] || []);
   const effortIndex = value.effort ? effortList.indexOf(value.effort) + 1 : 0;
   const allPerms = permissions?.[value.provider] || [];
@@ -103,20 +123,24 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
   const speed = value.extra?.codex_fast === "on" ? "fast" : value.extra?.codex_fast === "ultra" ? "ultra" : "";
   const fast = !!speed;
   const setSpeed = (next: "" | "fast" | "ultra") => { const extra = { ...(value.extra || {}) }; if (next) extra.codex_fast = next === "fast" ? "on" : "ultra"; else delete extra.codex_fast; onChange({ ...value, extra }); };
-  const name = (id: string) => providers.find(p => p.id === id)?.name || labels[id] || id;
+  const name = (id: string) => groupById[id] || providers.find(p => p.id === id)?.name || labels[id] || id;
   const pickProvider = (id: string) => {
-    const from = providers.findIndex(p => p.id === browse), to = providers.findIndex(p => p.id === id);
+    if (sameGroup(id, browse)) return;
+    const from = providers.findIndex(p => sameGroup(p.id, browse)), to = providers.findIndex(p => p.id === id);
     setDir(to >= from ? 1 : -1); setBrowse(id); setQuery("");
   };
-  const pickModel = (model: string) => {
-    const levels = effortsFor(browse, model, efforts[browse] || []);
+  const pickModel = (picked: string) => {
+    // In a custom provider group each model is its own entry: choosing one moves the choice to that entry.
+    const model = picked, target = groupById[browse] ? "local:" + encodeURIComponent(picked) : browse;
+    if (target !== browse) setBrowse(target);
+    const levels = effortsFor(target, model, efforts[target] || []);
     const keep = levels.includes(value.effort || "") ? value.effort : "";
-    const sameProvider = browse === value.provider;
-    const permission = sameProvider && (permissions?.[browse] || []).includes(value.permission || "") ? value.permission : "";
-    const extra = { ...(value.extra || {}) }; if (browse !== "codex") delete extra.codex_fast;
-    onChange({ ...value, provider: browse, model, effort: keep, permission, extra });
+    const sameProvider = target === value.provider;
+    const permission = sameProvider && (permissions?.[target] || []).includes(value.permission || "") ? value.permission : "";
+    const extra = { ...(value.extra || {}) }; if (target !== "codex") delete extra.codex_fast;
+    onChange({ ...value, provider: target, model, effort: keep, permission, extra });
     // Nothing more to set for this model: the choice is complete.
-    if (!levels.length && !(permissions?.[browse] || []).length && browse !== "codex") close();
+    if (!levels.length && !(permissions?.[target] || []).length && target !== "codex") close();
   };
 
   return (
@@ -133,7 +157,7 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
         <div className="mp-grid">
           <div className="mp-provs" role="listbox" aria-label="Provider">
             {providers.map(p => (
-              <button type="button" role="option" aria-selected={browse === p.id} key={p.id} className={"mp-prov" + (browse === p.id ? " on" : "") + (value.provider === p.id ? " current" : "")} title={health[p.id] || undefined} onClick={() => pickProvider(p.id)}>
+              <button type="button" role="option" aria-selected={sameGroup(browse, p.id)} key={p.id} className={"mp-prov" + (sameGroup(browse, p.id) ? " on" : "") + (sameGroup(value.provider, p.id) ? " current" : "")} title={health[p.id] || undefined} onClick={() => pickProvider(p.id)}>
                 <ProviderIcon className="mp-icon" provider={p.id} alt="" />
                 <span><b>{p.name}</b>{health[p.id] && <small>{health[p.id]}</small>}</span>
               </button>
@@ -141,9 +165,9 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
           </div>
           <div className="mp-right">
             {modelsOf(models, browse).length > 1 && <label className="mp-search"><MagnifyingGlassIcon aria-hidden="true" /><input autoFocus={!inline} aria-label="Search models" placeholder={`Search ${name(browse)} models`} value={query} onChange={e => setQuery(e.target.value)} /></label>}
-            <div className="mp-models" role="listbox" aria-label={`${name(browse)} models`} key={browse} style={{ "--dir": dir } as React.CSSProperties}>
+            <div className="mp-models" role="listbox" aria-label={`${name(browse)} models`} key={groupById[browse] || browse} style={{ "--dir": dir } as React.CSSProperties}>
               {list.map((m, i) => {
-                const on = value.provider === browse && value.model === m;
+                const on = sameGroup(value.provider, browse) && value.model === m;
                 return <button type="button" role="option" aria-selected={on} key={m} className={"mp-model" + (on ? " on" : "")} style={{ "--i": Math.min(i, 10) } as React.CSSProperties} onClick={() => pickModel(m)}>
                   <span className="mp-model-id">{m}</span>{on && <CheckIcon aria-hidden="true" />}
                 </button>;
@@ -152,8 +176,8 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
             </div>
           </div>
         </div>
-        {browse !== value.provider && <p className="mp-foot-hint">Pick a {name(browse)} model to set its effort and mode.</p>}
-        {browse === value.provider && (effortList.length > 0 || permList.length > 0 || (permissions && value.provider === "codex")) && <div className="mp-foot">
+        {!sameGroup(browse, value.provider) && <p className="mp-foot-hint">Pick a {name(browse)} model to set its effort and mode.</p>}
+        {sameGroup(browse, value.provider) && (effortList.length > 0 || permList.length > 0 || (permissions && value.provider === "codex")) && <div className="mp-foot">
           {effortList.length > 0 && <div className="mp-row">
             <span className="mp-row-label">Effort</span>
             <div className="mp-slider-wrap">

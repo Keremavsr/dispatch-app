@@ -1832,7 +1832,7 @@ ipcMain.handle('tools:install', (_e, id = 'comfyui', mode = 'install') => {
   terminal.onExit(({ exitCode }) => { watchTools(); notify('tool:done', { id, exitCode, name }); });
   return name;
 });
-ipcMain.handle('templates:list', () => ({ items: templates.list(workspace), efforts: providersLib.EFFORTS, permissions: providersLib.PERMISSIONS, models: { ...templates.MODELS, ...providersLib.allModels(), local: localAI.list().length ? localAI.list().map(item => item.model) : ['default'], ...Object.fromEntries(localAI.list().map(item => ['local:' + encodeURIComponent(item.model), [item.model]])) }, localProviders: localAI.list().map(item => ({ id: 'local:' + encodeURIComponent(item.model), name: localAI.label(item.model) || item.name, model: item.model, icon: item.icon })) }));
+ipcMain.handle('templates:list', () => ({ items: templates.list(workspace), efforts: providersLib.EFFORTS, permissions: providersLib.PERMISSIONS, models: { ...templates.MODELS, ...providersLib.allModels(), local: localAI.list().length ? localAI.list().map(item => item.model) : ['default'], ...Object.fromEntries(localAI.list().map(item => ['local:' + encodeURIComponent(item.model), [item.model]])) }, localProviders: localAI.list().map(item => ({ id: 'local:' + encodeURIComponent(item.model), name: localAI.label(item.model) || item.name, group: item.name || 'Local AI', model: item.model, icon: item.icon })) }));
 const sideChat = require('./side-chat.cjs').create({ resolve: resolveCommand, localAI, send: (channel, value) => notify(channel, value) });
 ipcMain.handle('side:state', () => sideChat.state());
 ipcMain.handle('side:ask', (_e, text) => sideChat.ask(text));

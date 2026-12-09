@@ -197,7 +197,7 @@ export function Templates({ hasBoss, activeBossFile, onReloadBoss }: { hasBoss: 
             <div className="tpl-fields two">
               <div className="field wide">Provider and model
                 <ModelPicker inline value={{ provider: draft.provider, model: draft.model, effort: draft.effort || "", permission: draft.permission || "", extra: draft.extra }} health={providerHealth}
-                  providers={[...PROVIDERS.filter(p => p !== "local").map(p => ({ id: p, name: labels[p] || p })), ...localProviders.map(p => ({ id: p.id, name: p.name })), ...(draft.provider === "local" ? [{ id: "local", name: "Local AI (legacy)" }] : [])]}
+                  providers={[...PROVIDERS.filter(p => p !== "local").map(p => ({ id: p, name: labels[p] || p })), ...localProviders.map((p: any) => ({ id: p.id, name: p.name, group: p.group })), ...(draft.provider === "local" ? [{ id: "local", name: "Local AI (legacy)" }] : [])]}
                   models={models} efforts={efforts} permissions={permissions}
                   onChange={v => set({ provider: v.provider, model: v.model, effort: v.effort || "", permission: v.permission || "", extra: v.extra || draft.extra })} />
               </div>

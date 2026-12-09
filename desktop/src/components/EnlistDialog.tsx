@@ -26,7 +26,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
   const [models, setModels] = useState<Record<string, string[]>>({});
   const [efforts, setEfforts] = useState<Record<string, string[]>>({});
   const [permissions, setPermissions] = useState<Record<string, string[]>>({});
-  const [locals, setLocals] = useState<{ id: string; name: string }[]>([]);
+  const [locals, setLocals] = useState<{ id: string; name: string; group?: string }[]>([]);
   const [identity, setIdentity] = useState("");
   const [more, setMore] = useState(false);
   const quick = choice?.file === QUICK_FILE;
@@ -46,7 +46,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
     setName(n => (t.file === QUICK_FILE && /^agent-\d+$/.test(n) ? n : `${t.name}-${i}`));
   }
   useEffect(() => {
-    (window as any).army.templates.list().then((r: any) => { setItems(r.items); setModels(r.models || {}); setEfforts(r.efforts || {}); setPermissions(r.permissions || {}); setLocals((r.localProviders || []).map((p: any) => ({ id: p.id, name: p.name }))); pick(quickTemplate("claude", (r.models?.claude || [""])[0])); });
+    (window as any).army.templates.list().then((r: any) => { setItems(r.items); setModels(r.models || {}); setEfforts(r.efforts || {}); setPermissions(r.permissions || {}); setLocals((r.localProviders || []).map((p: any) => ({ id: p.id, name: p.name, group: p.group }))); pick(quickTemplate("claude", (r.models?.claude || [""])[0])); });
   }, []);
 
   const shown = items.filter(t => (t.name + " " + t.description + " " + t.provider).toLowerCase().includes(query.toLowerCase()));
