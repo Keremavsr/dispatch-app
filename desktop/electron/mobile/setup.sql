@@ -2,6 +2,11 @@
 -- Authentication > Sign In / Providers > "Allow anonymous sign-ins".
 -- Safe to run again: every statement is idempotent. Schema version: 1.
 -- Nothing here stores chats or files: messages pass through Realtime end-to-end encrypted.
+--
+-- Push notifications (optional): create an APNs key in your Apple Developer account,
+-- deploy functions/dispatch-push with `supabase functions deploy dispatch-push`, and set
+-- the secrets APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID (`supabase secrets set ...`).
+-- Without them the app works the same, only without notifications.
 
 create table if not exists public.dispatch_machines (
   id uuid primary key default gen_random_uuid(),

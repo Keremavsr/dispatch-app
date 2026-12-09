@@ -23,7 +23,13 @@ function createRelay({ dir, api, appVersion, machineName, createClient = require
   let pairing = null;              // { device, code, key, expiresAt, timer }
   const lastEvent = new Map();     // event key -> pending { data }
   // A phone counts as in the foreground only while it keeps greeting us (it greets every ~15 s).
-  const push = createPush({ dir, fetchFn, log, isLive: id => { const e = channels.get(id); return !!(e?.joined && Date.now() - (e.lastSeen || 0) < 45_000); } });
+  const getAuth = async () => {
+    if (!config.url || !client) return null;
+    const { data } = await client.auth.getSession();
+    const token = data?.session?.access_token;
+    return token ? { url: config.url, token, anonKey: config.key } : null;
+  };
+  const push = createPush({ dir, getAuth, fetchFn, log, isLive: id => { const e = channels.get(id); return !!(e?.joined && Date.now() - (e.lastSeen || 0) < 45_000); } });
 
   function read(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } }
   function writePrivate(f, data) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(data, null, 2), { mode: 0o600 }); try { fs.chmodSync(f, 0o600); } catch {} }
