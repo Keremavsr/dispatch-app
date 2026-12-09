@@ -4,7 +4,7 @@
 -- Nothing here stores chats or files: messages pass through Realtime end-to-end encrypted.
 --
 -- Push notifications (optional): create an APNs key in your Apple Developer account,
--- deploy functions/dispatch-push with `supabase functions deploy dispatch-push`, and set
+-- deploy it from desktop/electron/mobile with `supabase functions deploy dispatch-push --workdir desktop/electron/mobile`, and set
 -- the secrets APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID (`supabase secrets set ...`).
 -- Without them the app works the same, only without notifications.
 
