@@ -15,14 +15,17 @@ function create({ notify, onBeforeInstall = () => {} }) {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = { info: m => console.log('[update]', m), warn: m => console.warn('[update]', m), error: m => console.error('[update]', m), debug: () => {} };
-  autoUpdater.on('update-available', i => set({ available: i.version, error: '' }));
+  // A newer release than the one already downloaded: that one is what Install gets once it is in (ready again on download).
+  autoUpdater.on('update-available', i => set({ available: i.version, error: '', ...(state.ready && i.version !== state.available ? { ready: false, progress: 0 } : {}) }));
   autoUpdater.on('update-not-available', () => set({ available: '', error: '' }));
   autoUpdater.on('download-progress', p => set({ progress: Math.round(p.percent || 0) }));
   autoUpdater.on('update-downloaded', i => set({ available: i.version, ready: true, progress: 100 }));
   autoUpdater.on('error', e => set({ checking: false, error: String(e?.message || e).split('\n')[0] }));
   let busy = false;
+  // Keeps checking after an update is downloaded: when several releases come out before the user installs, it moves
+  // on to the newest instead of staying on the first one it found. It always goes straight to the latest release.
   const check = async () => {
-    if (busy || state.ready) return state;
+    if (busy) return state;
     busy = true; set({ checking: true });
     try { await autoUpdater.checkForUpdates(); } catch (e) { set({ error: String(e?.message || e).split('\n')[0] }); }
     busy = false; set({ checking: false, checked: Date.now() });
@@ -56,7 +59,7 @@ function macUpdater({ state, set, onBeforeInstall }) {
     await new Promise((res, rej) => { out.on('error', rej); out.end(res); });
   }
   const check = async () => {
-    if (busy || state.ready) return state;
+    if (busy) return state;
     busy = true; set({ checking: true });
     try {
       const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
@@ -64,17 +67,23 @@ function macUpdater({ state, set, onBeforeInstall }) {
       const rel = await r.json(), version = String(rel.tag_name || '').replace(/^v/, '');
       const name = `Dispatch-${version}-${process.arch === 'arm64' ? 'arm64-' : ''}mac.zip`;
       const asset = (rel.assets || []).find(a => a.name === name);
-      if (!version || !newer(version, state.current) || !asset) set({ available: '', error: '' });
+      // Already downloaded and ready: only a still newer release replaces it (the latest, never the ones in between).
+      if (state.ready && staged && !(version && asset && newer(version, state.available))) { /* keep the staged one */ }
+      else if (!version || !newer(version, state.current) || !asset) set({ available: '', error: '' });
       else {
-        set({ available: version, error: '', progress: 0 });
-        fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
-        const zip = path.join(dir, name); await download(asset.browser_download_url, zip);
-        const out = path.join(dir, 'app');
+        // The staged one stays installable while the newer one downloads; each version unpacks in its own folder.
+        const keep = state.ready && staged ? path.dirname(path.dirname(staged)) : '';
+        if (!keep) set({ available: version, error: '', progress: 0 });
+        for (const old of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (path.join(dir, old) !== keep && old !== 'install.sh') fs.rmSync(path.join(dir, old), { recursive: true, force: true });
+        const vdir = path.join(dir, version); fs.mkdirSync(vdir, { recursive: true });
+        const zip = path.join(vdir, name); await download(asset.browser_download_url, zip);
+        const out = path.join(vdir, 'app');
         await new Promise((res, rej) => execFile('/usr/bin/ditto', ['-x', '-k', zip, out], e => e ? rej(e) : res()));
         const found = path.join(out, 'Dispatch.app');
         if (!fs.existsSync(path.join(found, 'Contents', 'MacOS', 'Dispatch'))) throw new Error('The update zip has no Dispatch.app.');
         fs.rmSync(zip, { force: true }); staged = found;
-        set({ ready: true, progress: 100 });
+        if (keep) fs.rmSync(keep, { recursive: true, force: true });
+        set({ available: version, ready: true, progress: 100 });
       }
     } catch (e) { fail(e); }
     busy = false; set({ checking: false, checked: Date.now() });

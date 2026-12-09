@@ -327,6 +327,8 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .message-via { display: inline-flex; align-items: center; color: var(--text-3); }
 .message-via svg { width: 12px; height: 12px; display: block; }
 .message-via.via-telegram { color: #2aabee; }
+/* The logo is a blue disc with the plane cut out: a white disc behind it makes the plane white instead of the bubble's dark. */
+.message-via.via-telegram > span { display: block; border-radius: 50%; background: radial-gradient(circle, #fff 62%, transparent 64%); }
 .message-meta time { font-family: var(--font-mono); font-size: var(--text-xs); }
 .message p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.5; }
 .message.mine p { color: var(--text); }
