@@ -1,4 +1,4 @@
-export type Message = { id: string; from: string; to: string; text: string; chats?: Record<string, string> };
+export type Message = { id: string; from: string; to: string; text: string; chats?: Record<string, string>; via?: "telegram" | "mobile" };
 export type PluginField = { label: string; description: string; kind: "text" | "number" | "boolean" | "enum"; required: boolean; hasValue: boolean; value: string | boolean };
 export type PluginQuestionAnswer = { action: "accept" | "decline"; values?: Record<number, string | boolean> };
 /** How full an agent's conversation is, as its CLI reports it. Tokens; window null = not reported. */

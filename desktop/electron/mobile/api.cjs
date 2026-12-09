@@ -33,7 +33,8 @@ function mapAgent(a, i, live) {
 }
 
 function mapChat(m) {
-  return { id: str(m.id, String(m.time)), sender: m.from === 'boss' ? 'boss' : 'user', time: hhmm(m.time), text: str(m.text) };
+  // The [via Telegram ...] / [via Mobile] marker is for Dispatch and the boss; the phone shows the words only.
+  return { id: str(m.id, String(m.time)), sender: m.from === 'boss' ? 'boss' : 'user', time: hhmm(m.time), text: str(m.text).replace(/^\[via (?:Telegram|Mobile)[^\]]*\]\s*/, '') };
 }
 
 function mapSchedules(raw) {
@@ -125,7 +126,8 @@ function providerIcon(id) {
     'chat:list': async (_unused, projectPath) => ((await call(projectPath, 'chat:recent', 80)) || []).map(mapChat),
     'chat:send': async (text, projectPath) => {
       const t = String(text || '').trim(); if (!t) throw new Error('Empty message');
-      await call(projectPath, 'send', 'boss', t);
+      // Marked so Dispatch shows a phone next to it (and the boss knows the user is on the mobile app).
+      await call(projectPath, 'send', 'boss', `[via Mobile] ${t}`);
       return ((await call(projectPath, 'chat:recent', 80)) || []).map(mapChat);
     },
     'overview:agents': (_machine, projectPath) => agents(projectPath),

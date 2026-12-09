@@ -324,6 +324,9 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .message-provider { color: var(--text-3); }
 .message-meta { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; font-size: var(--text-sm); }
 .message-recipient, .message-meta time { color: var(--text-3); }
+.message-via { display: inline-flex; align-items: center; color: var(--text-3); }
+.message-via svg { width: 12px; height: 12px; display: block; }
+.message-via.via-telegram { color: #2aabee; }
 .message-meta time { font-family: var(--font-mono); font-size: var(--text-xs); }
 .message p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.5; }
 .message.mine p { color: var(--text); }

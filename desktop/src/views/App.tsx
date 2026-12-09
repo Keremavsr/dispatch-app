@@ -19,12 +19,13 @@ import { TerminalSettings } from "../components/TerminalSettings";
 import { ProjectTabs } from "./Tabs";
 import { getLang, setLang, type Lang } from "../lib/i18n";
 import { CopyButton } from "../components/CopyButton";
+import telegramSvg from "../../public/tools/telegram.svg?raw";
 import { MentionMenu, mentionItems, rankMentions, type MentionItem } from "../components/MentionMenu";
 import { Avatar } from "../components/Avatar";
 import { SideChat } from "../components/SideChat";
 import {
   AcademicCapIcon, ChatBubbleLeftRightIcon, ChevronDownIcon, Cog6ToothIcon, CpuChipIcon, ServerStackIcon, DocumentIcon,
-  CheckIcon, CodeBracketIcon, FolderIcon, LinkIcon, MicrophoneIcon, HomeIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PaperClipIcon, PlusIcon, Squares2X2Icon, StopIcon, CubeIcon, WrenchScrewdriverIcon, TrashIcon, XMarkIcon, ArrowsRightLeftIcon, BeakerIcon, GlobeAltIcon,
+  CheckIcon, CodeBracketIcon, DevicePhoneMobileIcon, FolderIcon, LinkIcon, MicrophoneIcon, HomeIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PaperClipIcon, PlusIcon, Squares2X2Icon, StopIcon, CubeIcon, WrenchScrewdriverIcon, TrashIcon, XMarkIcon, ArrowsRightLeftIcon, BeakerIcon, GlobeAltIcon,
   UserGroupIcon,
   ChatBubbleLeftEllipsisIcon,
 } from "@heroicons/react/16/solid";
@@ -114,6 +115,21 @@ function SentAttachments({ paths }: { paths: string[] }) {
     {images.length > 0 && <div className="sent-image"><ImageStrip images={images} width={images.length === 1 ? 220 : 132} height={images.length === 1 ? 160 : 104} grow={images.length === 1 ? 1.04 : 1.28} /></div>}
     {other.map(p => <div className="sent-attachment sent-file" key={p}><DocumentIcon aria-hidden="true" /><span>{files[p]?.name || p.split(/[\\/]/).pop()}</span></div>)}
   </div>;
+}
+// Where a message came from or went: your own from Telegram ("[via Telegram ...]") or the mobile app ("[via Mobile]"),
+// and replies that were also sent to Telegram (via: "telegram"). The marker text itself is not shown.
+const VIA_PREFIX = /^\[via (Telegram|Mobile)[^\]]*\]\s*/;
+function viaOf(m: Message): "telegram" | "mobile" | null {
+  const hit = m.from === "you" ? VIA_PREFIX.exec(m.text) : null;
+  if (hit) return hit[1] === "Mobile" ? "mobile" : "telegram";
+  return m.via === "telegram" ? "telegram" : null;
+}
+const withoutVia = (m: Message): Message => m.from === "you" && VIA_PREFIX.test(m.text) ? { ...m, text: m.text.replace(VIA_PREFIX, "") } : m;
+function ViaMark({ via, mine }: { via: "telegram" | "mobile"; mine: boolean }) {
+  const label = via === "mobile" ? "Sent from the mobile app" : mine ? "Sent from Telegram" : "Also sent to Telegram";
+  return <span className={"message-via via-" + via} title={label} aria-label={label} role="img">
+    {via === "mobile" ? <DevicePhoneMobileIcon aria-hidden="true" /> : <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: telegramSvg.replace("<svg", '<svg fill="currentColor"') }} />}
+  </span>;
 }
 function MessageBody({ message }: { message: Message }) {
   const marker = "Attachments (open these files):\n";
@@ -1271,7 +1287,7 @@ export function App() {
                         <div className="msg-who">{!cont && <><Avatar name={m.from} provider={from} color={agentColor(m.from)} /><small>{m.from}</small></>}</div>
                         <div className="msg-bubble">
                           {m.from !== "you" && <div className="msg-tools"><CopyButton text={m.text} label="Copy message" /></div>}
-                          <ChatMessage message={m}><div className="message-meta">{m.from !== "you" && <b className={`who c-${agentColor(m.from)}`}>{m.from}</b>}{m.from !== "you" && m.from !== "boss" && <span className="message-provider">{labels[from] || from}</span>}<span className="message-recipient">→ {m.to}</span>{m.time && <time>{new Date(m.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}</div></ChatMessage>
+                          <ChatMessage message={withoutVia(m)}><div className="message-meta">{viaOf(m) && <ViaMark via={viaOf(m)!} mine={m.from === "you"} />}{m.from !== "you" && <b className={`who c-${agentColor(m.from)}`}>{m.from}</b>}{m.from !== "you" && m.from !== "boss" && <span className="message-provider">{labels[from] || from}</span>}<span className="message-recipient">→ {m.to}</span>{m.time && <time>{new Date(m.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}</div></ChatMessage>
                         </div>
                       </article>
                     </React.Fragment>

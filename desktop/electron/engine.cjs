@@ -64,7 +64,9 @@ function rememberWorkspace() { fs.mkdirSync(globalDir(), { recursive: true }); f
   const opened = workspace; require('./settings-move.cjs').applyPending({ globalDir: globalDir(), workspace: opened }).then(r => { if (r && opened === workspace) notify('settings-imported', r.folder); }).catch(e => console.error('Imported settings could not be applied:', e.message));
 }
 function stopAgents() { for (const [name, a] of processes) { clearTimeout(a.timer); setAttention(name, a, null); a.terminal.kill(); } processes.clear(); stopBrowserDaemons(); }
-function history(op) { let log; try { log = fs.readFileSync(logPath()); } catch { return []; } return (op.segments || []).flatMap(s => log.subarray(s.start, s.end ?? log.length).toString('utf8').split('\n').map(parseMessage).filter(Boolean)); }
+function history(op) { let log; try { log = fs.readFileSync(logPath()); } catch { return []; } const tg = new Set(op.viaTelegram || []); return (op.segments || []).flatMap(s => log.subarray(s.start, s.end ?? log.length).toString('utf8').split('\n').map(parseMessage).filter(Boolean)).map(m => tg.has(m.id) && !m.via ? { ...m, via: 'telegram' } : m); }
+// A reply also sent to Telegram: marked on the message and remembered by id (the CLI writes the log line itself, without it).
+function markTelegram(msg) { msg.via = 'telegram'; if (!operation) return; operation.viaTelegram = [...(operation.viaTelegram || []), msg.id].slice(-500); saveOperation(); }
 
 function chatPath(name, id) { return path.join(operationsDir(), operation.id, 'chats', name, id + '.json'); }
 function readChat(name, id) { try { return JSON.parse(fs.readFileSync(chatPath(name, id), 'utf8')); } catch { return null; } }
@@ -76,6 +78,7 @@ function recordMessage(msg) { noteSent(msg); const sender = processes.get(msg.fr
 // so it is still there when the operation is resumed.
 function emitMessage({ from, to, text }) {
   const msg = { id: crypto.randomUUID(), from, to, text, kind: 'send', time: new Date().toISOString() };
+  if (to === 'you' && tgWillForward({ from })) markTelegram(msg);
   try { fs.mkdirSync(path.dirname(logPath()), { recursive: true }); fs.appendFileSync(logPath(), JSON.stringify(msg) + '\n'); } catch {}
   notify('message', recordMessage(msg));
   if (to === 'you') tgForward(msg);
@@ -395,6 +398,7 @@ function watch() {
         agentAction(msg.text, msg.kind === 'kill' ? 'dismiss' : msg.kind);
         fs.unlinkSync(file); return;
       }
+      if ((msg.to === 'you' || msg.to === 'user') && tgWillForward(msg)) markTelegram(msg);
       const recorded = recordMessage(msg); notify('message', recorded);
       if (msg.kind === 'ask-wait') pendingAsks.add(msg.id);
       if (msg.reply_to && pendingAsks.delete(msg.reply_to)) return;
@@ -1477,10 +1481,12 @@ function setTgOwner(name) {
 // The owner's replies and Dispatch's own notices (limit, sign-in, an agent gone quiet) go back to Telegram only while
 // a Telegram conversation with this project is going (30 min). Before, every newly opened project tab sent its
 // start-up notices to the phone although the user never talked to it from there; they still show in Dispatch.
+// Would tgForward send this one to the phone? Asked before the message is saved, so it is saved with via: 'telegram'
+// and the chat shows a Telegram mark on it.
+function tgWillForward(msg) { const owner = tgOwner(); return telegram.connected() && Date.now() - tgWaiting < 30 * 60e3 && (msg.from === owner || msg.from === 'dispatch'); }
 function tgForward(msg) {
-  if (!telegram.connected()) return;
+  if (!tgWillForward(msg)) return;
   const owner = tgOwner();
-  if (Date.now() - tgWaiting >= 30 * 60e3 || (msg.from !== owner && msg.from !== 'dispatch')) return;
   const where = `[${path.basename(workspace)}${owner !== 'boss' ? ` · ${owner}` : ''}]`;
   void telegram.send(msg.from === owner ? `${where} ${msg.text}` : `${where} Dispatch: ${msg.text}`).catch(() => {});
 }
