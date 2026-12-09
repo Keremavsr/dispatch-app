@@ -29,7 +29,7 @@ function setup(over = {}) {
 test('push: registers APNs token and sends payload to dispatch-push Edge Function', async () => {
   const { sent, push, dir } = setup();
   push.register('p1', { token: TOKEN, env: 'sandbox', prefs: { notifyApproval: true }, foreground: false });
-  assert.equal(fs.statSync(path.join(dir, 'mobile-push.json')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'mobile-push.json')).mode & 0o777, 0o600);
   assert.equal(await push.notify('approval', { title: 'boss needs you', body: 'x'.repeat(500), badge: 2, data: { screen: 'approvals' } }), 1);
   assert.equal(sent[0].url, `${SUPABASE_URL}/functions/v1/dispatch-push`);
   assert.equal(sent[0].headers.authorization, `Bearer ${JWT}`);
