@@ -122,7 +122,7 @@ export function ModelPicker({ value, onChange, providers, models, efforts = {}, 
   return (
     <div className={"mp" + (inline ? " inline" : "")} ref={wrap}>
       {!inline && <button type="button" className={"mp-trigger" + (open && !closing ? " open" : "")} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${name(value.provider)}, ${value.model || "default"}${value.effort ? `, effort ${value.effort}` : ""}`} onClick={toggle}>
-        <ProviderIcon className="mp-icon" provider={value.provider} alt="" />
+        <ProviderIcon className="mp-icon" provider={value.provider} model={value.model} alt="" />
         <span className="mp-text"><b>{name(value.provider)}</b><small>{value.model || "default"}</small></span>
         {fast && value.provider === "codex" && <span className="mp-tag fast">{speed === "ultra" ? "Ultrafast" : "Fast"}</span>}
         {value.permission && <span className={"mp-tag" + (RISKY.has(value.permission) ? " risky" : "")}>{permLabel(value.permission)}</span>}

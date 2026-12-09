@@ -173,7 +173,7 @@ export function Sidebar(p: Props) {
           const hasActions = a.status === "Stopped" || hasSwitch;
           return <div className={"team-row" + (a.status === "Stopped" ? " stopped" : "") + (hasActions ? " has-actions" : "")} key={a.name} onContextMenu={e => { e.preventDefault(); openMenu(a.name, e.currentTarget.querySelector(".row-more") || e.currentTarget); }} onKeyDown={e => { if (e.key === "Delete" && a.name !== "boss") { e.preventDefault(); p.act(a.name, "dismiss"); } }}>
             <Button className={"list-row agent " + (p.activeView && p.selected === a.name ? "selected" : "")} onClick={() => p.select(a.name)} aria-label={`${a.name} · ${a.model} · ${a.status.toLowerCase()}`} title={a.status}>
-              <ProviderIcon className="provider-icon row-icon" provider={a.provider} alt="" />
+              <ProviderIcon className="provider-icon row-icon" provider={a.provider} model={a.model} alt="" />
               <span className="row-text"><b>{a.name}{tgOwner === a.name && <TelegramMark title="Answers Telegram" />}</b><small title={(a.enlistedBy ? `by ${a.enlistedBy} · ` : "") + a.model}>{a.enlistedBy ? `by ${a.enlistedBy} · ` : ""}{a.model}</small></span>
               <StatusDot tone={a.tone} label={a.status} />
             </Button>
@@ -214,7 +214,7 @@ export function Sidebar(p: Props) {
         {tab === "terminals" ? <div className="term-grid">
           {p.agents.map(a => <button type="button" key={a.name} className="term-tile" title={`${a.name} · ${a.provider} CLI`} aria-label={`Open ${a.name} terminal`} onClick={() => p.openTerminal(a.name)}>
             <span className={"term-tag prov-" + String(a.provider).replace(/^local.*/, "local")}>{a.name}</span>
-            <ProviderIcon className="term-tile-icon" provider={a.provider} alt="" />
+            <ProviderIcon className="term-tile-icon" provider={a.provider} model={a.model} alt="" />
           </button>)}
           {p.shells?.map(s => <button type="button" key={s.name} className={"term-tile" + (s.exited ? " exited" : "")} title={s.cwd} aria-label={`Open ${s.title}`} onClick={() => p.openShell?.(s.name)}>
             <span className="term-tag">{s.title.replace(/^Terminal /, "#")}</span>

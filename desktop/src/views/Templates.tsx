@@ -160,7 +160,7 @@ export function Templates({ hasBoss, activeBossFile, onReloadBoss }: { hasBoss: 
           return <div key={scope} className="tpl-group">
             <button className="tpl-group-toggle" aria-expanded={expanded} onClick={() => setCollapsed(v => ({ ...v, [scope]: expanded }))}><span>{SCOPE_LABEL[scope] || "Boss"}</span><span className="tpl-group-meta"><small>{list.length}</small><ChevronRightIcon className="chev" aria-hidden="true" /></span></button>
             <div className="collapse" aria-hidden={!expanded} inert={!expanded}><div className="collapse-inner">{list.map(t => (
-              <Button key={t.file} className={"list-row " + (draft.file === t.file ? "selected" : "")} onClick={() => open(t)}><ProviderIcon className="row-icon" provider={t.provider} alt="" /><span className="row-text"><b>{t.name}</b><small>{t.model || "default"}{scope === "boss" ? ` · ${SCOPE_LABEL[t.scope] || t.scope}` : ""}{scope === "boss" && t.file === activeBossFile ? " · Active" : ""}</small></span></Button>
+              <Button key={t.file} className={"list-row " + (draft.file === t.file ? "selected" : "")} onClick={() => open(t)}><ProviderIcon className="row-icon" provider={t.provider} model={t.model} alt="" /><span className="row-text"><b>{t.name}</b><small>{t.model || "default"}{scope === "boss" ? ` · ${SCOPE_LABEL[t.scope] || t.scope}` : ""}{scope === "boss" && t.file === activeBossFile ? " · Active" : ""}</small></span></Button>
             ))}</div></div>
           </div>;
         })}

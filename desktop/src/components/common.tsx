@@ -16,14 +16,17 @@ export const models: Record<string, string> = {
   qoder: "Default model",
   copilot: "Default model",
 };
-export function ProviderIcon({ provider, ...props }: { provider: string } & React.ImgHTMLAttributes<HTMLImageElement>) {
+// A custom (Local AI) provider shows the icon of its own entry: the model picks the entry, so two custom providers
+// (or one with several models) never borrow each other's icon.
+export function ProviderIcon({ provider, model, ...props }: { provider: string; model?: string } & React.ImgHTMLAttributes<HTMLImageElement>) {
   const [icon, setIcon] = React.useState("default");
   React.useEffect(() => {
     if (provider !== "local" && !provider.startsWith("local:")) return;
     const api = (window as any).army.localAI;
-    const refresh = () => { if (provider.startsWith("local:") && api?.list) api.list().then((items: any[]) => setIcon(items.find(item => item.model === decodeURIComponent(provider.slice(6)))?.icon || "default")).catch(() => {}); else if (api?.get) api.get().then((config: any) => setIcon(config?.icon || "default")).catch(() => {}); };
+    const wanted = provider.startsWith("local:") ? decodeURIComponent(provider.slice(6)) : model && model !== "default" ? model : "";
+    const refresh = () => { if (wanted && api?.list) api.list().then((items: any[]) => setIcon(items.find(item => item.model === wanted)?.icon || items[0]?.icon || "default")).catch(() => {}); else if (api?.get) api.get().then((config: any) => setIcon(config?.icon || "default")).catch(() => {}); };
     refresh(); return window.army.on("local-ai-changed", refresh);
-  }, [provider]);
+  }, [provider, model]);
   const src = provider !== "local" && !provider.startsWith("local:") ? `./providers/${provider}.svg` : icon.startsWith("data:image/png;") ? icon : localIcons.find(item => item.id === icon)?.src || "./providers/local.svg";
   return <img {...props} src={src} />;
 }

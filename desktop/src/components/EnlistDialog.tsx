@@ -71,7 +71,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
             </Button>
             {shown.map(t => (
               <Button key={t.file} className={"list-row " + (choice?.file === t.file ? "selected" : "")} onClick={() => pick(t)} title={t.description}>
-                <ProviderIcon className="row-icon" provider={t.provider} alt="" />
+                <ProviderIcon className="row-icon" provider={t.provider} model={t.model} alt="" />
                 <span className="row-text"><b>{t.name}</b><small>{t.description || "No description"}</small></span>
               </Button>
             ))}
@@ -90,7 +90,7 @@ export function EnlistDialog({ agents, close, enlist, openProviders }: { agents:
           {choice ? (
             <>
               {!quick && <div className="enlist-summary">
-                <ProviderIcon className="row-icon lg" provider={choice.provider} alt="" />
+                <ProviderIcon className="row-icon lg" provider={choice.provider} model={choice.model} alt="" />
                 <div><b>{choice.name}</b><small>{labels[choice.provider] || choice.provider} · {choice.model || "default"}{choice.scope ? ` · ${SCOPE[choice.scope] || choice.scope}` : ""}</small></div>
               </div>}
               {!quick && choice.description && <p className="enlist-desc">{choice.description}</p>}

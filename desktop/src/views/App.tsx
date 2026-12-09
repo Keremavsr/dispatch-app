@@ -233,10 +233,10 @@ function ActivityTrail({ steps, live, since, took, provider, starting }: { steps
 function AgentId({ agent, template }: { agent: AgentInfo; template?: any }) {
   const kind = agent.name === "boss" ? "Boss" : template?.temporary ? "Temporary agent" : template?.name && template.name !== agent.name ? `${template.name} template` : "Agent";
   return <span className="agent-id" tabIndex={0}>
-    <ProviderIcon className="row-icon" provider={agent.provider} alt="" />
+    <ProviderIcon className="row-icon" provider={agent.provider} model={agent.model} alt="" />
     <b>{agent.name}</b>
     <span className="tip" role="tooltip">
-      <span className="tip-head"><ProviderIcon className="row-icon lg" provider={agent.provider} alt="" /><span className="row-text"><b>{agent.name}</b><small>{kind}</small></span></span>
+      <span className="tip-head"><ProviderIcon className="row-icon lg" provider={agent.provider} model={agent.model} alt="" /><span className="row-text"><b>{agent.name}</b><small>{kind}</small></span></span>
       {template?.description && <span className="tip-desc">{template.description}</span>}
       <span className="tip-rows">
         <span>Provider</span><b>{labels[agent.provider] || agent.provider.replace(/^local:/, "Local · ")}</b>
@@ -1126,7 +1126,7 @@ export function App() {
                   <h2 className="label">Recent operations</h2>
                   {operations.length === 0 ? <p className="empty-line">No operations yet.</p> : <div className="rows">{operations.map(op => (
                     <div className="op-row list-row" key={op.id} role="button" tabIndex={0} onClick={() => resume(op.id)} onKeyDown={e => { if (e.key === "Enter") resume(op.id); }} title="Resume this operation">
-                      <span className="op-avatars">{op.agents.slice(0, 4).map((a: any) => <ProviderIcon key={a.name} provider={a.provider} alt="" title={`${a.name} · ${a.provider}`} />)}</span>
+                      <span className="op-avatars">{op.agents.slice(0, 4).map((a: any) => <ProviderIcon key={a.name} provider={a.provider} model={a.model} alt="" title={`${a.name} · ${a.provider}`} />)}</span>
                       <span className="row-text"><b>{op.agents.map((a: any) => a.name).join(", ") || op.name}</b><small>{op.agents.length} agent{op.agents.length === 1 ? "" : "s"} · {ago(op.created)}</small></span>
                       <span className="row-hint">Resume</span>
                       <button type="button" className="icon-button" title="Delete operation" aria-label="Delete operation" onClick={async e => { e.stopPropagation(); if (await ask.confirm("Delete this operation?", { description: "Its saved chats are removed.", action: "Delete", danger: true })) { try { setOperations(await window.army.operations.remove(op.id)); } catch (err) { setError(String(err)); } } }}><TrashIcon /></button>
@@ -1284,7 +1284,7 @@ export function App() {
                     <React.Fragment key={m.id + i}>
                       {trailAboveLast && i === current.length - 1 && trailNode}
                       <article className={"message" + (m.from === "you" ? " mine" : "") + (cont ? " cont" : "")}>
-                        <div className="msg-who">{!cont && <><Avatar name={m.from} provider={from} color={agentColor(m.from)} /><small>{m.from}</small></>}</div>
+                        <div className="msg-who">{!cont && <><Avatar name={m.from} provider={from} model={agentTemplates[m.from]?.model} color={agentColor(m.from)} /><small>{m.from}</small></>}</div>
                         <div className="msg-bubble">
                           {m.from !== "you" && <div className="msg-tools"><CopyButton text={m.text} label="Copy message" /></div>}
                           <ChatMessage message={withoutVia(m)}><div className="message-meta">{viaOf(m) && <ViaMark via={viaOf(m)!} mine={m.from === "you"} />}{m.from !== "you" && <b className={`who c-${agentColor(m.from)}`}>{m.from}</b>}{m.from !== "you" && m.from !== "boss" && <span className="message-provider">{labels[from] || from}</span>}<span className="message-recipient">→ {m.to}</span>{m.time && <time>{new Date(m.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>}</div></ChatMessage>
