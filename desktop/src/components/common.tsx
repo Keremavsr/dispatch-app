@@ -38,6 +38,9 @@ export function StatusDot({ tone, label }: { tone: Tone; label?: string }) {
   return <span className={"status status-" + tone}><i aria-hidden="true" />{label && <span>{label}</span>}</span>;
 }
 const ptySize = new Map<string, string>();
+// Full agent views open per agent. While one is open, a small Overview tile does not resize the shared PTY: it used to
+// shrink it, and a full-screen TUI (Codex) then drew for the tile's size and the big view stayed mostly blank.
+const fullViews = new Map<string, number>();
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 export function Console({ name, mini = false, focusNonce }: { name: string; mini?: boolean; focusNonce?: number }) {
   const el = useRef<HTMLDivElement>(null);
@@ -76,6 +79,7 @@ export function Console({ name, mini = false, focusNonce }: { name: string; mini
           fit.fit();
           // The Overview tile and the agent page share one PTY: whichever view fits last sets its size, so compare with
           // the size the PTY really has, not this view's own last size.
+          if (mini && (fullViews.get(name) || 0) > 0) return;
           if (term.cols > 1 && term.rows > 1 && ptySize.get(name) !== `${term.cols}x${term.rows}`) {
             cols = term.cols;
             rows = term.rows;
@@ -99,6 +103,13 @@ export function Console({ name, mini = false, focusNonce }: { name: string; mini
     const onDprChange = () => { watchDpr(); refit(true); };
     watchDpr();
     refit(false);
+    // A full view that opens on a running agent: make the TUI redraw for this size (one column wider and back, like a
+    // window resize), so it does not show a screen drawn for another view's size.
+    let redraw = 0;
+    if (!mini) {
+      fullViews.set(name, (fullViews.get(name) || 0) + 1);
+      redraw = window.setTimeout(() => { if (disposed || term.cols < 2 || term.rows < 2) return; window.army.resize(name, term.cols + 1, term.rows); window.setTimeout(() => { if (!disposed) { window.army.resize(name, term.cols, term.rows); ptySize.set(name, `${term.cols}x${term.rows}`); } }, 150); }, 400);
+    }
     // xterm measures the cell and draws glyphs when it opens. If Geist Mono was not loaded yet, letters came out in a
     // proportional fallback font inside monospace cells: big gaps after i, t, r. Redo both once the font is in.
     // DOM renderer on purpose: the WebGL one drew letters in a proportional font inside monospace cells (big gaps
@@ -124,7 +135,7 @@ export function Console({ name, mini = false, focusNonce }: { name: string; mini
     const onMenu = (e: MouseEvent) => { e.preventDefault(); if (!copy()) paste(); };
     el.current.addEventListener("contextmenu", onMenu);
     const host = el.current;
-    return () => { disposed = true; termRef.current = null; cancelAnimationFrame(frame); host.removeEventListener("contextmenu", onMenu); window.removeEventListener("resize", onWinResize); offZoom(); dprMql?.removeEventListener("change", onDprChange); off(); observer.disconnect(); term.dispose(); };
+    return () => { disposed = true; termRef.current = null; cancelAnimationFrame(frame); window.clearTimeout(redraw); if (!mini) { const n = (fullViews.get(name) || 1) - 1; if (n > 0) fullViews.set(name, n); else fullViews.delete(name); } host.removeEventListener("contextmenu", onMenu); window.removeEventListener("resize", onWinResize); offZoom(); dprMql?.removeEventListener("change", onDprChange); off(); observer.disconnect(); term.dispose(); };
   }, [name, mini]);
   useEffect(() => {
     if (!focusNonce) return;
