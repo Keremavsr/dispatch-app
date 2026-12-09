@@ -1712,14 +1712,32 @@ function watchTools() {
   // (tools log their own files, so those are skipped).
   galleryWatcher?.close();
   fs.mkdirSync(outputsDir(), { recursive: true });
-  galleryWatcher = chokidar.watch(outputsDir(), { ignoreInitial: true, depth: 6, ignored: p => path.basename(p).startsWith('.'), awaitWriteFinish: { stabilityThreshold: 2500 } });
-  galleryWatcher.on('add', file => {
+  const logAgentFile = file => {
     let logged = ''; try { logged = fs.readFileSync(outputsFile(), 'utf8'); } catch {}
     if (logged.includes(JSON.stringify(file).slice(1, -1))) return;
     let st; try { st = fs.statSync(file); } catch { return; }
     const first = path.relative(outputsDir(), file).split(path.sep);
     appendOutput({ tool: 'agent', kind: 'file', agent: first.length > 1 ? first[0] : undefined, file, size: st.size });
-  });
+  };
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    // chokidar opens a descriptor per file on macOS: a cloned repo under outputs alone held 1,400 of them.
+    // One native recursive watch; a new file counts once it stopped changing for 2.5 s (like awaitWriteFinish).
+    const root = outputsDir(), waiting = new Map();
+    let native; try { native = fs.watch(root, { recursive: true }, (_type, name) => {
+      if (!name) return; const rel = String(name);
+      const parts = rel.split(/[\\/]/); if (parts.length > 7 || parts.some(x => x.startsWith('.'))) return;
+      const file = path.join(root, rel);
+      clearTimeout(waiting.get(file)); waiting.set(file, setTimeout(() => {
+        waiting.delete(file);
+        let st; try { st = fs.statSync(file); } catch { return; }
+        if (st.isFile() && Date.now() - st.birthtimeMs < 10 * 60000) logAgentFile(file);
+      }, 2500));
+    }); native.on('error', () => {}); } catch {}
+    galleryWatcher = { close: () => { native?.close(); waiting.forEach(t => clearTimeout(t)); } };
+  } else {
+    galleryWatcher = chokidar.watch(outputsDir(), { ignoreInitial: true, depth: 6, ignored: p => path.basename(p).startsWith('.'), awaitWriteFinish: { stabilityThreshold: 2500 } });
+    galleryWatcher.on('add', logAgentFile);
+  }
   const layout = tools.comfyConfig().layout; if (!layout) return;
   // Native recursive watch: ComfyUI output folders can hold tens of thousands of files.
   const pending = new Map();

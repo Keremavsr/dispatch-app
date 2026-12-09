@@ -62,9 +62,35 @@ function schedule(file) { const revision=(revisions.get(file)||0)+1;revisions.se
   res.end(JSON.stringify({results:rows}));
  });
  server.listen(0,'127.0.0.1',()=>{fs.writeFileSync(workerData.info,JSON.stringify({port:server.address().port,token}),{mode:0o600});parentPort.postMessage({type:'ready',dir});});
+ // macOS and Windows: chokidar holds one descriptor per watched file there (kqueue on macOS); two open projects
+ // passed 4,000 and every child_process.spawn then fails. Walk the tree once and keep a single native recursive watch.
+ const native=process.platform==='darwin'||process.platform==='win32';
+ async function walkTree() {
+  const out=[], stack=[''];
+  while(stack.length && !closed) {
+   const relDir=stack.pop(); let entries; try { entries=await fs.promises.readdir(path.join(root,relDir),{withFileTypes:true}); } catch { continue; }
+   for(const e of entries) { if(skipped.has(e.name)) continue; const rel=relDir?relDir+'/'+e.name:e.name; if(e.isDirectory()) { if(!ignored(rel+'/')) stack.push(rel); } else if(e.isFile()) out.push(rel); }
+  }
+  return out;
+ }
  async function scan() {
   if(closed || scanning) return; scanning=true;
   if(watcher) await watcher.close(); seen.clear(); let initial=true;
+  const rescanNative=()=>{ignoreCache.clear();clearTimeout(rescanTimer);rescanTimer=setTimeout(()=>void scan(),500);};
+  if(native) {
+   try {
+    const w=fs.watch(root,{recursive:true},(_type,name)=>{
+     if(!name||closed) return; const rel=String(name).split(path.sep).join('/');
+     if(rel.split('/').some(x=>skipped.has(x))) return;
+     if(path.basename(rel)==='.gitignore') { rescanNative(); return; }
+     if(extensions[path.extname(rel).toLowerCase()]) schedule(path.join(root,rel)); // processFile drops deleted or ignored files
+    });
+    w.on('error',()=>{}); watcher={close:async()=>w.close()};
+    for(const rel of await walkTree()) if(extensions[path.extname(rel).toLowerCase()]&&!ignored(rel)) { seen.add(rel); schedule(path.join(root,rel)); }
+    for(const row of db.prepare('SELECT path FROM files').all()) if(!seen.has(row.path)) remove(row.path);
+    scanning=false; parentPort.postMessage({type:'indexed'}); return;
+   } catch { if(watcher) await watcher.close(); watcher=null; }
+  }
   watcher=chokidar.watch(root,{ignoreInitial:false,followSymlinks:false,ignored:(p,stats)=>{const rel=path.relative(root,p).split(path.sep).join('/');return !!rel && (rel.split('/').some(x=>skipped.has(x)) || (!!stats?.isDirectory() && ignored(rel+'/')));},awaitWriteFinish:{stabilityThreshold:200,pollInterval:100}});
   const rescan=()=>{ignoreCache.clear();clearTimeout(rescanTimer);rescanTimer=setTimeout(()=>void scan(),500);};
   watcher.on('add',file=>{if(path.basename(file)==='.gitignore' && !initial){rescan();return;}const rel=path.relative(root,file).split(path.sep).join('/');if(extensions[path.extname(file).toLowerCase()]&&!ignored(rel)){seen.add(rel);schedule(file);}}).on('change',file=>{if(path.basename(file)==='.gitignore')rescan();else schedule(file);}).on('unlink',file=>{if(path.basename(file)==='.gitignore'){rescan();return;}revisions.set(file,(revisions.get(file)||0)+1);clearTimeout(timers.get(file));timers.delete(file);remove(path.relative(root,file).split(path.sep).join('/'));}).on('ready',()=>{for(const row of db.prepare('SELECT path FROM files').all()) if(!seen.has(row.path)) remove(row.path);initial=false;scanning=false;parentPort.postMessage({type:'indexed'});});
