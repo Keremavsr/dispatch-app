@@ -31,7 +31,7 @@ function validate(config) {
   const context = limit(config.context, 1024, 10000000), output = limit(config.output, 256, 1000000);
   // chat: /chat/completions (OpenAI-compatible, the common case). responses: OpenAI's /responses API, the one Codex speaks.
   const api = config.api === 'responses' ? 'responses' : 'chat';
-  return { baseURL: url.toString().replace(/\/+$/, ''), model, icon, name, api, ...(config.probed ? { probed: true } : {}),...(context ? { context } : {}), ...(output ? { output } : {}) };
+  return { baseURL: url.toString().replace(/\/+$/, ''), model, icon, name, api, ...(config.probed ? { probed: true } : {}), ...(config.sized ? { sized: true } : {}),...(context ? { context } : {}), ...(output ? { output } : {}) };
 }
 function cleanKey(k) { const key = String(k || '').trim(); if (key.length > 1000 || /[\s]/.test(key)) throw new Error('Enter a valid API key.'); return key; }
 // config.apiKey: a new key; empty keeps the saved one; config.clearKey removes it.
@@ -40,7 +40,7 @@ function cleanKey(k) { const key = String(k || '').trim(); if (key.length > 1000
 function save(config) {
   const models = Array.isArray(config.models) && config.models.length ? [...new Set(config.models.map(m => String(m).trim()).filter(Boolean))] : [config.model];
   if (models.length > 100) throw new Error('Choose at most 100 models at once.');
-  const values = models.map(model => validate({ ...config, model }));
+  const values = models.map(model => validate({ ...config, model, context: config.context || config.contexts?.[model] }));
   const key = cleanKey(config.apiKey); const items = raw();
   const sealed = key ? vault.seal(key) : '';
   const saved = values.map(value => {
@@ -77,17 +77,43 @@ async function redetect() {
     if (!done.has(item.baseURL)) done.set(item.baseURL, (await probeResponses({ ...item, apiKey: apiKey(item.model) })) ? 'responses' : 'chat');
     item.api = done.get(item.baseURL); item.probed = true; changed = true;
   }
+  // Entries saved before the context window was read from the server: read it once (sized marks that it was asked).
+  const sizes = new Map();
+  for (const item of items.filter(x => !x.context && !x.sized && !isLocal(x.baseURL))) {
+    if (!sizes.has(item.baseURL)) { const r = await check({ ...item, apiKey: apiKey(item.model) }).catch(() => null); sizes.set(item.baseURL, r?.ok ? r.contexts || {} : null); }
+    const found = sizes.get(item.baseURL); if (!found) continue;
+    if (found[item.model]) item.context = found[item.model];
+    item.sized = true; changed = true;
+  }
   if (changed) write(items); return changed;
 }
 // The Codex CLI route: a custom provider per run. The key stays in the child environment (DISPATCH_PROVIDER_KEY).
 const viaCodex = item => !!item && item.api === 'responses';
 const PROVIDER_ENV = 'DISPATCH_PROVIDER_KEY';
+const HOSTED_CONTEXT = 1000000;
 function codexArgs(value) {
   const id = 'dispatch_' + (String(value.name || 'custom').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'custom');
   const q = JSON.stringify, p = `model_providers.${id}`;
-  const args = ['-c', `${p}.name=${q(value.name || 'Custom AI')}`, '-c', `${p}.base_url=${q(value.baseURL)}`, '-c', `${p}.env_key=${q(PROVIDER_ENV)}`, '-c', `${p}.wire_api="responses"`, '-c', `model_provider=${q(id)}`, '-m', value.model];
-  if (value.context) args.push('-c', `model_context_window=${value.context}`);
+  // features.apps=false: the user's ChatGPT apps need a ChatGPT sign-in and do not work on another provider anyway, and
+  // for a model Codex has no metadata for they are sent inline instead of deferred: ~165K tokens in every request,
+  // which filled the context at once (and closed smaller-context models on their first turn).
+  // Retries: shared hosted APIs answer 429 "busy" (per-account concurrency caps) and drop streams; Codex's default of
+  // 4 quick retries gave up within seconds. 10 with its exponential backoff waits a few minutes before giving up.
+  const args = ['-c', 'features.apps=false', '-c', `${p}.name=${q(value.name || 'Custom AI')}`, '-c', `${p}.base_url=${q(value.baseURL)}`, '-c', `${p}.env_key=${q(PROVIDER_ENV)}`, '-c', `${p}.wire_api="responses"`, '-c', `${p}.request_max_retries=10`, '-c', `${p}.stream_max_retries=10`, '-c', `model_provider=${q(id)}`, '-m', value.model];
+  // Codex knows no window for a model it has no metadata for and falls back to ~258K. Give it the real one (from the
+  // server's /models or set by the user); a hosted model nobody told us about gets 1M.
+  const window = value.context || (isLocal(value.baseURL) ? 0 : HOSTED_CONTEXT);
+  if (window) args.push('-c', `model_context_window=${window}`);
   return args;
+}
+// The context window each model has, when the server's /models says so (EVREN, OpenRouter, vLLM, LM Studio...).
+function contextsOf(json) {
+  const out = {};
+  for (const x of Array.isArray(json?.data) ? json.data : []) {
+    const n = Math.round(Number(x?.context_length || x?.context_window || x?.max_context_length || x?.top_provider?.context_length || x?.max_model_len || x?.loaded_context_length || 0));
+    if (x?.id && n >= 1024 && n <= 10000000) out[x.id] = n;
+  }
+  return out;
 }
 function headers(key) { return key ? { Authorization: `Bearer ${key}` } : {}; }
 async function check(config) {
@@ -104,7 +130,7 @@ async function check(config) {
     }
     const json = await response.json(); const all = Array.isArray(json.data) ? json.data.filter(x => !x.task || x.task === 'chat').map(x => x.id).filter(Boolean) : [];
     const ids = [...all.filter(id => !NOT_CHAT.test(id)).sort((a, b) => a.localeCompare(b)), ...all.filter(id => NOT_CHAT.test(id))];
-    return { ok: true, models: ids, other: ids.filter(id => NOT_CHAT.test(id)), matches: ids.includes(value.model) };
+    return { ok: true, models: ids, other: ids.filter(id => NOT_CHAT.test(id)), matches: ids.includes(value.model), contexts: contextsOf(json) };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
 // A model server on this computer before a message goes to it: 'up', 'loading' (llama.cpp answers 503 meanwhile) or 'down'.
@@ -118,10 +144,10 @@ async function ready(model) {
   return { state: 'up', ...at };
 }
 // OpenCode config for one provider. The key goes in the agent's own environment only (OPENCODE_CONFIG_CONTENT).
-const contextOf = model => { const v = read(model); return v ? v.context || (isLocal(v.baseURL) ? 16384 : 131072) : null; };
+const contextOf = model => { const v = read(model); return v ? v.context || (isLocal(v.baseURL) ? 16384 : HOSTED_CONTEXT) : null; };
 function envConfig(value, key = apiKey(value.model)) {
   const local = isLocal(value.baseURL);
-  const limit = { context: value.context || (local ? 16384 : 131072), output: value.output || (local ? 4096 : 16384) };
+  const limit = { context: value.context || (local ? 16384 : HOSTED_CONTEXT), output: value.output || (local ? 4096 : 16384) };
   return JSON.stringify({ provider: { 'dispatch-local': { npm: value.api === 'responses' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible', name: value.name || 'Dispatch Custom AI', options: { baseURL: value.baseURL, ...(key ? { apiKey: key } : {}) }, models: { [value.model]: { name: value.model, limit } } } } });
 }
 module.exports = { probeResponses, detectApi, redetect, viaCodex, codexArgs, PROVIDER_ENV, ready, contextOf, label, read, list, save, remove, check, envConfig, apiKey, setVault, isLocal };

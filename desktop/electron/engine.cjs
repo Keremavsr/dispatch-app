@@ -1814,7 +1814,7 @@ ipcMain.handle('side:choose', (_e, choice) => sideChat.choose(choice || {}));
 ipcMain.handle('local-ai:get', () => localAI.read());
 ipcMain.handle('local-ai:list', () => localAI.list());
 ipcMain.handle('local-ai:remove', (_e, model) => { const result = localAI.remove(model); notify('templates-changed', null); notify('local-ai-changed', result[0] || null); return result; });
-ipcMain.handle('local-ai:save', async (_e, config) => { const api = await localAI.probeResponses(config) ? 'responses' : 'chat'; const saved = localAI.save({ ...config, api, probed: true }); notify('templates-changed', null); notify('local-ai-changed', saved); return saved; });
+ipcMain.handle('local-ai:save', async (_e, config) => { const api = await localAI.probeResponses(config) ? 'responses' : 'chat'; const listed = await localAI.check(config).catch(() => null); const saved = localAI.save({ ...config, api, probed: true, sized: true, contexts: listed?.ok ? listed.contexts : {} }); notify('templates-changed', null); notify('local-ai-changed', saved); return saved; });
 ipcMain.handle('local-ai:choose-icon', async () => {
   const result = await dialog.showOpenDialog(win, { title: 'Choose local AI icon', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'ico', 'webp'] }] });
   if (result.canceled || !result.filePaths.length) return null;

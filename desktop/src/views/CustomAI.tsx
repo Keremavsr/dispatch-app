@@ -3,7 +3,7 @@ import localIcons from "../../electron/local-icons.json";
 import { CheckIcon, ChevronDownIcon, FolderIcon, MagnifyingGlassIcon } from "@heroicons/react/16/solid";
 import { Button } from "../components/common";
 
-export type CustomItem = { baseURL: string; model: string; icon: string; name: string; api?: "chat" | "responses"; hasKey?: boolean };
+export type CustomItem = { baseURL: string; model: string; icon: string; name: string; api?: "chat" | "responses"; hasKey?: boolean; context?: number };
 type Draft = { baseURL: string; name: string; icon: string; api: "chat" | "responses"; apiKey: string; hasKey?: boolean; clearKey?: boolean };
 
 const PAGE = 24;
@@ -22,6 +22,8 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [manual, setManual] = useState(edit?.model || "");
+  // Context window in tokens; empty = what the server lists for each model (1M for a hosted one that lists none).
+  const [context, setContext] = useState(edit?.context ? String(edit.context) : "");
   const [typing, setTyping] = useState(false);
   const [busy, setBusy] = useState<"" | "connect" | "save">("");
   const [status, setStatus] = useState<{ text: string; tone: "ok" | "bad" } | null>(null);
@@ -61,7 +63,7 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
     if (!list.length) { setStatus({ text: "Choose at least one model.", tone: "bad" }); return; }
     setBusy("save");
     try {
-      const saved = await api().save({ ...d, name: d.name.trim() || list[0], model: list[0], models: list });
+      const saved = await api().save({ ...d, name: d.name.trim() || list[0], model: list[0], models: list, ...(Number(context) > 0 ? { context: Math.round(Number(context)) } : {}) });
       const items: CustomItem[] = await api().list();
       setD(v => ({ ...v, apiKey: "", clearKey: false, hasKey: saved.hasKey }));
       onSaved(items, saved.count || list.length);
@@ -132,6 +134,7 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
                 </ul>
                 {visible.length > shown && <button type="button" className="cai-more" onClick={() => setShown(n => n + PAGE)}>Show {Math.min(PAGE, visible.length - shown)} more <small>{shown} of {visible.length}</small></button>}
               </>}
+            <label className="cai-field"><span>Context window (tokens)</span><input aria-label="Context window" inputMode="numeric" value={context} spellCheck={false} onChange={e => setContext(e.target.value.replace(/[^0-9]/g, ""))} placeholder="Auto · what the server lists for each model, else 1000000" /></label>
             <div className="cai-row cai-save">
               <Button className="primary" disabled={busy !== "" || (typing ? !manual.trim() : !picked.length)} onClick={() => void save()}>{busy === "save" ? "Saving…" : typing || picked.length <= 1 ? "Save provider" : `Save ${picked.length} models`}</Button>
               {edit && <small className="cai-note">{edit.model ? `Editing ${edit.model}.` : `Adding to ${edit.name}.`} The address, API and key apply to every model you save here.</small>}

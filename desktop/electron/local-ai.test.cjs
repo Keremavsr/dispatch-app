@@ -35,7 +35,14 @@ test('codexArgs routes a Responses-API provider through a custom Codex provider,
   assert.ok(args.includes('model_provider="dispatch_evren"'));
   assert.ok(args.includes('model_providers.dispatch_evren.base_url="https://example.test/v1"'));
   assert.ok(args.includes('model_providers.dispatch_evren.env_key="DISPATCH_PROVIDER_KEY"'));
-  assert.deepEqual(args.slice(-2), ['-m', 'deepseek-v4.1-flash']);
+  assert.deepEqual(args.slice(args.indexOf('-m'), args.indexOf('-m') + 2), ['-m', 'deepseek-v4.1-flash']);
+  // No size known: a hosted model gets a 1M window (Codex alone would assume ~258K); a known one is passed as is.
+  assert.ok(args.includes('model_context_window=1000000'));
+  assert.ok(l.codexArgs({ name: 'Evren', baseURL: 'https://example.test/v1', model: 'glm', context: 202752 }).includes('model_context_window=202752'));
+  // ChatGPT apps off (they flooded every request on a model Codex has no metadata for); retries for 429 busy answers.
+  assert.ok(args.includes('features.apps=false'));
+  assert.ok(args.includes('model_providers.dispatch_evren.request_max_retries=10'));
+  assert.ok(args.includes('model_providers.dispatch_evren.stream_max_retries=10'));
   assert.equal(l.viaCodex({ api: 'responses' }), true);
   assert.equal(l.viaCodex({ api: 'chat' }), false);
 });
