@@ -21,7 +21,7 @@ export type AgentQuestion = {
   totalFields?: number;
   fields?: PluginField[];
 };
-export type CustomTool = { id: string; name: string; command: string; cwd: string; note: string; page?: string; pageUrl?: string; pageIcon?: string; detectedPage?: string; detectedIcon?: string; hidden?: boolean; autostart: boolean; agents: boolean; stopped?: boolean; terminal: string; log: string; running: boolean; exitCode: number | null; startedAt: string | null };
+export type CustomTool = { id: string; name: string; command: string; cwd: string; note: string; page?: string; pageUrl?: string; pageIcon?: string; iconData?: string; detectedPage?: string; detectedIcon?: string; hidden?: boolean; autostart: boolean; agents: boolean; stopped?: boolean; terminal: string; log: string; running: boolean; exitCode: number | null; startedAt: string | null };
 export type TaskCard = { id: string; agent: string; lead: string; title: string; text: string; startedAt: string; status: "working" | "waiting" | "stalled" | "done" | "stopped"; endedAt: string | null; reason?: string | null; waitReason?: string; stalledAt?: string };
 export type QuestionAnswer ={ picks: number[]; other?: string };
 export type Server = { id: string; name: string; host: string; port: number; user: string; key: string; note: string; icon: string; access: "off" | "ask" | "on"; vpnId?: string; hasPassword?: boolean; password?: string; hasPassphrase?: boolean; passphrase?: string };
@@ -54,7 +54,7 @@ declare global {
       attention: { list(): Promise<Record<string, string>>; trust(): Promise<string[]> };
       customTools: {
         list(): Promise<CustomTool[]>; save(t: Partial<CustomTool>): Promise<CustomTool>; remove(id: string): Promise<boolean>;
-        start(id: string): Promise<string>; stop(id: string): Promise<boolean>;
+        start(id: string): Promise<string>; stop(id: string): Promise<boolean>; iconLoaded(id: string, url: string): Promise<boolean>;
         chooseFile(): Promise<{ command: string; cwd: string; name: string } | null>; chooseFolder(): Promise<string | null>;
       };
       questions: { list(): Promise<Record<string, AgentQuestion>>; answer(name: string, answers: QuestionAnswer[] | PluginQuestionAnswer | { label: string }): Promise<boolean> };

@@ -64,13 +64,15 @@ type Timed = Message & { time?: number };
 const MAX_FILES = 20;
 /** Woodblock rail icons (public/rail), drawn for the Courier theme. */
 const RAIL_ART: Record<string, string> = { agent: "chat", tools: "extensions" };
-/** A tool's rail icon: its page's own favicon (favicon.svg, then .png, then .ico), the globe when it has none or is down. */
+/** A tool's rail icon: a word icon, else its page's own favicon (favicon.svg, then .png, then .ico). Dispatch keeps a copy
+ * (cached: the last one loaded, or a favicon in the tool's folder) so a stopped tool keeps its icon; the globe only when there is none. */
 const WORD_ICONS: Record<string, React.ComponentType<React.SVGProps<SVGSVGElement>>> = { tool: WrenchScrewdriverIcon, wrench: WrenchScrewdriverIcon, cube: CubeIcon, code: CodeBracketIcon, beaker: BeakerIcon, phone: DevicePhoneMobileIcon, link: LinkIcon, folder: FolderIcon, search: MagnifyingGlassIcon, globe: GlobeAltIcon, grid: Squares2X2Icon };
-function ToolRailIcon({ page, icon }: { page: string; icon?: string }) {
-  const [src, setSrc] = useState<string | null>(null);
+function ToolRailIcon({ id, page, icon, cached }: { id: string; page: string; icon?: string; cached?: string }) {
+  const [live, setLive] = useState<string | null>(null);
   const wordIcon = icon ? WORD_ICONS[icon.toLowerCase()] : undefined;
+  const src = live || cached || null;
   useEffect(() => {
-    setSrc(null);
+    setLive(null);
     if (wordIcon) return;
     let alive = true, timer = 0;
     let urls: string[] = [];
@@ -80,13 +82,13 @@ function ToolRailIcon({ page, icon }: { page: string; icon?: string }) {
       if (!alive) return;
       if (i >= urls.length) { timer = window.setTimeout(() => tryAt(0), 15000); return; }
       const img = new Image();
-      img.onload = () => { if (alive) setSrc(urls[i]); };
+      img.onload = () => { if (!alive) return; setLive(urls[i]); void window.army.customTools.iconLoaded(id, urls[i]).catch(() => {}); };
       img.onerror = () => tryAt(i + 1);
       img.src = urls[i];
     };
     tryAt(0);
     return () => { alive = false; clearTimeout(timer); };
-  }, [page, icon, wordIcon]);
+  }, [id, page, icon, wordIcon]);
   if (wordIcon) { const W = wordIcon; return <W aria-hidden="true" />; }
   if (!src) return <GlobeAltIcon aria-hidden="true" />;
   return <img className="rail-tool-icon" src={src} alt="" aria-hidden="true" draggable={false} />;
@@ -1102,7 +1104,7 @@ export function App() {
           const item = <button type="button" key={id} className={"rail-item" + (active ? " active" : "")} aria-current={active ? "page" : undefined} aria-label={label} title={label} disabled={id === "agent" && agents.length === 0} onClick={() => go(id)}>{navIcons === "art" ? <img className="rail-art" src={`./rail/${RAIL_ART[id] || id}.png`} alt="" aria-hidden="true" draggable={false} /> : navIcons === "color" ? <img className="rail-color" src={`./nav-color/${id}.svg`} alt="" aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{short}</span>{id === "overview" && tasksNeedLook > 0 && <span className="rail-count" aria-label={`${tasksNeedLook} waiting or stalled`}>{tasksNeedLook}</span>}</button>;
           if (id !== "servers" || !toolPages.length) return item;
           // Custom tools with a page of their own (Extensions > Tools) get a tab right under Servers.
-          return <React.Fragment key={id}>{item}{toolPages.map(t => { const on = !showHome && view === "tool:" + t.id; return <button type="button" key={t.id} className={"rail-item" + (on ? " active" : "")} aria-current={on ? "page" : undefined} aria-label={t.name} title={t.name} onClick={() => go("tool:" + t.id)}><ToolRailIcon page={t.pageUrl!} icon={t.pageIcon} /><span>{t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name}</span></button>; })}</React.Fragment>;
+          return <React.Fragment key={id}>{item}{toolPages.map(t => { const on = !showHome && view === "tool:" + t.id; return <button type="button" key={t.id} className={"rail-item" + (on ? " active" : "")} aria-current={on ? "page" : undefined} aria-label={t.name} title={t.name} onClick={() => go("tool:" + t.id)}><ToolRailIcon id={t.id} page={t.pageUrl!} icon={t.pageIcon} cached={t.iconData} /><span>{t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name}</span></button>; })}</React.Fragment>;
         })}
         <RemoteRailButton />
         {(import.meta as any).env?.DEV &&<button type="button" className={"rail-item rail-dev" + (mock ? " active" : "")} aria-label={mock ? "Mock data is loaded (dev only)" : "Fill with mock data (dev only)"} title="Dev only: a mock workspace with agents, messages, memory, skills, schedules and outputs" onClick={async () => {

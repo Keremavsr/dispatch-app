@@ -52,8 +52,45 @@ function create({ dir, spawn, platform = process.platform, fetchImpl = (...a) =>
 
   function list() { try { const v = JSON.parse(fs.readFileSync(file(), 'utf8')); return Array.isArray(v) ? v.filter(t => t && t.id && t.name) : []; } catch { return []; } }
   function write(items) { fs.mkdirSync(dir(), { recursive: true }); fs.writeFileSync(file(), JSON.stringify(items, null, 2)); emit('custom-tools-changed', null); }
+  // The rail icon must not depend on the tool running. Order: the copy saved the last time it loaded (iconData),
+  // else a favicon in the tool's folder (public/ or root), else the renderer's live load, else a globe.
+  const ICON_MAX = 256 * 1024;
+  const ICON_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+  const diskIcons = new Map(); // cwd -> { at, data }
+  function diskIcon(cwd) {
+    if (!cwd) return '';
+    const hit = diskIcons.get(cwd);
+    if (hit && Date.now() - hit.at < 60000) return hit.data;
+    let data = '';
+    for (const sub of ['public', '']) for (const ext of ['.svg', '.png', '.ico']) {
+      if (data) break;
+      try { const f = path.join(cwd, sub, 'favicon' + ext); const st = fs.statSync(f); if (st.isFile() && st.size <= ICON_MAX) data = `data:${ICON_TYPES[ext]};base64,${fs.readFileSync(f).toString('base64')}`; } catch {}
+    }
+    diskIcons.set(cwd, { at: Date.now(), data });
+    return data;
+  }
+  // Called by the rail when it loaded a tool's icon from the running tool: keep a copy for when it is stopped.
+  async function rememberIcon(id, url) {
+    const t = list().find(x => x.id === id); if (!t) return false;
+    const page = t.hidden ? '' : (t.page || t.detectedPage || '');
+    let origin = '';
+    try { origin = new URL(page).origin; } catch { return false; }
+    const target = resolveLocal(url, origin); if (!target) return false;
+    try {
+      const r = await fetchImpl(target, { signal: AbortSignal.timeout(3000), redirect: 'error' });
+      const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!r.ok || !/^image\//.test(type)) { try { await r.body?.cancel(); } catch {} return false; }
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (!buf.length || buf.length > ICON_MAX) return false;
+      const data = `data:${type};base64,${buf.toString('base64')}`;
+      const cur = list().find(x => x.id === id);
+      if (!cur || cur.iconData === data) return true;
+      write(list().map(x => x.id === id ? { ...x, iconData: data } : x));
+      return true;
+    } catch { return false; }
+  }
   function status() {
-    return list().map(t => { const r = running.get(t.id); const pageUrl = t.hidden ? '' : (t.page || t.detectedPage || ''); return { ...t, pageUrl, pageIcon: pageUrl && !t.page ? (t.detectedIcon || '') : '', terminal: termName(t.id), log: logFile(t.id), running: !!r && r.exitCode == null, exitCode: r?.exitCode ?? null, startedAt: r?.startedAt || null }; });
+    return list().map(t => { const r = running.get(t.id); const pageUrl = t.hidden ? '' : (t.page || t.detectedPage || ''); return { ...t, pageUrl, pageIcon: pageUrl && !t.page ? (t.detectedIcon || '') : '', iconData: pageUrl ? (t.iconData || diskIcon(t.cwd)) : '', terminal: termName(t.id), log: logFile(t.id), running: !!r && r.exitCode == null, exitCode: r?.exitCode ?? null, startedAt: r?.startedAt || null }; });
   }
   function save(input) {
     const name = String(input?.name || '').trim().slice(0, 60);
@@ -72,7 +109,7 @@ function create({ dir, spawn, platform = process.platform, fetchImpl = (...a) =>
     const oldPorts = old ? portsOf(old) : [];
     const samePort = !!old && oldPorts[0] === nextPorts[0] && oldPorts.join(',') === nextPorts.join(',');
     const keepDetected = samePort && !page && !!old.detectedPage;
-    const tool = { id, name, command, cwd, note, ...(page ? { page } : {}), ...(keepDetected ? { detectedPage: old.detectedPage, ...(old.detectedIcon ? { detectedIcon: old.detectedIcon } : {}) } : {}), ...(input.hidden ? { hidden: true } : {}), autostart: !!input.autostart && !!command, agents: input.agents !== false, ...(old?.stopped ? { stopped: true } : {}) };
+    const tool = { id, name, command, cwd, note, ...(page ? { page } : {}), ...(keepDetected ? { detectedPage: old.detectedPage, ...(old.detectedIcon ? { detectedIcon: old.detectedIcon } : {}) } : {}), ...(input.hidden ? { hidden: true } : {}), ...(old?.iconData && samePort ? { iconData: old.iconData } : {}), autostart: !!input.autostart && !!command, agents: input.agents !== false, ...(old?.stopped ? { stopped: true } : {}) };
     write(old ? items.map(t => t.id === id ? tool : t) : [...items, tool]);
     const r = running.get(id);
     detect(id, { retry: !!r && r.exitCode == null });
@@ -217,7 +254,7 @@ function create({ dir, spawn, platform = process.platform, fetchImpl = (...a) =>
   // Last lines of a tool's log, for dispatch tool log.
   function tail(id, lines = 40) { const r = running.get(id); let text = r?.log; if (text == null) try { text = fs.readFileSync(logFile(id), 'utf8'); } catch { text = ''; } return text.split('\n').slice(-Math.max(1, Math.min(200, lines))).join('\n'); }
   return {
-    list: status, detect, save, remove, start, stop, stopAll, autostart, prompt, tail,
+    list: status, detect, rememberIcon, save, remove, start, stop, stopAll, autostart, prompt, tail,
     output: name => byTerm(name)?.output ?? null,
     input: (name, data) => { const r = byTerm(name); if (!r || r.exitCode != null) return false; try { r.terminal.write(data); } catch {} return true; },
     resize: (name, cols, rows) => { const r = byTerm(name); if (!r || r.exitCode != null) return false; try { r.terminal.resize(cols, rows); } catch {} return true; },

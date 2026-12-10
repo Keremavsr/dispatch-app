@@ -236,3 +236,24 @@ test('detect: continues slow retries while running and retries on save when runn
   tools.stopAll();
   try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {}
 });
+
+test('icon: kept while the tool is stopped (saved copy, else the favicon in its folder); only local images', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  const img = { ok: true, headers: { get: () => 'image/svg+xml' }, arrayBuffer: async () => new TextEncoder().encode(svg).buffer, body: { cancel: async () => {} } };
+  const { tools, dir } = withFetch({ 'http://127.0.0.1:3240/favicon.svg': img, 'http://127.0.0.1:3240/page': reply('<html>', 'text/html') });
+  const t = tools.save({ name: 'Grab', note: 'x', page: 'http://127.0.0.1:3240' });
+  assert.equal(tools.list()[0].iconData, '');
+  assert.equal(await tools.rememberIcon(t.id, 'https://evil.example/favicon.svg'), false);
+  assert.equal(await tools.rememberIcon(t.id, 'http://127.0.0.1:9999/favicon.svg'), false, 'other port');
+  assert.equal(await tools.rememberIcon(t.id, 'http://127.0.0.1:3240/page'), false, 'not an image');
+  assert.equal(await tools.rememberIcon(t.id, 'http://127.0.0.1:3240/favicon.svg'), true);
+  const data = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+  assert.equal(tools.list()[0].iconData, data);
+  tools.save({ ...tools.list()[0], note: 'edited' });
+  assert.equal(tools.list()[0].iconData, data, 'kept on edit');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-ctools-cwd-'));
+  fs.mkdirSync(path.join(folder, 'public')); fs.writeFileSync(path.join(folder, 'public', 'favicon.svg'), svg);
+  const u = tools.save({ name: 'Social', note: 'x', cwd: folder, page: 'http://127.0.0.1:3220' });
+  assert.equal(tools.list().find(x => x.id === u.id).iconData, data, 'favicon from the folder');
+  for (const d of [dir, folder]) fs.rmSync(d, { recursive: true, force: true });
+});

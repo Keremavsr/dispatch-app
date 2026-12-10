@@ -391,7 +391,8 @@ customTools.on((channel, value) => broadcast(channel, value));
 ipc.handle('custom-tools:list', () => customTools.list());
 ipc.handle('custom-tools:save', (_e, tool) => customTools.save(tool));
 ipc.handle('custom-tools:remove', (_e, id) => customTools.remove(String(id)));
-ipc.handle('custom-tools:start', (_e, id) => customTools.start(String(id)));
+ipc.handle('custom-tools:icon-loaded', (_e, id, url) => customTools.rememberIcon(String(id), String(url || '')));
+ipc.handle('custom-tools:start',(_e, id) => customTools.start(String(id)));
 ipc.handle('custom-tools:stop', (_e, id) => customTools.stop(String(id), { remember: true }));
 ipcMain.handle('custom-tools:choose-file', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Program or script to run', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Programs and scripts', extensions: ['bat', 'cmd', 'exe', 'ps1', 'js', 'mjs', 'py'] }, { name: 'All files', extensions: ['*'] }] : [] });

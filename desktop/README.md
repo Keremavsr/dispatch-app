@@ -22,6 +22,7 @@ A custom tool (Tools, Add a tool) that serves a local web screen gets a button i
 - Serve `GET /dispatch.json` on the tool's local port: `{"name": "My Tool", "page": "/", "icon": "cube"}`.
   - `page`: a path or a local URL (`http://127.0.0.1:PORT/...`). Optional, defaults to `/`.
   - `icon`: optional. A short word (`tool`, `cube`, `code`, `beaker`, `phone`, `link`, `folder`, `search`, `globe`, `grid`) or a local URL / path to an svg or png. Without it Dispatch uses the page's `/favicon.svg|png|ico`, then a globe.
+  - The icon does not depend on the tool running: the first time it loads, Dispatch saves a copy (`iconData` in `custom-tools.json`), and before that it uses `favicon.svg|png|ico` from the tool's folder (`public/` first, then the folder itself). So put the tool's favicon in `public/` and the rail shows it even when the tool is stopped or never started.
 - No manifest: if `GET /` answers `text/html`, that is the page.
 - Dispatch finds the port from the Page field, else the tool's command, else its note (`http://127.0.0.1:PORT`, `localhost`, or `[::1]`). Mention the address in the note.
 - Detection runs when the tool (re)starts and when Dispatch starts (short timeout, async, retried while the tool boots). The result is cached as `detectedPage` in `~/.dispatch/custom-tools.json`; a manual Page always wins. Only local addresses are accepted.
