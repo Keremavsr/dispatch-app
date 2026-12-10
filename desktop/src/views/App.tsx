@@ -909,7 +909,7 @@ export function App() {
     window.addEventListener("dispatch-open-file", open); return () => window.removeEventListener("dispatch-open-file", open);
   });
   useEffect(() => window.army.on("tray-nav", ({ view: v, workspace: w }: { view?: string; workspace?: string }) => { if (v) go(v); else if (w) void openWorkspace(w); }));
-  const current: Timed[] = archive ? archive.messages : messages.filter(m => (m.to === selected || m.from === selected) && (!activeChat || !m.chats?.[selected] || m.chats[selected] === activeChat));
+  const current: Timed[] = archive ? archive.messages : messages.filter(m => m.kind !== "quiet" && (m.to === selected || m.from === selected) && (!activeChat || !m.chats?.[selected] || m.chats[selected] === activeChat));
   // Live steps sit under the conversation; once the turn is over they fold into one line above the agent's reply.
   const tr = archive ? undefined : trail[selected];
   // A message being delivered (submitting / in flight) counts as working too, also when an old finished trail is shown:

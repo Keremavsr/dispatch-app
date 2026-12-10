@@ -77,12 +77,12 @@ function createChat(saved) { const chat = { id: crypto.randomUUID(), title: 'New
 function recordMessage(msg) { noteSent(msg); const sender = processes.get(msg.from); if (sender && msg.to !== 'orchestrator') sender.owes = null; if (!operation) return msg; const refs = {}; for (const name of new Set([msg.from, msg.to])) { const saved = operation.agents.find(a => a.name === name); if (!saved?.chatId) continue; const chat = readChat(name, saved.chatId); if (!chat) continue; refs[name] = chat.id; if (!chat.messages.some(m => m.id === msg.id)) { chat.messages.push(msg); if (chat.title === 'New chat') chat.title = msg.text.slice(0, 80); writeChat(name, chat); } } return { ...msg, chats: refs }; }
 // A message Dispatch itself adds to the conversation (an agent's own reply, a notice). It goes into the log too,
 // so it is still there when the operation is resumed.
-function emitMessage({ from, to, text }) {
-  const msg = { id: crypto.randomUUID(), from, to, text, kind: 'send', time: new Date().toISOString() };
-  if (to === 'you' && tgWillForward({ from })) markTelegram(msg);
+function emitMessage({ from, to, text, kind = 'send' }) {
+  const msg = { id: crypto.randomUUID(), from, to, text, kind, time: new Date().toISOString() };
+  if (to === 'you' && kind === 'send' && tgWillForward({ from })) markTelegram(msg);
   try { fs.mkdirSync(path.dirname(logPath()), { recursive: true }); fs.appendFileSync(logPath(), JSON.stringify(msg) + '\n'); } catch {}
   notify('message', recordMessage(msg));
-  if (to === 'you') tgForward(msg);
+  if (to === 'you' && kind === 'send') tgForward(msg);
 }
 // Agents about to start in the same batch (a team, a reset), so the first ones already know who else is on board.
 let rosterHint = [];
@@ -803,7 +803,8 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       // on to whoever is waiting, if nothing came. Codex marks every turn end (task_complete), even one with no text.
       const shown = direct && e.final && forYou;
       // A turn that ends in NO_REPLY has nothing to pass on: forwarding it made two agents send NO_REPLY back and forth.
-      if (noReply) agent.owes = null;
+      // It still leaves a trace in Activity (kind 'quiet': never delivered, never shown in a chat).
+      if (noReply) { const owes = agent.owes; agent.owes = null; if (owes && !['you', 'user'].includes(owes.to)) emitMessage({ from: name, to: owes.to, text: `(Dispatch: ${name} ended its turn without sending a report.)`, kind: 'quiet' }); }
       else if (!shown && agent.owes && (e.final || cli === 'codex')) {
         const owes = agent.owes, final = e.final || `${name} ended its turn without a reply or a report.`;
         setTimeout(() => {
