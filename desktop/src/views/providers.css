@@ -4,7 +4,7 @@
 .prov-rack { position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; }
 .prov-card {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 14px; border: 0; border-radius: var(--radius-lg);
-  background: var(--raised); color: var(--text); text-align: left; cursor: pointer; font: inherit;
+  background: var(--raised); color: var(--text); text-align: left; cursor: var(--cursor-pointer); font: inherit;
   box-shadow: inset 0 0 0 1px transparent;
   transition: background var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
   animation: prov-card-in var(--dur-slow) var(--ease-out) both;
@@ -84,7 +84,7 @@
 
 /* API choice: two halves with one glider sliding under the picked side. */
 .cai-seg { position: relative; display: grid; grid-template-columns: 1fr 1fr; width: min(420px, 100%); height: 38px; padding: 3px; border: var(--border-strong); border-radius: 999px; background: var(--bg); }
-.cai-seg button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--text-3); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; border-radius: 999px; transition: color var(--dur) var(--ease-out); }
+.cai-seg button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--text-3); font: 500 var(--text-sm) var(--font-ui); cursor: var(--cursor-pointer); border-radius: 999px; transition: color var(--dur) var(--ease-out); }
 .cai-seg button[aria-checked="true"] { color: var(--text-on-primary, var(--bg)); }
 .cai-seg button:not([aria-checked="true"]):hover { color: var(--text); }
 .cai-seg-glider { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; background: var(--text); transition: transform 360ms var(--ease-out); }
@@ -102,7 +102,7 @@
 
 .cai-models-head { display: flex; align-items: baseline; gap: 12px; }
 .cai-count { color: var(--text-3); font-size: var(--text-sm); }
-.cai-link { border: 0; background: none; padding: 0; color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: color var(--dur-fast) ease; }
+.cai-link { border: 0; background: none; padding: 0; color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); cursor: var(--cursor-pointer); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: color var(--dur-fast) ease; }
 .cai-link:hover { color: var(--text); }
 .cai-search { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: var(--border-strong); border-radius: var(--radius); background: var(--bg); }
 .cai-search svg { width: 14px; height: 14px; color: var(--text-3); flex: none; }
@@ -110,7 +110,7 @@
 .cai-models { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; max-height: 340px; overflow-y: auto; }
 .cai-models > li { animation: cai-row-in 320ms var(--ease-out) both; animation-delay: calc(var(--i, 0) * 18ms); }
 @keyframes cai-row-in { from { opacity: 0; transform: translateY(6px); } }
-.cai-model { width: 100%; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text-2); text-align: left; cursor: pointer; transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease, color var(--dur-fast) ease; }
+.cai-model { width: 100%; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text-2); text-align: left; cursor: var(--cursor-pointer); transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease, color var(--dur-fast) ease; }
 .cai-model:hover { color: var(--text); border-color: var(--line-strong); }
 .cai-model.on { color: var(--text); border-color: var(--text-3); background: var(--raised); }
 .cai-model.side { opacity: .55; }
@@ -121,7 +121,7 @@
 .cai-model.on .cai-check { background: var(--text); border-color: var(--text); }
 .cai-model.on .cai-check svg { transform: scale(1); }
 .cai-empty { grid-column: 1 / -1; color: var(--text-3); font-size: var(--text-sm); padding: 8px 2px; }
-.cai-more { align-self: flex-start; display: flex; align-items: baseline; gap: 8px; height: 32px; padding: 0 14px; border: var(--border-strong); border-radius: 999px; background: transparent; color: var(--text); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; transition: background var(--dur-fast) ease; }
+.cai-more { align-self: flex-start; display: flex; align-items: baseline; gap: 8px; height: 32px; padding: 0 14px; border: var(--border-strong); border-radius: 999px; background: transparent; color: var(--text); font: 500 var(--text-sm) var(--font-ui); cursor: var(--cursor-pointer); transition: background var(--dur-fast) ease; }
 .cai-more:hover { background: var(--hover); }
 .cai-more small { color: var(--text-3); }
 .cai-save { padding-top: 4px; }
@@ -133,11 +133,11 @@
 .cai-saved .prov-main { gap: 4px; }
 .cai-saved-models { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .cai-chip { display: inline-flex; align-items: center; height: 26px; border: var(--border-strong); border-radius: 999px; overflow: hidden; font: var(--text-xs) var(--font-mono); }
-.cai-chip > button { height: 100%; border: 0; background: transparent; color: var(--text-2); padding: 0 10px; font: inherit; cursor: pointer; transition: background var(--dur-fast) ease, color var(--dur-fast) ease; }
+.cai-chip > button { height: 100%; border: 0; background: transparent; color: var(--text-2); padding: 0 10px; font: inherit; cursor: var(--cursor-pointer); transition: background var(--dur-fast) ease, color var(--dur-fast) ease; }
 .cai-chip > button:hover { background: var(--hover); color: var(--text); }
 .cai-chip .cai-chip-x { padding: 0 7px 0 4px; }
 .cai-chip .cai-chip-x svg { width: 11px; height: 11px; }
-button.cai-chip.add { gap: 4px; padding: 0 10px; background: transparent; color: var(--text-3); font: 500 var(--text-xs) var(--font-ui); cursor: pointer; }
+button.cai-chip.add { gap: 4px; padding: 0 10px; background: transparent; color: var(--text-3); font: 500 var(--text-xs) var(--font-ui); cursor: var(--cursor-pointer); }
 button.cai-chip.add svg { width: 11px; height: 11px; }
 button.cai-chip.add:hover { color: var(--text); background: var(--hover); }
 @media (prefers-reduced-motion: reduce) { .cai-models > li, .cai-hint, .cai-status { animation: none; } .cai-seg-glider, .cai-reveal { transition: none; } }

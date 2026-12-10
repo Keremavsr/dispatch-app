@@ -1,6 +1,6 @@
 ﻿/* Usage limits: sidebar chips, hover card and the Providers detail panel. Colours come from tokens.css. */
 .usage-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: var(--border); flex: none; }
-.usage-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 6px; border: var(--border-strong); border-radius: 13px; background: var(--raised); color: var(--text); font: 600 var(--text-sm) var(--font-ui); cursor: pointer; }
+.usage-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 6px; border: var(--border-strong); border-radius: 13px; background: var(--raised); color: var(--text); font: 600 var(--text-sm) var(--font-ui); cursor: var(--cursor-pointer); }
 .usage-chip:hover { background: var(--hover); }
 .usage-icon { width: 16px; height: 16px; object-fit: contain; }
 .usage-chip.warn { border-color: var(--status-waiting); color: var(--status-waiting); }
@@ -33,9 +33,9 @@
 .usage-error { color: var(--text); }
 .usage-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 /* Home: the live usage switch (off by default). */
-.usage-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 640px; margin-top: 20px; padding: 12px 14px; border: var(--border); border-radius: var(--radius-lg); background: var(--raised); cursor: pointer; }
+.usage-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 640px; margin-top: 20px; padding: 12px 14px; border: var(--border); border-radius: var(--radius-lg); background: var(--raised); cursor: var(--cursor-pointer); }
 .usage-switch-text { display: flex; flex-direction: column; gap: 3px; }
 .usage-switch-text small { color: var(--text-2); font-size: var(--text-sm); line-height: 1.45; }
 .usage-preview { display: flex; align-items: center; gap: 6px; margin-top: 6px; pointer-events: none; }
-.usage-preview .usage-chip { cursor: default; }
+.usage-preview .usage-chip { cursor: var(--cursor-default); }
 html[data-theme="frosted"] .usage-tip { -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur)); }

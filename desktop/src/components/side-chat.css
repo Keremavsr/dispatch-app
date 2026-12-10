@@ -35,8 +35,8 @@
 .sc-input { display: flex; align-items: flex-end; gap: 8px; margin: 0 12px 12px; padding: 8px 8px 8px 14px; border: var(--border-strong); border-radius: 18px; background: var(--bg); transition: border-color var(--dur-fast) ease; }
 .sc-input:focus-within { border-color: var(--text-3); }
 .sc-input textarea { flex: 1; min-height: 22px; max-height: 160px; padding: 5px 0; border: 0; background: transparent; resize: none; outline: none; box-shadow: none; font: var(--text-sm)/1.5 var(--font-ui); color: var(--text); }
-.sc-send { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 0; border-radius: 50%; background: var(--text); color: var(--bg); cursor: pointer; transition: opacity var(--dur-fast) ease, transform 160ms ease; }
-.sc-send:disabled { opacity: .3; cursor: default; }
+.sc-send { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 0; border-radius: 50%; background: var(--text); color: var(--bg); cursor: var(--cursor-pointer); transition: opacity var(--dur-fast) ease, transform 160ms ease; }
+.sc-send:disabled { opacity: .3; cursor: var(--cursor-default); }
 .sc-send:active:not(:disabled) { transform: scale(.94); }
 .sc-send svg { width: 15px; height: 15px; }
 .side-trigger { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px; border: var(--border); border-radius: 999px; background: transparent; color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); -webkit-app-region: no-drag; transition: color var(--dur-fast) ease, background var(--dur-fast) ease, border-color var(--dur-fast) ease; }

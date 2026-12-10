@@ -1,6 +1,6 @@
 /* Model picker: one line closed; open, providers left, models right, effort glider along the bottom. */
 .mp { position: relative; }
-.mp-trigger { width: 100%; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px; border: var(--border-strong); border-radius: var(--radius-lg); background: var(--bg); color: var(--text); text-align: left; cursor: pointer; transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease; }
+.mp-trigger { width: 100%; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px; border: var(--border-strong); border-radius: var(--radius-lg); background: var(--bg); color: var(--text); text-align: left; cursor: var(--cursor-pointer); transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease; }
 .mp-trigger:hover, .mp-trigger.open { border-color: var(--text-3); }
 .mp-icon { width: 22px; height: 22px; flex: none; border-radius: 6px; }
 .mp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
@@ -21,7 +21,7 @@
 .mp-grid > * { min-height: 0; }
 .mp-foot { flex: none; }
 .mp-provs { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-right: var(--border); overflow-y: auto; }
-.mp-prov { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-2); text-align: left; cursor: pointer; transition: background var(--dur-fast) ease, color var(--dur-fast) ease; }
+.mp-prov { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-2); text-align: left; cursor: var(--cursor-pointer); transition: background var(--dur-fast) ease, color var(--dur-fast) ease; }
 .mp-prov span { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
 .mp-prov b { font: 500 var(--text-sm) var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-prov small { font-size: var(--text-xs); color: var(--text-3); }
@@ -33,7 +33,7 @@
 .mp-search input { flex: 1; height: 100%; border: 0; background: transparent; padding: 0; outline: none; box-shadow: none; }
 .mp-models { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
 /* A new provider's models slide in from the side it was picked on. */
-.mp-model { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-2); text-align: left; cursor: pointer;
+.mp-model { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-2); text-align: left; cursor: var(--cursor-pointer);
   animation: mp-model-in 280ms var(--ease-out) both; animation-delay: calc(var(--i, 0) * 16ms); transition: background var(--dur-fast) ease, color var(--dur-fast) ease; }
 @keyframes mp-model-in { from { opacity: 0; transform: translateX(calc(var(--dir, 1) * 14px)); } }
 .mp-model:hover { background: var(--hover); color: var(--text); }
@@ -46,7 +46,7 @@
 /* Connected apps access: three-way glider; "Only these" unrolls the list of connected apps. */
 .apps-access { display: flex; flex-direction: column; gap: 10px; }
 .apps-seg { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); width: min(380px, 100%); height: 34px; padding: 3px; border-radius: 999px; border: var(--border-strong); background: var(--bg); }
-.apps-seg button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--text-3); font: 500 12.5px var(--font-ui); border-radius: 999px; cursor: pointer; transition: color 220ms var(--ease-out); }
+.apps-seg button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--text-3); font: 500 12.5px var(--font-ui); border-radius: 999px; cursor: var(--cursor-pointer); transition: color 220ms var(--ease-out); }
 .apps-seg button:hover { color: var(--text); }
 .apps-seg button[aria-checked="true"] { color: var(--bg); }
 .apps-seg-glider { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: 999px; background: var(--text); transform: translateX(calc(var(--at) * 100%)); transition: transform 360ms var(--ease-out); }
@@ -54,7 +54,7 @@
 .apps-reveal > div { min-height: 0; overflow: hidden; }
 .apps-reveal.open { grid-template-rows: 1fr; opacity: 1; }
 .apps-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; padding-top: 2px; }
-.apps-item { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px; border: var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); text-align: left; cursor: pointer; transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease, background var(--dur-fast) ease; }
+.apps-item { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px; border: var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); text-align: left; cursor: var(--cursor-pointer); transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease, background var(--dur-fast) ease; }
 .apps-item img { width: 18px; height: 18px; border-radius: 4px; }
 .apps-item small { color: var(--text-3); }
 .apps-item:hover { color: var(--text); border-color: var(--line-strong); }
@@ -73,7 +73,7 @@
 .mp-row { display: grid; grid-template-columns: 56px 1fr; align-items: start; gap: 12px; }
 .mp-row-label { padding-top: 3px; font-size: var(--text-xs); color: var(--text-3); letter-spacing: var(--tracking-label); text-transform: uppercase; font-weight: 600; }
 .mp-slider { position: relative; }
-.mp .mp-slider input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 20px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; cursor: pointer; }
+.mp .mp-slider input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 20px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; cursor: var(--cursor-pointer); }
 .mp-slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
   background: linear-gradient(to right, var(--text) 0 calc(var(--at) / var(--n) * 100%), var(--line-strong) calc(var(--at) / var(--n) * 100%) 100%); }
 .mp-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 4px var(--overlay); transition: transform 160ms var(--ease-out); }
@@ -82,12 +82,12 @@
 .mp-slider input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--overlay), 0 0 0 6px var(--text-3); }
 /* Labels sit under their stops: the first and last align to the ends. */
 .mp-slider-marks { position: relative; height: 16px; margin: 6px 8px 0; }
-.mp-slider-marks button { position: absolute; top: 0; left: calc(var(--i) / var(--n) * 100%); transform: translateX(-50%); padding: 0; border: 0; background: none; color: var(--text-3); font: 500 11px var(--font-ui); cursor: pointer; white-space: nowrap; transition: color 160ms ease; }
+.mp-slider-marks button { position: absolute; top: 0; left: calc(var(--i) / var(--n) * 100%); transform: translateX(-50%); padding: 0; border: 0; background: none; color: var(--text-3); font: 500 11px var(--font-ui); cursor: var(--cursor-pointer); white-space: nowrap; transition: color 160ms ease; }
 .mp-slider-marks button:first-child { transform: none; }
 .mp-slider-marks button:last-child { transform: translateX(-100%); }
 .mp-slider-marks button:hover, .mp-slider-marks button.on { color: var(--text); }
 .mp-modes { display: flex; flex-wrap: wrap; gap: 6px; }
-.mp-mode { height: 26px; padding: 0 11px; border: 0; border-radius: 999px; background: var(--raised); color: var(--text-2); font: 500 12px var(--font-ui); cursor: pointer; transition: background 160ms ease, color 160ms ease; }
+.mp-mode { height: 26px; padding: 0 11px; border: 0; border-radius: 999px; background: var(--raised); color: var(--text-2); font: 500 12px var(--font-ui); cursor: var(--cursor-pointer); transition: background 160ms ease, color 160ms ease; }
 .mp-mode:hover { color: var(--text); }
 .mp-mode.on { background: var(--text); color: var(--bg); }
 .mp-mode.risky.on { background: var(--status-waiting); color: #1a1205; }

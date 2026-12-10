@@ -263,3 +263,11 @@
 :root[data-theme="frosted"] .dialog,
 :root[data-theme="frosted"] .popover,
 :root[data-theme="frosted"] .menu { box-shadow: var(--shadow-pop), inset 0 1px 0 var(--glass-shine); }
+
+/* Cursors: a crisp vector arrow and hand instead of the stock Windows ones (SVG, sharp at any scale, tiny). */
+:root {
+  --cursor-default: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cfilter id='s' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeDropShadow dx='0' dy='1' stdDeviation='.9' flood-opacity='.35'/%3E%3C/filter%3E%3Cpath filter='url(%23s)' d='M5.5 3.2v15.4l3.9-3.7 2.5 5.8 2.6-1.1-2.5-5.7h5.5z' fill='%23111' stroke='%23fff' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E") 5 3, default;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cfilter id='s' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeDropShadow dx='0' dy='1' stdDeviation='.9' flood-opacity='.35'/%3E%3C/filter%3E%3Cpath filter='url(%23s)' d='M9 2.5c.9 0 1.6.7 1.6 1.6V10l.6-.1c.9 0 1.6.6 1.7 1.4.3-.2.7-.3 1.1-.3.8 0 1.5.6 1.6 1.4.3-.2.6-.2 1-.2.9 0 1.6.7 1.6 1.6v3.6c0 2.9-2.3 5.1-5.1 5.1h-1.5c-1.6 0-3-.8-3.9-2.1l-3-4.4c-.5-.7-.3-1.6.4-2.1.6-.4 1.4-.3 1.9.2l1 1V4.1c0-.9.7-1.6 1.6-1.6z' fill='%23fff' stroke='%23111' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M10.6 10v3.6M13.4 11.5v2.4M16.1 12.9v1.5' stroke='%23111' stroke-width='1' stroke-linecap='round'/%3E%3C/svg%3E") 9 3, pointer;
+}
+html { cursor: var(--cursor-default); }
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]), textarea, [contenteditable="true"] { cursor: text; }

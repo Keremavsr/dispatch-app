@@ -23,7 +23,7 @@
 .mcp-logo img { width: 20px; height: 20px; object-fit: contain; border-radius: 3px; }
 .mcp-logo b { font-size: 16px; font-weight: 600; }
 
-.mcp-state { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.mcp-state { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--text-sm); cursor: var(--cursor-pointer); }
 .mcp-state:hover { color: var(--text); background: var(--hover); }
 .mcp-state svg { width: 14px; height: 14px; }
 .mcp-wait { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--text-sm); white-space: nowrap; }
@@ -42,7 +42,7 @@
 /* Connected apps, one row per app; its accounts fold open under it (Studio motion floor: occasional UI, ease-out in <300ms, out ~20% faster). */
 .mcp-app { border-bottom: var(--border); }
 .mcp-app:last-child { border-bottom: 0; }
-.mcp-app-head { width: 100%; border: 0; border-bottom: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 12px 8px; margin: 0; border-radius: var(--radius); }
+.mcp-app-head { width: 100%; border: 0; border-bottom: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: var(--cursor-pointer); padding: 12px 8px; margin: 0; border-radius: var(--radius); }
 .mcp-app-head:hover { background: var(--hover); }
 .mcp-app-head:focus-visible { outline: 2px solid var(--focus, var(--text)); outline-offset: -2px; }
 .mcp-chevron { flex: none; width: 16px; height: 16px; color: var(--text-3); transition: transform 220ms var(--ease-out), color 120ms ease-out; }
@@ -67,7 +67,7 @@
 .mcp-add { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 2px 8px 14px 60px; }
 .mcp-add small { color: var(--text-3); font-size: var(--text-sm); max-width: 62ch; }
 .mcp-add-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; margin-left: -10px; border: 0; border-radius: var(--radius-sm);
-  background: transparent; color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out, transform 120ms ease-out; }
+  background: transparent; color: var(--text-2); font: 500 var(--text-sm) var(--font-ui); cursor: var(--cursor-pointer); transition: background-color 120ms ease-out, color 120ms ease-out, transform 120ms ease-out; }
 .mcp-add-btn svg { width: 14px; height: 14px; }
 .mcp-add-btn:hover { background: var(--hover); color: var(--text); }
 .mcp-add-btn:active, .mcp-more:active, .mcp-app-head:active { transform: scale(.97); }
