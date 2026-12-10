@@ -100,6 +100,8 @@
 :root[data-theme="courier"] .team-row .row-actions { position: absolute; right: 58px; top: 10px; margin: 0; }
 :root[data-theme="courier"] .team-row.has-actions .agent .status > span { display: none; }
 :root[data-theme="courier"] .team-row .row-start { height: 22px; padding: 0 9px; font-size: 11px; }
+/* On the colored card the generic ghost hover (dark --hover) put dark ink on a dark fill: stay on the card's light tint. */
+:root[data-theme="courier"] .team-row .row-start.button.ghost:hover:not(:disabled) { color: var(--card-ink); background: rgba(255, 255, 255, .6); border-color: rgba(0, 0, 0, .3); }
 :root[data-theme="courier"] .save-team { margin-top: 12px; }
 
 /* Activity feed */

@@ -567,8 +567,10 @@ function agentAction(name, action) {
     if (action === 'dismiss') {
       if (exited.delete(name)) notify('attention', { name, reason: null });
       operation.agents = operation.agents.filter(a => a !== saved);
+      // Empty the inbox but keep its folder: the inbox watcher holds a handle on it on Windows, so removing the folder
+      // left it "delete pending" and an agent opened again with the same name failed with EPERM.
       const inbox = path.join(workspace, '.dispatch', 'inbox', name);
-      fs.rmSync(inbox, { recursive: true, force: true });
+      try { for (const f of fs.readdirSync(inbox)) try { fs.rmSync(path.join(inbox, f), { recursive: true, force: true }); } catch {} } catch {}
     } else saved.stopped = true;
   } else if (action === 'restart') {
     if (agent) { clearTimeout(agent.timer); setAttention(name, agent, null); processes.delete(name); agent.terminal.kill(); }
