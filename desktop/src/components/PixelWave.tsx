@@ -10,6 +10,8 @@ export type BeamState = "idle" | "listening" | "working";
 const PALETTE = ["#ffc915", "#ffb07a", "#eb64a0", "#b428e6", "#9aa0ff", "#7ec4ff", "#7fd9ee"].map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
 const CELL = 5, GAP = 1;
+// The light reaches at most this high: a long message makes the box tall, and the wave grew with it to fill it.
+const MAX_HEIGHT = 60;
 
 const mix = (a: number[], b: number[], t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 function colourAt(x: number, drift: number) {
@@ -44,7 +46,7 @@ export function PixelWave({ state, analyser }: { state: BeamState; analyser?: An
       phase += st === "working" ? 0.03 : 0.012;
       g.clearRect(0, 0, w, h);
       if (shown > 0.01 && !document.hidden) {
-        const cols = Math.ceil(w / (CELL + GAP)), rows = Math.ceil(h / (CELL + GAP));
+        const cols = Math.ceil(w / (CELL + GAP)), rows = Math.ceil(Math.min(h, MAX_HEIGHT) / (CELL + GAP));
         const centre = st === "working" ? 0.5 + 0.4 * Math.sin(phase) : 0.5;
         for (let cx = 0; cx < cols; cx++) {
           const x = cx / cols;
