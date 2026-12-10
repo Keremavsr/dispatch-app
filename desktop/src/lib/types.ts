@@ -76,6 +76,10 @@ declare global {
       };
       zoom?: { get(): Promise<number>; step(dir: -1 | 0 | 1): Promise<number> };
       ui: { get(): Promise<Record<string, any>>; set(patch: Record<string, any>): Promise<Record<string, any>> };
+      indexing?: {
+        get(): Promise<{ skip: string[]; keep: string[]; skipped: { path: string; reason: string }[] }>;
+        set(patch: { skip: string[]; keep: string[] }): Promise<{ skip: string[]; keep: string[]; skipped: { path: string; reason: string }[] }>;
+      };
       files: {
         list(rel?: string): Promise<{ name: string; path: string; dir: boolean; ignored?: boolean }[]>;
         read(rel: string): Promise<{ text?: string; mtime?: number; binary?: boolean; tooLarge?: boolean; size?: number }>;

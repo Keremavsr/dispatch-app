@@ -525,6 +525,15 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .setting-row p { color: var(--text-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .terminal-custom { display: flex; flex-direction: column; gap: 6px; width: 320px; }
 .setting-row.compact { padding: 8px 0; color: var(--text-2); }
+.setting-row.indexing-block { align-items: stretch; }
+.indexing-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.indexing-list { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; }
+.indexing-item:last-child { border-bottom: none; }
+.indexing-meta { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.indexing-path { font-family: var(--font-mono); font-size: var(--text-xs, 12px); color: var(--text); overflow-wrap: anywhere; }
+.indexing-reason { font-size: var(--text-sm); color: var(--text-3); }
+.indexing-add { display: flex; align-items: center; gap: 8px; }
+.indexing-add input { flex: 1; min-width: 0; }
 
 /* ---------- Enlist ---------- */
 .enlist-dialog .dialog-body { padding: 0; overflow: hidden; }

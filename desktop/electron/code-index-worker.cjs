@@ -17,11 +17,11 @@ db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT 
 { const cols = db.prepare('PRAGMA table_info(files)').all().map(c => c.name); // databases from before the stat columns
  if (!cols.includes('mtime_ms')) db.exec('ALTER TABLE files ADD COLUMN mtime_ms REAL');
  if (!cols.includes('size')) db.exec('ALTER TABLE files ADD COLUMN size INTEGER'); }
-const skipper = createSkipper(root);
+const skipper = createSkipper(root, workerData.indexing);
 const parsers = new Map(), timers = new Map(), seen = new Set(), revisions = new Map(), jobs = new Set();
 const CONCURRENCY = 4; let scanGen = 0;
 let closed=false, watcher, rescanTimer, scanning=false, rescanNeeded=false, burstCount=0, burstStart=0;
-function ignored(relative) { return skipper.skipPath(relative) || skipper.gitignored(relative); }
+function ignored(relative) { return skipper.skipPath(relative) || (!skipper.pathKept(relative) && skipper.gitignored(relative)); }
 function remove(relative) { db.exec('BEGIN'); try { db.prepare('DELETE FROM symbols WHERE path=?').run(relative); db.prepare('DELETE FROM files WHERE path=?').run(relative); db.exec('COMMIT'); } catch(e){db.exec('ROLLBACK');throw e;} }
 async function processFile(file, revision, initial=false) {
  if(closed) return; const rel=path.relative(root,file).split(path.sep).join('/');
@@ -66,7 +66,7 @@ function schedule(file) { const revision=(revisions.get(file)||0)+1;revisions.se
   const out=[], stack=[''];
   while(stack.length && !closed) {
    const relDir=stack.pop(); let entries; try { entries=await fs.promises.readdir(path.join(root,relDir),{withFileTypes:true}); } catch { continue; }
-   for(const e of entries) { const rel=relDir?relDir+'/'+e.name:e.name; if(e.isDirectory()) { if(!skipper.dirSkipped(rel) && !skipper.gitignored(rel+'/')) stack.push(rel); } else if(e.isFile()) out.push(rel); }
+   for(const e of entries) { const rel=relDir?relDir+'/'+e.name:e.name; if(e.isDirectory()) { if(!skipper.dirSkipped(rel) && (skipper.pathKept(rel) || !skipper.gitignored(rel+'/'))) stack.push(rel); } else if(e.isFile()) out.push(rel); }
   }
   return out;
  }

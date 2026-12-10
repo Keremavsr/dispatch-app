@@ -28,6 +28,7 @@ const browserRelay = require('./browser-relay.cjs');
 const teams = require('./teams.cjs');
 const { createTaskBoard } = require('./tasks.cjs');
 const liveSwitch = require('./live-switch.cjs');
+const { explain: explainSkipped, normalizeIndexing } = require('./skip-dirs.cjs');
 module.exports = function createEngine(host) {
 const ipcMain = host.ipc, win = host.window;
 let workspace = process.cwd(), watcher, operation = null, needsFolder = false;
@@ -38,7 +39,7 @@ function startCodeIndex(target) {
   codeIndexWorkspace = target;
   const dir = path.join(os.tmpdir(), 'dispatch-code-index', crypto.createHash('sha256').update(path.resolve(target)).digest('hex'));
   codeIndexInfo = path.join(dir, `connection-${crypto.randomUUID()}.json`);
-  const worker = new Worker(path.join(__dirname, 'code-index-worker.cjs'), { workerData: { root: target, dir, info: codeIndexInfo, token: crypto.randomBytes(24).toString('hex') } });
+  const worker = new Worker(path.join(__dirname, 'code-index-worker.cjs'), { workerData: { root: target, dir, info: codeIndexInfo, token: crypto.randomBytes(24).toString('hex'), indexing: readIndexing() } });
   codeIndexWorker = worker;
   worker.on('message', m => { if (m.type === 'error') console.error('Code index:', m.message); });
   worker.on('error', e => console.error('Code index worker:', e.message));
@@ -1190,6 +1191,11 @@ const skillScope = s => { if (!skillsLib.SCOPES.includes(s)) throw new Error('Un
 // Tiny UI preferences (office scene choice), stored in ~/.dispatch/ui.json so the renderer never touches localStorage.
 const uiFile = () => path.join(globalDir(), 'ui.json');
 const readUi = () => { try { return JSON.parse(fs.readFileSync(uiFile(), 'utf8')); } catch { return {}; } };
+const readIndexing = () => normalizeIndexing(readUi().indexing);
+const applyIndexingChange = indexing => {
+  if (workspace && !needsFolder) startCodeIndex(workspace);
+  if (filesLib.isWatching(host.id)) filesLib.watch(workspace, batch => notify('files-changed', batch), host.id, indexing);
+};
 // Diagrams in the chat: an agent draws one as a self-contained HTML/SVG file and the chat shows it in a frame.
 // Kept rare on purpose: a picture only where it teaches more than a paragraph.
 const diagramHelp = () => {
@@ -1342,8 +1348,25 @@ ipcMain.handle('ui:set', (_e, patch) => {
   for (const k of ['ideEditorOnFile', 'ideTreeToggle']) if (patch && typeof patch[k] === 'boolean') next[k] = patch[k];
   if (patch && ['balanced', 'solo', 'team'].includes(patch.bossDelegation)) next.bossDelegation = patch.bossDelegation;
   if (patch && Number.isFinite(patch.ideWidth)) next.ideWidth = Math.max(420, Math.min(3000, Math.round(patch.ideWidth)));
+  let indexingChanged = false;
+  if (patch && patch.indexing && typeof patch.indexing === 'object') { next.indexing = normalizeIndexing(patch.indexing); indexingChanged = true; }
   fs.mkdirSync(globalDir(), { recursive: true }); fs.writeFileSync(uiFile(), JSON.stringify(next, null, 2));
+  if (indexingChanged) applyIndexingChange(next.indexing);
   return next;
+});
+ipcMain.handle('indexing:get', async () => {
+  const indexing = readIndexing();
+  const skipped = workspace && !needsFolder ? await explainSkipped(workspace, indexing) : [];
+  return { ...indexing, skipped };
+});
+ipcMain.handle('indexing:set', async (_e, patch) => {
+  const next = readUi();
+  const indexing = normalizeIndexing(patch);
+  next.indexing = indexing;
+  fs.mkdirSync(globalDir(), { recursive: true }); fs.writeFileSync(uiFile(), JSON.stringify(next, null, 2));
+  applyIndexingChange(indexing);
+  const skipped = workspace && !needsFolder ? await explainSkipped(workspace, indexing) : [];
+  return { ...indexing, skipped };
 });
 ipcMain.handle('skills:list',() => ({ skills: skillStore().list(), settings: skillStore().settings(), roots: skillStore().roots }));
 ipcMain.handle('skills:settings', (_e, patch) => skillStore().saveSettings({ claudeAgents: !!patch?.claudeAgents }));
@@ -2270,9 +2293,9 @@ ipcMain.handle('lsp:c-choose', (_e, rel, value) => lsp().cChoose(workspace, Stri
 ipcMain.handle('lsp:close', (_e, lang, rel) => lsp().close(String(lang), workspace, String(rel)));
 ipcMain.handle('lsp:request', (_e, lang, method, rel, position) => { if (!/^textDocument\/(completion|hover|signatureHelp)$/.test(method)) throw new Error('Not allowed'); return lsp().request(String(lang), workspace, method, String(rel), position); });
 ipcMain.handle('files:lint', (_e, rel, text) => require('./lint.cjs').lint(workspace, String(rel), String(text ?? '')).catch(() => []));
-ipcMain.handle('files:all', () => filesLib.all(workspace));
-ipcMain.handle('files:search', (_e, query, opts) => filesLib.search(workspace, query, opts));
-ipcMain.handle('files:watch', (_e, on) => { if (on) filesLib.watch(workspace, batch => notify('files-changed', batch), host.id); else filesLib.unwatch(host.id); return true; });
+ipcMain.handle('files:all', () => filesLib.all(workspace, readIndexing()));
+ipcMain.handle('files:search', (_e, query, opts) => filesLib.search(workspace, query, { ...opts, indexing: readIndexing() }));
+ipcMain.handle('files:watch', (_e, on) => { if (on) filesLib.watch(workspace, batch => notify('files-changed', batch), host.id, readIndexing()); else filesLib.unwatch(host.id); return true; });
 ipcMain.handle('files:reveal', (_e, rel) => { shell.showItemInFolder(filesLib.resolve(workspace, rel)); return true; });
 // Right-click menu of the Files tree. Native menu; returns 'open' or 'deleted' when the renderer has to react.
 ipcMain.handle('files:context', (_e, rel, isDir) => new Promise(resolve => {

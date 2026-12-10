@@ -16,6 +16,7 @@ import { Dictation, joinSpoken } from "../voice/dictation";
 import { Visualizer } from "../voice/Visualizer";
 import { VoiceSettings } from "../voice/VoiceSettings";
 import { TerminalSettings } from "../components/TerminalSettings";
+import { IndexingSettings } from "../components/IndexingSettings";
 import { ProjectTabs } from "./Tabs";
 import { getLang, setLang, type Lang } from "../lib/i18n";
 import { CopyButton } from "../components/CopyButton";
@@ -1233,6 +1234,7 @@ export function App() {
                 <label className="setting-row"><div><b>Button to hide the file tree</b><p>Adds a button in Files that folds the tree away, so an open file gets the whole panel.</p></div>
                   <input type="checkbox" aria-label="Button to hide the file tree" checked={!!prefs.ideTreeToggle} onChange={e => setPref({ ideTreeToggle: e.target.checked })} /></label>
               </section>
+              <IndexingSettings workspace={workspace} />
               <RemoteSettings />
               <MobileSettings />
               <MoveSettings openFile={moveFile} clearFile={clearMoveFile} openProvider={id => { setProviderFocus(id); setView("providers"); }} openTools={() => setView("tools")} />

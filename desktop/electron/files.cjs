@@ -70,7 +70,7 @@ async function head(ws, rel) {
 }
 
 /** Every file for quick open: git's view (tracked + untracked, not ignored) or a bounded walk without git. */
-async function all(ws) {
+async function all(ws, indexing) {
   const out = [];
   const repos = await gitLib.repos(ws);
   if (repos.length) {
@@ -80,7 +80,7 @@ async function all(ws) {
     }
     if (out.length) return out.slice(0, 50000);
   }
-  const skipper = createSkipper(ws);
+  const skipper = createSkipper(ws, indexing);
   const walk = (dir, rel) => {
     if (out.length >= 20000) return;
     let entries = []; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -93,11 +93,11 @@ async function all(ws) {
   return out;
 }
 
-async function search(ws, query, { caseSensitive = false } = {}) {
+async function search(ws, query, { caseSensitive = false, indexing } = {}) {
   if (!query) return [];
   const results = [];
   const needle = caseSensitive ? query : query.toLowerCase();
-  for (const rel of await all(ws)) {
+  for (const rel of await all(ws, indexing)) {
     if (results.length >= 300) break;
     let text; try { const file = resolve(ws, rel); const st = fs.statSync(file); if (st.size > 1 << 20) continue; const buf = fs.readFileSync(file); if (buf.subarray(0, 4000).includes(0)) continue; text = buf.toString('utf8'); } catch { continue; }
     const hay = caseSensitive ? text : text.toLowerCase();
@@ -114,7 +114,7 @@ async function search(ws, query, { caseSensitive = false } = {}) {
 
 // One watcher per project tab (key), so the Files panels of two open projects do not replace each other.
 const watchers = new Map();
-function watch(ws, send, key = 'default') {
+function watch(ws, send, key = 'default', indexing) {
   unwatch(key);
   if (!ws) return;
   const w = { watcher: null, pending: new Map(), timer: null, rearmTimer: null, closed: false };
@@ -124,7 +124,7 @@ function watch(ws, send, key = 'default') {
     clearTimeout(w.timer);
     w.timer = setTimeout(() => { const batch = [...w.pending].map(([file, k]) => ({ path: file, kind: k })); w.pending = new Map(); send(batch); }, 120);
   };
-  const skipper = createSkipper(ws);
+  const skipper = createSkipper(ws, indexing);
   let burstCount = 0, burstStart = 0;
   const scheduleRearm = (delay = 500) => {
     if (w.closed || watchers.get(key) !== w) return;
@@ -179,6 +179,8 @@ function watch(ws, send, key = 'default') {
 }
 function unwatch(key = 'default') { const w = watchers.get(key); if (!w) return; w.closed = true; if (w.watcher) void w.watcher.close(); clearTimeout(w.timer); clearTimeout(w.rearmTimer); clearTimeout(w.burstTimer); watchers.delete(key); }
 
+function isWatching(key = 'default') { return watchers.has(key); }
+
 function unwatchAll() { for (const key of [...watchers.keys()]) unwatch(key); }
 
-module.exports = { list, read, write, head, all, search, watch, unwatch, unwatchAll, resolve };
+module.exports = { list, read, write, head, all, search, watch, unwatch, unwatchAll, isWatching, resolve };

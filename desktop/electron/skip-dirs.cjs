@@ -20,25 +20,69 @@ const normName = name => CASE_INSENSITIVE ? name.toLowerCase() : name;
 const ALWAYS_MATCH = CASE_INSENSITIVE ? new Set([...ALWAYS].map(s => s.toLowerCase())) : ALWAYS;
 const AMBIGUOUS_MATCH = CASE_INSENSITIVE ? new Set([...AMBIGUOUS].map(s => s.toLowerCase())) : AMBIGUOUS;
 
-const has = (names, ...wanted) => wanted.some(w => names.has(normName(w)));
-const hasExt = (names, ...exts) => { for (const n of names) { const l = n.toLowerCase(); if (exts.some(e => l.endsWith(e))) return true; } return false; };
+const NEVER_KEEP = new Set(['.git', '.dispatch']);
+const NEVER_KEEP_MATCH = CASE_INSENSITIVE ? new Set([...NEVER_KEEP].map(s => s.toLowerCase())) : NEVER_KEEP;
+
+const findExact = (names, ...wanted) => wanted.find(w => names.has(normName(w))) || null;
+const findExt = (names, ...exts) => {
+  for (const n of names) {
+    const l = n.toLowerCase();
+    if (exts.some(e => l.endsWith(e))) return n;
+  }
+  return null;
+};
 const MARKERS = {
-  target: n => has(n, 'Cargo.toml', 'pom.xml'),
-  build: n => has(n, 'build.gradle', 'build.gradle.kts', 'CMakeLists.txt', 'package.json', 'setup.py', 'pubspec.yaml'),
-  bin: n => hasExt(n, '.csproj', '.fsproj', '.vbproj'),
-  obj: n => hasExt(n, '.csproj', '.fsproj', '.vbproj'),
-  dist: n => has(n, 'package.json'),
-  out: n => has(n, 'package.json'),
-  release: n => has(n, 'package.json'),
-  vendor: n => has(n, 'go.mod', 'composer.json'),
+  target: n => findExact(n, 'Cargo.toml', 'pom.xml'),
+  build: n => findExact(n, 'build.gradle', 'build.gradle.kts', 'CMakeLists.txt', 'package.json', 'setup.py', 'pubspec.yaml'),
+  bin: n => findExt(n, '.csproj', '.fsproj', '.vbproj'),
+  obj: n => findExt(n, '.csproj', '.fsproj', '.vbproj'),
+  dist: n => findExact(n, 'package.json'),
+  out: n => findExact(n, 'package.json'),
+  release: n => findExact(n, 'package.json'),
+  vendor: n => findExact(n, 'go.mod', 'composer.json'),
 };
 
 const TTL = 15000;
 
-function createSkipper(root) {
+function normalizeEntries(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').slice(0, 200);
+    if (!clean) continue;
+    const key = normName(clean);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
+function normalizeIndexing(raw) {
+  return {
+    skip: normalizeEntries(raw && raw.skip),
+    keep: normalizeEntries(raw && raw.keep),
+  };
+}
+
+function createSkipper(root, { skip = [], keep = [] } = {}) {
   const ignoreCache = new Map();   // .gitignore path -> ignore() | null
   const listCache = new Map();     // dir -> { t, names:Set }
-  const decided = new Map();       // absolute dir -> { t, skip }
+  const decided = new Map();       // absolute dir -> { t, reason }
+
+  const skipNames = new Set(), skipPaths = new Set();
+  for (const entry of normalizeEntries(skip)) {
+    const k = normName(entry);
+    if (k.includes('/')) skipPaths.add(k); else skipNames.add(k);
+  }
+  const keepNames = new Set(), keepPaths = new Set();
+  for (const entry of normalizeEntries(keep)) {
+    const k = normName(entry);
+    if (k.includes('/')) keepPaths.add(k); else keepNames.add(k);
+  }
 
   const names = dir => {
     const hit = listCache.get(dir);
@@ -62,20 +106,54 @@ function createSkipper(root) {
     return false;
   }
 
-  /** Decision for one folder given its workspace-relative path (posix). */
-  function dirSkipped(relDir) {
-    const abs = path.join(root, relDir);
+  function isKept(relDir) {
+    const clean = relDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!clean) return false;
+    const name = normName(path.posix.basename(clean));
+    if (NEVER_KEEP_MATCH.has(name)) return false;
+    return keepNames.has(name) || keepPaths.has(normName(clean));
+  }
+
+  function pathKept(relative) {
+    const parts = relative.split(/[\\/]/).filter(Boolean);
+    let acc = '';
+    for (const part of parts) {
+      acc = acc ? acc + '/' + part : part;
+      if (isKept(acc)) return true;
+    }
+    return false;
+  }
+
+  /** Reason a folder is skipped ('always', 'gitignore', 'marker:<file>', 'user'), or null if not skipped. */
+  function dirReason(relDir) {
+    const clean = relDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!clean) return null;
+    const abs = path.join(root, clean);
     const key = normName(abs);
     const hit = decided.get(key);
-    if (hit && Date.now() - hit.t < TTL) return hit.skip;
-    const name = normName(path.posix.basename(relDir)), parent = path.dirname(abs);
-    let skip = false;
-    if (name === 'venv') skip = fs.existsSync(path.join(abs, 'pyvenv.cfg'));
-    else if (name === 'deps') skip = names(parent).has(normName('mix.exs'));
-    else if (ALWAYS_MATCH.has(name)) skip = true;
-    else if (AMBIGUOUS_MATCH.has(name)) skip = gitignored(relDir + '/') || !!(MARKERS[name] && MARKERS[name](names(parent)));
-    decided.set(key, { t: Date.now(), skip });
-    return skip;
+    if (hit && Date.now() - hit.t < TTL) return hit.reason;
+    const name = normName(path.posix.basename(clean)), relNorm = normName(clean), parent = path.dirname(abs);
+    let reason = null;
+    if (NEVER_KEEP_MATCH.has(name)) reason = 'always';
+    else if (keepNames.has(name) || keepPaths.has(relNorm)) reason = null;
+    else if (skipNames.has(name) || skipPaths.has(relNorm)) reason = 'user';
+    else if (name === 'venv') reason = fs.existsSync(path.join(abs, 'pyvenv.cfg')) ? 'marker:pyvenv.cfg' : null;
+    else if (name === 'deps') reason = names(parent).has(normName('mix.exs')) ? 'marker:mix.exs' : null;
+    else if (ALWAYS_MATCH.has(name)) reason = 'always';
+    else if (AMBIGUOUS_MATCH.has(name)) {
+      if (gitignored(clean + '/')) reason = 'gitignore';
+      else {
+        const marker = MARKERS[name] && MARKERS[name](names(parent));
+        if (marker) reason = 'marker:' + marker;
+      }
+    }
+    decided.set(key, { t: Date.now(), reason });
+    return reason;
+  }
+
+  /** Decision for one folder given its workspace-relative path (posix). */
+  function dirSkipped(relDir) {
+    return dirReason(relDir) !== null;
   }
 
   /** True when any folder on a workspace-relative path (posix or native separators) is skipped. */
@@ -85,15 +163,47 @@ function createSkipper(root) {
     for (const part of parts) {
       acc = acc ? acc + '/' + part : part;
       const name = normName(part);
-      // Only the cheap name test first: most segments are neither always-skipped nor ambiguous.
-      if (ALWAYS_MATCH.has(name) || AMBIGUOUS_MATCH.has(name) || name === 'venv' || name === 'deps') { if (dirSkipped(acc)) return true; }
+      // Only the cheap name test first: most segments are neither always-skipped nor ambiguous nor user-skipped.
+      if (ALWAYS_MATCH.has(name) || AMBIGUOUS_MATCH.has(name) || name === 'venv' || name === 'deps' || skipNames.has(name) || skipPaths.has(normName(acc))) {
+        if (dirSkipped(acc)) return true;
+      }
     }
     return false;
   }
 
   function clear() { ignoreCache.clear(); listCache.clear(); decided.clear(); }
 
-  return { skipPath, dirSkipped, gitignored, clear };
+  return { skipPath, dirSkipped, dirReason, isKept, pathKept, gitignored, clear };
+}
+
+/** Returns the top 3 levels of folders currently skipped in this workspace as [{ path, reason }]. */
+async function explain(root, opts = {}) {
+  if (!root) return [];
+  const skipper = createSkipper(root, opts);
+  const results = [];
+  const queue = [{ rel: '', depth: 0 }];
+  while (queue.length && results.length < 300) {
+    const { rel, depth } = queue.shift();
+    let entries;
+    try {
+      entries = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const childRel = rel ? rel + '/' + e.name : e.name;
+      const reason = skipper.dirReason(childRel);
+      if (reason) {
+        results.push({ path: childRel, reason });
+        if (results.length >= 300) break;
+      } else if (depth + 1 < 3) {
+        queue.push({ rel: childRel, depth: depth + 1 });
+      }
+    }
+  }
+  return results;
 }
 
 const MARKER_FILES = new Set([
@@ -106,4 +216,4 @@ function isMarkerFile(name) {
   return MARKER_FILES.has(l) || MARKER_EXTS.some(e => l.endsWith(e));
 }
 
-module.exports = { createSkipper, ALWAYS, AMBIGUOUS, isMarkerFile };
+module.exports = { createSkipper, explain, normalizeIndexing, ALWAYS, AMBIGUOUS, NEVER_KEEP, isMarkerFile };

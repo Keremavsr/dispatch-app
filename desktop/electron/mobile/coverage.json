@@ -65,6 +65,8 @@
     "files:watch": "desktop-only",
     "files:write": "desktop-only",
     "git:changes": "desktop-only",
+    "indexing:get": "desktop-only",
+    "indexing:set": "desktop-only",
     "info": "mobile",
     "local-ai:check": "desktop-only",
     "local-ai:choose-icon": "desktop-only",
