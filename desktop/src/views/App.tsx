@@ -64,12 +64,16 @@ const MAX_FILES = 20;
 /** Woodblock rail icons (public/rail), drawn for the Courier theme. */
 const RAIL_ART: Record<string, string> = { agent: "chat", tools: "extensions" };
 /** A tool's rail icon: its page's own favicon (favicon.svg, then .png, then .ico), the globe when it has none or is down. */
-function ToolRailIcon({ page }: { page: string }) {
+const WORD_ICONS: Record<string, React.ComponentType<React.SVGProps<SVGSVGElement>>> = { tool: WrenchScrewdriverIcon, wrench: WrenchScrewdriverIcon, cube: CubeIcon, code: CodeBracketIcon, beaker: BeakerIcon, phone: DevicePhoneMobileIcon, link: LinkIcon, folder: FolderIcon, search: MagnifyingGlassIcon, globe: GlobeAltIcon, grid: Squares2X2Icon };
+function ToolRailIcon({ page, icon }: { page: string; icon?: string }) {
   const [src, setSrc] = useState<string | null>(null);
+  const wordIcon = icon ? WORD_ICONS[icon.toLowerCase()] : undefined;
   useEffect(() => {
+    setSrc(null);
+    if (wordIcon) return;
     let alive = true, timer = 0;
     let urls: string[] = [];
-    try { const o = new URL(page).origin; urls = ["/favicon.svg", "/favicon.png", "/favicon.ico"].map(p => o + p); } catch {}
+    try { const o = new URL(page).origin; urls = [...(icon && /^https?:/i.test(icon) ? [icon] : []), ...["/favicon.svg", "/favicon.png", "/favicon.ico"].map(p => o + p)]; } catch {}
     // Loaded off screen first, so the rail never shows a broken image; a tool started later gets another try every 15 s.
     const tryAt = (i: number) => {
       if (!alive) return;
@@ -81,7 +85,8 @@ function ToolRailIcon({ page }: { page: string }) {
     };
     tryAt(0);
     return () => { alive = false; clearTimeout(timer); };
-  }, [page]);
+  }, [page, icon, wordIcon]);
+  if (wordIcon) { const W = wordIcon; return <W aria-hidden="true" />; }
   if (!src) return <GlobeAltIcon aria-hidden="true" />;
   return <img className="rail-tool-icon" src={src} alt="" aria-hidden="true" draggable={false} />;
 }
@@ -328,7 +333,7 @@ export function App() {
   const [dismissAgent, setDismissAgent] = useState<{ name: string; working: boolean } | null>(null);
   const [selected, setSelected] = useState("boss");
   const [view, setView] = useState("agent");
-  const toolPages = useCustomTools().items.filter(t => t.page);
+  const toolPages = useCustomTools().items.filter(t => t.pageUrl);
   const [overviewTab, setOverviewTab] = useState<"team" | "tasks" | "messages">("team");
   const [toolsTab, setToolsTab] = useState<"tools" | "plugins">("tools");
   const [brainTab, setBrainTab] = useState<"skills" | "memory">("skills");
@@ -1094,7 +1099,7 @@ export function App() {
           const item = <button type="button" key={id} className={"rail-item" + (active ? " active" : "")} aria-current={active ? "page" : undefined} aria-label={label} title={label} disabled={id === "agent" && agents.length === 0} onClick={() => go(id)}>{navIcons === "art" ? <img className="rail-art" src={`./rail/${RAIL_ART[id] || id}.png`} alt="" aria-hidden="true" draggable={false} /> : navIcons === "color" ? <img className="rail-color" src={`./nav-color/${id}.svg`} alt="" aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{short}</span>{id === "overview" && tasksNeedLook > 0 && <span className="rail-count" aria-label={`${tasksNeedLook} waiting or stalled`}>{tasksNeedLook}</span>}</button>;
           if (id !== "servers" || !toolPages.length) return item;
           // Custom tools with a page of their own (Extensions > Tools) get a tab right under Servers.
-          return <React.Fragment key={id}>{item}{toolPages.map(t => { const on = !showHome && view === "tool:" + t.id; return <button type="button" key={t.id} className={"rail-item" + (on ? " active" : "")} aria-current={on ? "page" : undefined} aria-label={t.name} title={t.name} onClick={() => go("tool:" + t.id)}><ToolRailIcon page={t.page!} /><span>{t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name}</span></button>; })}</React.Fragment>;
+          return <React.Fragment key={id}>{item}{toolPages.map(t => { const on = !showHome && view === "tool:" + t.id; return <button type="button" key={t.id} className={"rail-item" + (on ? " active" : "")} aria-current={on ? "page" : undefined} aria-label={t.name} title={t.name} onClick={() => go("tool:" + t.id)}><ToolRailIcon page={t.pageUrl!} icon={t.pageIcon} /><span>{t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name}</span></button>; })}</React.Fragment>;
         })}
         <RemoteRailButton />
         {(import.meta as any).env?.DEV &&<button type="button" className={"rail-item rail-dev" + (mock ? " active" : "")} aria-label={mock ? "Mock data is loaded (dev only)" : "Fill with mock data (dev only)"} title="Dev only: a mock workspace with agents, messages, memory, skills, schedules and outputs" onClick={async () => {

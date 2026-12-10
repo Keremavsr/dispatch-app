@@ -93,3 +93,146 @@ test('custom tools: the boss is told how to restart and read logs; log tail retu
   // The log is flushed on a timer; a write landing during cleanup must not fail the test (Windows: ENOTEMPTY/EBUSY).
   try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {}
 });
+
+// Auto-detection of a tool's own screen (GET /dispatch.json, else HTML at /).
+const reply = (body, type) => ({ ok: true, headers: { get: () => type }, text: async () => body, body: { cancel: async () => {} } });
+const withFetch = routes => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-ctools-')); const asked = []; const fetchImpl = async url => { asked.push(url); const r = routes[url]; if (!r) throw new Error('down'); return r; }; return { dir, asked, tools: create({ dir: () => dir, spawn: fakeSpawn([]), platform: 'linux', fetchImpl, retryMs: [] }) }; };
+
+test('detect: /dispatch.json gives the page and icon, cached apart from a manual page', async () => {
+  const { tools, dir } = withFetch({ 'http://127.0.0.1:3210/dispatch.json': reply(JSON.stringify({ name: 'Bridge', page: '/', icon: 'cube' }), 'application/json') });
+  const t = tools.save({ name: 'Bridge', note: 'API at http://127.0.0.1:3210' });
+  await tools.detect(t.id);
+  const x = tools.list()[0];
+  assert.equal(x.detectedPage, 'http://127.0.0.1:3210/'); assert.equal(x.pageUrl, 'http://127.0.0.1:3210/'); assert.equal(x.pageIcon, 'cube'); assert.equal(x.page, undefined);
+  tools.save({ ...x, hidden: true }); assert.equal(tools.list()[0].pageUrl, '', 'hidden: no button'); assert.equal(tools.list()[0].detectedPage, 'http://127.0.0.1:3210/', 'cache kept');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('detect: no manifest falls back to an HTML page at /', async () => {
+  const { tools, dir } = withFetch({ 'http://127.0.0.1:3300/': reply('<html>', 'text/html; charset=utf-8') });
+  const t = tools.save({ name: 'Web', command: 'node s.js --url http://localhost:3300' });
+  await tools.detect(t.id);
+  assert.equal(tools.list()[0].pageUrl, 'http://127.0.0.1:3300/');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('detect: JSON at / is not a page, and a non-local manifest page is rejected', async () => {
+  const a = withFetch({ 'http://127.0.0.1:3400/': reply('{}', 'application/json') });
+  await a.tools.detect(a.tools.save({ name: 'Api', note: 'http://127.0.0.1:3400' }).id); assert.equal(a.tools.list()[0].pageUrl, '');
+  const b = withFetch({ 'http://127.0.0.1:3500/dispatch.json': reply(JSON.stringify({ page: 'https://evil.example/x', icon: 'https://evil.example/i.svg' }), 'application/json'), 'http://127.0.0.1:3500/': reply('x', 'application/json') });
+  await b.tools.detect(b.tools.save({ name: 'Evil', note: 'http://127.0.0.1:3500' }).id); assert.equal(b.tools.list()[0].pageUrl, '');
+  const c = withFetch({ 'http://127.0.0.1:3600/dispatch.json': reply(JSON.stringify({ page: '/ui', icon: 'https://evil.example/i.svg' }), 'application/json') });
+  await c.tools.detect(c.tools.save({ name: 'Ok', note: 'http://127.0.0.1:3600' }).id); assert.equal(c.tools.list()[0].pageUrl, 'http://127.0.0.1:3600/ui'); assert.equal(c.tools.list()[0].pageIcon, '');
+  for (const x of [a, b, c]) fs.rmSync(x.dir, { recursive: true, force: true });
+  assert.throws(() => a.tools.save({ name: 'Bad', note: 'x', page: 'https://example.com' }), /local address/);
+});
+
+test('detect: a manual page wins and nothing is asked', async () => {
+  const { tools, dir, asked } = withFetch({ 'http://127.0.0.1:3210/dispatch.json': reply(JSON.stringify({ page: '/other' }), 'application/json') });
+  const t = tools.save({ name: 'Manual', note: 'http://127.0.0.1:3210', page: 'http://127.0.0.1:3999' });
+  assert.equal(await tools.detect(t.id), null); assert.equal(asked.length, 0);
+  assert.equal(tools.list()[0].pageUrl, 'http://127.0.0.1:3999');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('detect: stale cache is dropped when port changes on save or disappears on detect', async () => {
+  const { tools, dir } = withFetch({
+    'http://127.0.0.1:3210/dispatch.json': reply(JSON.stringify({ page: '/app', icon: 'cube' }), 'application/json'),
+  });
+  const t = tools.save({ name: 'Bridge', note: 'http://127.0.0.1:3210' });
+  await tools.detect(t.id);
+  assert.equal(tools.list()[0].detectedPage, 'http://127.0.0.1:3210/app');
+  assert.equal(tools.list()[0].detectedIcon, 'cube');
+  // Editing note with same port keeps cache
+  tools.save({ ...tools.list()[0], note: 'http://127.0.0.1:3210 (v2)' });
+  assert.equal(tools.list()[0].detectedPage, 'http://127.0.0.1:3210/app');
+  // Changing port drops cache immediately on save
+  tools.save({ ...tools.list()[0], note: 'http://127.0.0.1:3220' });
+  assert.equal(tools.list()[0].detectedPage, undefined);
+  assert.equal(tools.list()[0].detectedIcon, undefined);
+  // Seed cache again, then clear via detect() when no port is found
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-ctools-'));
+  const t2 = create({ dir: () => dir2, spawn: fakeSpawn([]), platform: 'linux', fetchImpl: async () => reply(JSON.stringify({ page: '/' }), 'application/json'), retryMs: [] });
+  const item = t2.save({ name: 'X', note: 'http://127.0.0.1:3210' });
+  await t2.detect(item.id);
+  assert.equal(t2.list()[0].detectedPage, 'http://127.0.0.1:3210/');
+  fs.writeFileSync(path.join(dir2, 'custom-tools.json'), JSON.stringify([{ ...t2.list()[0], note: 'no port' }]));
+  await t2.detect(item.id);
+  assert.equal(t2.list()[0].detectedPage, undefined);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir2, { recursive: true, force: true });
+});
+
+test('detect: manifest page/icon must match probed port and local host', async () => {
+  const wrongPort = withFetch({
+    'http://127.0.0.1:3500/dispatch.json': reply(JSON.stringify({ page: 'http://127.0.0.1:9999/ui', icon: 'http://127.0.0.1:9999/i.png' }), 'application/json'),
+    'http://127.0.0.1:3500/': reply('{}', 'application/json'),
+  });
+  await wrongPort.tools.detect(wrongPort.tools.save({ name: 'BadPort', note: 'http://127.0.0.1:3500' }).id);
+  assert.equal(wrongPort.tools.list()[0].pageUrl, '');
+
+  const wrongIconPort = withFetch({
+    'http://127.0.0.1:3501/dispatch.json': reply(JSON.stringify({ page: 'http://localhost:3501/ui', icon: 'http://localhost:8080/i.png' }), 'application/json'),
+  });
+  await wrongIconPort.tools.detect(wrongIconPort.tools.save({ name: 'LocalhostSamePort', note: 'http://127.0.0.1:3501' }).id);
+  assert.equal(wrongIconPort.tools.list()[0].pageUrl, 'http://localhost:3501/ui');
+  assert.equal(wrongIconPort.tools.list()[0].pageIcon, '');
+
+  fs.rmSync(wrongPort.dir, { recursive: true, force: true });
+  fs.rmSync(wrongIconPort.dir, { recursive: true, force: true });
+});
+
+test('detect: prefers command port over note, tries multiple ports, and falls back to localhost/::1', async () => {
+  // Command port (3301) is tried before note port (3302)
+  const cmdFirst = withFetch({
+    'http://127.0.0.1:3301/': reply('<html>', 'text/html'),
+    'http://127.0.0.1:3302/': reply('<html>', 'text/html'),
+  });
+  await cmdFirst.tools.detect(cmdFirst.tools.save({ name: 'CmdFirst', command: 'node s.js --port 3301', note: 'http://127.0.0.1:3302' }).id);
+  assert.equal(cmdFirst.tools.list()[0].pageUrl, 'http://127.0.0.1:3301/');
+
+  // First port down, second port answers
+  const multiPort = withFetch({
+    'http://127.0.0.1:3311/': reply('<html>', 'text/html'),
+  });
+  await multiPort.tools.detect(multiPort.tools.save({ name: 'Multi', command: 'node s.js --port 3310', note: 'http://127.0.0.1:3311' }).id);
+  assert.equal(multiPort.tools.list()[0].pageUrl, 'http://127.0.0.1:3311/');
+
+  // 127.0.0.1 refuses, localhost or [::1] answers
+  const ipv6 = withFetch({
+    'http://[::1]:3320/dispatch.json': reply(JSON.stringify({ page: '/v6' }), 'application/json'),
+  });
+  await ipv6.tools.detect(ipv6.tools.save({ name: 'V6', note: 'http://127.0.0.1:3320' }).id);
+  assert.equal(ipv6.tools.list()[0].pageUrl, 'http://[::1]:3320/v6');
+
+  for (const x of [cmdFirst, multiPort, ipv6]) fs.rmSync(x.dir, { recursive: true, force: true });
+});
+
+test('detect: continues slow retries while running and retries on save when running', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-ctools-'));
+  let attempts = 0;
+  const tools = create({
+    dir: () => dir,
+    spawn: fakeSpawn([]),
+    platform: 'linux',
+    retryMs: [5],
+    slowRetryMs: 10,
+    maxRetryMs: 500,
+    fetchImpl: async url => {
+      if (url.endsWith('/dispatch.json') && url.includes('127.0.0.1')) attempts++;
+      if (attempts >= 3 && url.startsWith('http://127.0.0.1:') && url.endsWith('/')) return reply('<html>', 'text/html');
+      throw new Error('booting');
+    },
+  });
+  const t = tools.save({ name: 'SlowBoot', command: 'node s.js --port 3399' });
+  tools.start(t.id);
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(tools.list()[0].pageUrl, 'http://127.0.0.1:3399/');
+  // Now edit while running (port change triggers detect with retry)
+  attempts = 0;
+  tools.save({ ...tools.list()[0], command: 'node s.js --port 3400' });
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(tools.list()[0].pageUrl, 'http://127.0.0.1:3400/');
+  tools.stopAll();
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {}
+});

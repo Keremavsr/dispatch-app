@@ -5,7 +5,7 @@ import { Dialog } from "../components/Dialog";
 import type { CustomTool } from "../lib/types";
 import { getLang } from "../lib/i18n";
 
-type Draft = { id?: string; name: string; command: string; cwd: string; note: string; page?: string; autostart: boolean; agents: boolean };
+type Draft = { id?: string; name: string; command: string; cwd: string; note: string; page?: string; hidden?: boolean; autostart: boolean; agents: boolean };
 const EMPTY: Draft = { name: "", command: "", cwd: "", note: "", page: "", autostart: false, agents: true };
 const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const clean = (e: unknown) => String(e).replace(/^Error:\s*(Error invoking remote method '[^']+':\s*)?(Error:\s*)?/, "");
@@ -47,7 +47,7 @@ export function CustomToolForm({ open, draft, setDraft, close, saved }: { open: 
             <span className="input-with-button"><input aria-label="Folder" value={draft.cwd} onChange={e => set({ cwd: e.target.value })} placeholder="The command's own folder" spellCheck={false} />
               <button type="button" className="icon-button lg" aria-label="Choose folder" title="Choose folder" onClick={() => void pickFolder()}><FolderIcon /></button></span>
           </label>
-          <label className="wide"><span className="lbl">Page <small>optional, a local web page of the tool; it gets its own tab in the rail</small></span>
+          <label className="wide"><span className="lbl">Page <small>optional, a local web page of the tool; it gets its own tab in the rail. Left empty, Dispatch finds it itself when the tool serves /dispatch.json or a page at /</small></span>
             <input aria-label="Page" value={draft.page || ""} onChange={e => set({ page: e.target.value })} placeholder="http://127.0.0.1:3220" spellCheck={false} />
           </label>
           <label className="wide">Note for the agents
@@ -57,6 +57,7 @@ export function CustomToolForm({ open, draft, setDraft, close, saved }: { open: 
         </div>
         <div className="custom-tool-checks">
           <label className="check"><input type="checkbox" checked={draft.autostart} disabled={!draft.command.trim()} onChange={e => set({ autostart: e.target.checked })} />Start with Dispatch</label>
+          <label className="check"><input type="checkbox" checked={!draft.hidden} onChange={e => set({ hidden: !e.target.checked })} />Show in the rail</label>
           <label className="check"><input type="checkbox" checked={draft.agents} onChange={e => set({ agents: e.target.checked })} />Tell agents about it</label>
         </div>
         <div className="local-provider-actions">
@@ -110,17 +111,17 @@ export function ToolPage({ tool }: { tool: CustomTool }) {
   const [n, setN] = useState(0);
   useEffect(() => {
     let alive = true;
-    const probe = () => fetch(tool.page!, { mode: "no-cors", cache: "no-store" }).then(() => alive && setUp(true), () => alive && setUp(false));
+    const probe = () => fetch(tool.pageUrl!, { mode: "no-cors", cache: "no-store" }).then(() => alive && setUp(true), () => alive && setUp(false));
     void probe(); const t = setInterval(() => { if (!up) void probe(); }, 3000);
     return () => { alive = false; clearInterval(t); };
-  }, [tool.page, up, n]);
+  }, [tool.pageUrl, up, n]);
   if (up === null) return <div className="tool-page" />;
   if (!up) return <div className="page"><div className="empty">
     <h2>{tool.name} is not running</h2>
-    <p>Its page at {tool.page} does not answer.{tool.command ? " Start the tool and the page opens here." : ""}</p>
+    <p>Its page at {tool.pageUrl} does not answer.{tool.command ? " Start the tool and the page opens here." : ""}</p>
     {tool.command && <Button className="primary" disabled={tool.running} onClick={() => { void window.army.customTools.start(tool.id).then(() => setN(x => x + 1)); }}>{tool.running ? "Starting…" : `Start ${tool.name}`}</Button>}
   </div></div>;
   // The page gets Dispatch's interface language so it can follow it (?lang=en|tr).
-  const src = (() => { try { const u = new URL(tool.page!); u.searchParams.set("lang", getLang()); return u.toString(); } catch { return tool.page; } })();
+  const src = (() => { try { const u = new URL(tool.pageUrl!); u.searchParams.set("lang", getLang()); return u.toString(); } catch { return tool.pageUrl; } })();
   return <iframe className="tool-page" title={tool.name} src={src} key={n} allow="clipboard-read; clipboard-write; fullscreen; autoplay" />;
 }
