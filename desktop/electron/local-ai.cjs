@@ -91,6 +91,16 @@ async function redetect() {
 const viaCodex = item => !!item && item.api === 'responses';
 const PROVIDER_ENV = 'DISPATCH_PROVIDER_KEY';
 const HOSTED_CONTEXT = 1000000;
+// A router model ("auto") answers with whichever model the server picks, and /models gives it the smallest window
+// (EVREN: 32K). Codex then compacted after every tool call (the Dispatch prompt and tools alone fill most of 32K), the
+// turn never ended and the chat showed only "thinking". The server took 35K requests on "auto", so the window is the
+// largest of that server's other models.
+const ROUTER = /^(auto|router|default|best)$/i;
+function routerWindow(value) {
+  if (!ROUTER.test(String(value.model || '')) || isLocal(value.baseURL)) return 0;
+  const others = raw().filter(item => item.baseURL === value.baseURL && !ROUTER.test(item.model) && item.context);
+  return others.length ? Math.max(value.context || 0, ...others.map(item => item.context)) : Math.max(value.context || 0, HOSTED_CONTEXT);
+}
 function codexArgs(value) {
   const id = 'dispatch_' + (String(value.name || 'custom').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'custom');
   const q = JSON.stringify, p = `model_providers.${id}`;
@@ -102,7 +112,7 @@ function codexArgs(value) {
   const args = ['-c', 'features.apps=false', '-c', `${p}.name=${q(value.name || 'Custom AI')}`, '-c', `${p}.base_url=${q(value.baseURL)}`, '-c', `${p}.env_key=${q(PROVIDER_ENV)}`, '-c', `${p}.wire_api="responses"`, '-c', `${p}.request_max_retries=10`, '-c', `${p}.stream_max_retries=10`, '-c', `model_provider=${q(id)}`, '-m', value.model];
   // Codex knows no window for a model it has no metadata for and falls back to ~258K. Give it the real one (from the
   // server's /models or set by the user); a hosted model nobody told us about gets 1M.
-  const window = value.context || (isLocal(value.baseURL) ? 0 : HOSTED_CONTEXT);
+  const window = routerWindow(value) || value.context || (isLocal(value.baseURL) ? 0 : HOSTED_CONTEXT);
   if (window) args.push('-c', `model_context_window=${window}`);
   return args;
 }
@@ -147,7 +157,7 @@ async function ready(model) {
   return { state: 'up', ...at };
 }
 // OpenCode config for one provider. The key goes in the agent's own environment only (OPENCODE_CONFIG_CONTENT).
-const contextOf = model => { const v = read(model); return v ? v.context || (isLocal(v.baseURL) ? 16384 : HOSTED_CONTEXT) : null; };
+const contextOf = model => { const v = read(model); return v ? routerWindow(v) || v.context || (isLocal(v.baseURL) ? 16384 : HOSTED_CONTEXT) : null; };
 function envConfig(value, key = apiKey(value.model)) {
   const local = isLocal(value.baseURL);
   const limit = { context: value.context || (local ? 16384 : HOSTED_CONTEXT), output: value.output || (local ? 4096 : 16384) };

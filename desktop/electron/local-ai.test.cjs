@@ -82,3 +82,18 @@ test('probeResponses, detectApi, and redetect against stub HTTP server', async (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a router model ("auto") gets the largest window of its server, not the small one /models reports', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-router-')); const prev = process.env.DISPATCH_HOME; process.env.DISPATCH_HOME = home;
+  try {
+    fs.mkdirSync(path.join(home, '.dispatch'));
+    fs.writeFileSync(path.join(home, '.dispatch', 'local-ai.json'), JSON.stringify([
+      { baseURL: 'https://example.test/v1', model: 'auto', name: 'Evren', context: 32768 },
+      { baseURL: 'https://example.test/v1', model: 'big', name: 'Evren', context: 262144 },
+    ]));
+    const l = require('./local-ai.cjs');
+    assert.ok(l.codexArgs({ name: 'Evren', baseURL: 'https://example.test/v1', model: 'auto', context: 32768 }).includes('model_context_window=262144'));
+    assert.ok(l.codexArgs({ name: 'Evren', baseURL: 'https://example.test/v1', model: 'small', context: 32768 }).includes('model_context_window=32768'));
+  } finally { if (prev === undefined) delete process.env.DISPATCH_HOME; else process.env.DISPATCH_HOME = prev; fs.rmSync(home, { recursive: true, force: true }); }
+});

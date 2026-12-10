@@ -34,10 +34,14 @@ export type Output = { key: string; kind: "file" | "model" | "download" | "job";
 const bytes = (n = 0) => n > 1e9 ? (n / 1e9).toFixed(2) + " GB" : n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : n > 1e3 ? Math.round(n / 1e3) + " KB" : n + " B";
 const base = (f = "") => f.split(/[\\/]/).pop() || f;
 const IMG = /\.(png|jpe?g|webp|gif)$/i;
+// The page loads and decodes the image itself (dispatch-media://, same roots as chat media). The old outputs:preview
+// decoded every full image on the main process at startup, so the window could not be dragged for a moment.
 function Thumb({ file }: { file: string }) {
-  const [src, setSrc] = useState("");
-  React.useEffect(() => { let on = true; if (IMG.test(file)) (window as any).army.outputs?.preview(file).then((v: string | null) => { if (on && v) setSrc(v); }).catch(() => {}); return () => { on = false; }; }, [file]);
-  return src ? <img className="out-thumb" src={src} alt="" /> : <span className="out-thumb out-ext">{(file.split(".").pop() || "").slice(0, 4)}</span>;
+  const [failed, setFailed] = useState(false);
+  React.useEffect(() => setFailed(false), [file]);
+  return IMG.test(file) && !failed
+    ? <img className="out-thumb" src={`dispatch-media://local?path=${encodeURIComponent(file)}`} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+    : <span className="out-thumb out-ext">{(file.split(".").pop() || "").slice(0, 4)}</span>;
 }
 // Live progress and preview frames of running ComfyUI jobs (main process listens to ComfyUI; see electron/comfy-live.cjs).
 type Live = { value?: number; max?: number; preview?: string; done?: boolean };
