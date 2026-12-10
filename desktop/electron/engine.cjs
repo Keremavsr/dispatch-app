@@ -792,7 +792,8 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       // The reply the agent wrote in its terminal is the chat message, formatting intact. The boss always talks to
       // the user; another agent does when the user was the one who wrote to it.
       // NO_REPLY: the boss had nothing new for the user (a turn started by an agent's ping or a background event).
-      const quiet = name === 'boss' && /^\s*NO_REPLY\s*\.?\s*$/.test(e.final || '');
+      const noReply = /^\s*NO_REPLY\s*\.?\s*$/.test(e.final || '');
+      const quiet = name === 'boss' && noReply;
       const forYou = !quiet && (name === 'boss' || ['you', 'user'].includes(agent.lastFrom));
       // A system notification when the boss finishes a turn (Settings > Notify when the boss finishes).
       if (name === 'boss' && !quiet && !e.interrupted && readUi().notifyBossDone !== false) try { host.bossDone?.(e.final || agent.lastText || ''); } catch {}
@@ -801,7 +802,9 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       // turn without doing it (or the send fails). Codex does this a lot. The final reply is in the transcript: pass it
       // on to whoever is waiting, if nothing came. Codex marks every turn end (task_complete), even one with no text.
       const shown = direct && e.final && forYou;
-      if (!shown && agent.owes && (e.final || cli === 'codex')) {
+      // A turn that ends in NO_REPLY has nothing to pass on: forwarding it made two agents send NO_REPLY back and forth.
+      if (noReply) agent.owes = null;
+      else if (!shown && agent.owes && (e.final || cli === 'codex')) {
         const owes = agent.owes, final = e.final || `${name} ended its turn without a reply or a report.`;
         setTimeout(() => {
           // Went on working (it was only waiting on a command): that text was not the end; the real one comes later.
