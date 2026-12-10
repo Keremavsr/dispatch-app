@@ -44,7 +44,7 @@ export function effortsFor(provider: string, model: string, list: string[]) {
   if (provider === "codex" && /mini|nano|luna|auto-review/.test(m)) return list.filter(x => x !== "xhigh");
   if (provider === "antigravity") {
     // Antigravity puts the level in the model id (…-high, …-low); a separate effort would fight it.
-    if (/-(low|medium|high|xhigh)$/.test(m)) return [];
+    return [];
   }
   return list;
 }
@@ -117,6 +117,7 @@ export function ModelPicker({ value, onChange, providers: entries, models, effor
   }, [models, browse, query, groupById]);
   const effortList = effortsFor(value.provider, value.model, efforts[value.provider] || []);
   const effortIndex = value.effort ? effortList.indexOf(value.effort) + 1 : 0;
+  const shownEffort = value.effort && effortList.length > 0 ? value.effort : "";
   const allPerms = permissions?.[value.provider] || [];
   const permList = SHOWN[value.provider] ? allPerms.filter(x => SHOWN[value.provider].includes(x) || x === value.permission) : allPerms;
   const permLabel = (x: string) => PERMISSION_LABEL[value.provider]?.[x] || x;
@@ -145,12 +146,12 @@ export function ModelPicker({ value, onChange, providers: entries, models, effor
 
   return (
     <div className={"mp" + (inline ? " inline" : "")} ref={wrap}>
-      {!inline && <button type="button" className={"mp-trigger" + (open && !closing ? " open" : "")} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${name(value.provider)}, ${value.model || "default"}${value.effort ? `, effort ${value.effort}` : ""}`} onClick={toggle}>
+      {!inline && <button type="button" className={"mp-trigger" + (open && !closing ? " open" : "")} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${name(value.provider)}, ${value.model || "default"}${shownEffort ? `, effort ${shownEffort}` : ""}`} onClick={toggle}>
         <ProviderIcon className="mp-icon" provider={value.provider} model={value.model} alt="" />
         <span className="mp-text"><b>{name(value.provider)}</b><small>{value.model || "default"}</small></span>
         {fast && value.provider === "codex" && <span className="mp-tag fast">{speed === "ultra" ? "Ultrafast" : "Fast"}</span>}
         {value.permission && <span className={"mp-tag" + (RISKY.has(value.permission) ? " risky" : "")}>{permLabel(value.permission)}</span>}
-        {value.effort && <span className="mp-tag">{EFFORT_LABEL[value.effort] || value.effort}</span>}
+        {shownEffort && <span className="mp-tag">{EFFORT_LABEL[shownEffort] || shownEffort}</span>}
         <ChevronDownIcon className="mp-chev" aria-hidden="true" />
       </button>}
       {open && <div className={"mp-pop" + (closing ? " out" : "")} style={inline ? undefined : place} role={inline ? "group" : "dialog"} aria-label={`Choose ${label.toLowerCase()}`}>

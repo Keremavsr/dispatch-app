@@ -454,3 +454,5 @@
 :root[data-theme="courier"] .side-section, :root[data-theme="courier"] .side-files { transition: flex-grow 280ms var(--ease-out), min-height 280ms var(--ease-out), padding 280ms var(--ease-out); }
 :root[data-theme="courier"] .live { white-space: nowrap; flex: none; }
 :root[data-theme="courier"] button.recipient { padding-right: 30px; }
+:root[data-theme="courier"] .tabs.switch-tabs { background: var(--bg); }
+:root[data-theme="courier"] .switch-tabs .tab-indicator { width: calc(50% - 3px); }

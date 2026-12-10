@@ -31,7 +31,6 @@ const PROVIDERS = [
 // Reasoning effort levels each CLI accepts at launch. OpenCode and Gemini CLI have no such flag.
 const EFFORTS = {
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
-  antigravity: ['low', 'medium', 'high', 'xhigh', 'max'],
   codex: ['minimal', 'low', 'medium', 'high', 'xhigh'],
   qoder: ['low', 'medium', 'high'],
   // copilot --reasoning-effort: none, minimal, low, medium, high, xhigh, max ("supported levels depend on the model").

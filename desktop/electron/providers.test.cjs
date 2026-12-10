@@ -110,3 +110,8 @@ test('GitHub Copilot: verified commands, effort and modes, and sign-in from toke
   assert.equal(auth({ ...clean, GITHUB_TOKEN: 'ghp_classic' }).auth, 'error');
   assert.equal(allModels().copilot[0], 'default');
 });
+
+test('Antigravity has no separate effort setting (effort is part of the model id)', () => {
+  const { EFFORTS } = require('./providers.cjs');
+  assert.equal(EFFORTS.antigravity, undefined);
+});

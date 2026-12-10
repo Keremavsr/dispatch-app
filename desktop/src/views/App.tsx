@@ -308,6 +308,8 @@ export function App() {
   const [enlistedBy, setEnlistedBy] = useState<Record<string, string>>({});
   const [chatList, setChatList] = useState<any[]>([]);
   const [activeChat, setActiveChat] = useState<string | null>(null);
+  // Bumped when an agent restarts (Switch boss opens a new chat): the active chat id must be read again, or new messages are filtered out.
+  const [chatNonce, setChatNonce] = useState(0);
   const [archive, setArchive] = useState<any>(null);
   const [thread, setThread] = useState("all");
   const [agentTemplates, setAgentTemplates] = useState<Record<string, any>>({});
@@ -701,10 +703,10 @@ export function App() {
     // "Needs you" can miss a clearing event (agent removed, tab switched): check it against the engine now and then.
     const attentionSync = window.setInterval(() => { window.army.attention.list().then(list => setAttention(v => JSON.stringify(v) === JSON.stringify(list) ? v : list)).catch(() => {}); }, 5000);
     const offEnlist = window.army.on("enlisted", a => { setAgents(v => v.includes(a.name) ? v : [...v, a.name]); setAgentTemplates(v => ({ ...v, [a.name]: a.template })); setEnlistedBy(v => ({ ...v, [a.name]: a.enlistedBy })); });
-    const offAction = window.army.on("agent-action", ({ name, action }) => { if (action === "dismiss") setAgents(v => v.filter(a => a !== name)); else setStopped(v => ({ ...v, [name]: action === "stop" })); });
+    const offAction = window.army.on("agent-action", ({ name, action }) => { if (action === "restart") setChatNonce(v => v + 1); if (action === "dismiss") setAgents(v => v.filter(a => a !== name)); else setStopped(v => ({ ...v, [name]: action === "stop" })); });
     return () => { off(); offEnlist(); offAction(); offSendError(); offAttention(); offQuestion(); window.clearInterval(attentionSync); };
   }, []);
-  useEffect(() => { if (agents.includes(selected)) window.army.chats.list(selected).then(list => { setChatList(list); setArchive(null); setActiveChat(list.find(c => c.active)?.id || null); }); }, [selected, agents]);
+  useEffect(() => { if (agents.includes(selected)) window.army.chats.list(selected).then(list => { setChatList(list); setArchive(null); setActiveChat(list.find(c => c.active)?.id || null); }); }, [selected, agents, chatNonce]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!modKey(e)) return;
@@ -1373,6 +1375,18 @@ export function App() {
         const curProv = agentTemplates.boss?.provider || "claude";
         const supportsAccounts = ["claude", "codex"].includes(curProv);
         const otherProviders = ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"].filter(p => p !== curProv);
+        const onRadioKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'));
+          const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+          if (idx === -1 || !items.length) return;
+          e.preventDefault();
+          const next = (e.key === "ArrowDown" || e.key === "ArrowRight")
+            ? items[(idx + 1) % items.length]
+            : items[(idx - 1 + items.length) % items.length];
+          next.focus();
+          next.click();
+        };
         return (
           <Dialog
             title="Switch boss"
@@ -1407,66 +1421,84 @@ export function App() {
               </Button>
             </>}
           >
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="switch-body">
               {supportsAccounts && (
-                <div style={{ display: "flex", gap: 6 }}>
-                  <Button
-                    className={switchMode === "account" ? "primary" : "secondary"}
+                <div className="tabs switch-tabs" role="tablist" aria-label="Switch mode" data-active={switchMode}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={switchMode === "account"}
+                    className="tab"
+                    disabled={switchBusy}
                     onClick={() => setSwitchMode("account")}
                   >
                     Switch {curProv} account
-                  </Button>
-                  <Button
-                    className={switchMode === "provider" ? "primary" : "secondary"}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={switchMode === "provider"}
+                    className="tab"
+                    disabled={switchBusy}
                     onClick={() => setSwitchMode("provider")}
                   >
                     Switch provider
-                  </Button>
+                  </button>
+                  <span className="tab-indicator" aria-hidden="true" />
                 </div>
               )}
               {switchMode === "account" && supportsAccounts ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 260, overflowY: "auto" }}>
+                <div className="switch-list" role="radiogroup" aria-label={`${labels[curProv] || curProv} account`} onKeyDown={onRadioKeyDown}>
                   {bossAccounts.map(acc => {
                     const picked = switchAccountId === acc.id;
                     return (
                       <button
                         type="button"
+                        role="radio"
+                        aria-checked={picked}
                         key={acc.id}
+                        disabled={switchBusy}
+                        className={"list-row switch-row" + (picked ? " selected" : "")}
                         onClick={() => setSwitchAccountId(acc.id)}
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 2,
-                          textAlign: "left",
-                          padding: "7px 10px",
-                          borderRadius: 8,
-                          border: picked ? "1px solid var(--accent)" : "1px solid var(--line)",
-                          background: picked ? "var(--surface-2)" : "transparent",
-                          color: "inherit",
-                          cursor: "pointer",
-                        }}
                       >
-                        <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <b>{acc.label}</b>
-                          {acc.active && <span className="tag">Current</span>}
+                        <span className="row-text">
+                          <span className="switch-row-title">
+                            <b>{acc.label}</b>
+                            {acc.active && <span className="tag">Current</span>}
+                          </span>
+                          {(acc.email || acc.plan) && (
+                            <small>{[acc.email, acc.plan].filter(Boolean).join(" · ")}</small>
+                          )}
                         </span>
-                        {(acc.email || acc.plan) && (
-                          <small style={{ color: "var(--muted)" }}>{[acc.email, acc.plan].filter(Boolean).join(" · ")}</small>
-                        )}
                       </button>
                     );
                   })}
                   {bossAccounts.length <= 1 && (
-                    <small style={{ color: "var(--muted)" }}>Add more {curProv} accounts in Providers to switch between them here.</small>
+                    <p className="empty-line">Add more {curProv} accounts in Providers to switch between them here.</p>
                   )}
                 </div>
               ) : (
-                <label className="field">
-                  New provider
-                  <select value={switchProvider} onChange={e => setSwitchProvider(e.target.value)}>
-                    {otherProviders.map(p => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                </label>
+                <div className="switch-list" role="radiogroup" aria-label="New provider" onKeyDown={onRadioKeyDown}>
+                  {otherProviders.map(p => {
+                    const picked = switchProvider === p;
+                    return (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={picked}
+                        key={p}
+                        disabled={switchBusy}
+                        className={"list-row switch-row" + (picked ? " selected" : "")}
+                        onClick={() => setSwitchProvider(p)}
+                      >
+                        <ProviderIcon className="row-icon" provider={p} alt="" />
+                        <span className="row-text">
+                          <b>{labels[p] || p}</b>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </Dialog>
