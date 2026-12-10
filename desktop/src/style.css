@@ -199,8 +199,8 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(-
 .search-trigger { background: var(--bg); color: var(--text-3); width: 220px; justify-content: flex-start; font-weight: 400; }
 .search-trigger span { flex: 1; text-align: left; }
 
-.rail-dev { margin-top: auto; color: var(--status-waiting); }
-.rail { grid-area: rail; display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; border-right: var(--border); background: var(--surface); overflow-y: auto; }
+.rail-dev { color: var(--status-waiting); }
+.rail { grid-area: rail; display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; border-right: var(--border); background: var(--surface); overflow: hidden; }
 .rail-item {
   display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0 6px; border: 0; border-radius: var(--radius);
   background: transparent; color: var(--text-3); font-size: 10.5px; cursor: pointer;
@@ -212,7 +212,7 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(-
 .rail-item:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .rail-item.active { color: var(--text-on-primary); background: var(--primary); }
 .rail-item:disabled { opacity: 0.35; cursor: default; }
-.rail-item:nth-child(2) { margin-bottom: 8px; }
+.rail-main > .rail-item:nth-child(2) { margin-bottom: 8px; }
 
 main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .view[hidden] { display: none; }
@@ -1295,7 +1295,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--focus); outline-of
 @media (max-width: 1100px) { .share-section { grid-template-columns: 1fr; gap: 12px; } .share-tools { margin-top: 6px; justify-content: flex-start; } .share-fields { grid-template-columns: 1fr; } }
 
 /* ── Remote mode (views/Remote.tsx) ── */
-.rail-item.rail-remote { color: var(--focus); margin-top: auto; }
+.rail-item.rail-remote { color: var(--focus); }
 .bar-grow { flex: 1; }
 .site-link { flex: none; color: var(--text-3); font: inherit; font-size: var(--text-xs); padding: 4px 6px; border-radius: 6px; text-decoration: none; white-space: nowrap; }
 .site-link:hover { color: var(--text-2); background: var(--hover); }
@@ -1968,3 +1968,34 @@ button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
 .switch-row { padding: 8px 10px; }
 .switch-row:disabled { opacity: 0.55; cursor: default; }
 .switch-row-title { display: flex; align-items: center; gap: 6px; }
+
+/* Rail layout: fixed views, a divider, the tools in a scroll area of their own (with Discord-style folders), a divider, Settings pinned at the bottom. */
+.rail-main, .rail-bottom { display: flex; flex-direction: column; gap: 2px; flex: none; }
+/* A short window: the fixed views scroll too, so Settings never leaves the screen. */
+.rail-main { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.rail-main::-webkit-scrollbar { display: none; }
+.rail-tools { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-height: 64px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; border-radius: var(--radius); transition: background var(--dur) var(--ease-out); }
+.rail-tools::-webkit-scrollbar { display: none; }
+.rail-tools.drop-loose { background: var(--hover); }
+.rail-divider { flex: none; width: 56%; height: 1px; margin: 6px auto; border: 0; border-radius: 1px; background: var(--line-strong); }
+.rail-tool { animation: rail-in var(--dur) var(--ease-out); }
+.rail-tool[draggable="true"] { -webkit-user-drag: element; }
+.rail-tool.dragging { opacity: .4; transform: scale(.92); }
+.rail-item.drop-target { box-shadow: inset 0 0 0 1.5px var(--text-2); background: var(--hover); transform: scale(1.06); }
+.rail-item { transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+.rail-item:active:not(:disabled) { transform: scale(.94); }
+@keyframes rail-in { from { opacity: 0; transform: translateY(-4px) scale(.96); } to { opacity: 1; transform: none; } }
+.rail-folder { display: flex; flex-direction: column; flex: none; border-radius: calc(var(--radius) + 2px); transition: background var(--dur) var(--ease-out); animation: rail-in var(--dur) var(--ease-out); }
+.rail-folder.open { background: var(--hover); }
+.rail-folder.has-active > .rail-folder-head { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.rail-folder-icon { position: relative; display: grid; place-items: center; width: 22px; height: 22px; }
+.rail-folder-icon > svg.rail-folder-open-icon { position: absolute; width: 18px; height: 18px; opacity: 0; transform: scale(.6); transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+.rail-folder-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 22px; height: 22px; padding: 1px; border-radius: 6px; background: var(--raised, var(--hover)); transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }
+.rail-folder-grid > span { display: grid; place-items: center; overflow: hidden; }
+.rail-folder-grid svg, .rail-folder-grid img { width: 9px !important; height: 9px !important; border-radius: 2px; }
+.rail-folder.open .rail-folder-grid { opacity: 0; transform: scale(.6); }
+.rail-folder.open .rail-folder-icon > svg.rail-folder-open-icon { opacity: 1; transform: none; }
+.rail-folder-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur) var(--ease-out); }
+.rail-folder.open > .rail-folder-body { grid-template-rows: 1fr; }
+.rail-folder-inner { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden; opacity: 0; transition: opacity var(--dur) var(--ease-out); }
+.rail-folder.open .rail-folder-inner { opacity: 1; padding-bottom: 2px; }

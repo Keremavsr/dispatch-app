@@ -59,6 +59,7 @@ import type { AgentContext, AgentQuestion, Message } from "../lib/types";
 import { QuestionCard } from "../components/QuestionCard";
 import { ContextRing } from "../components/ContextRing";
 import { ImageStrip, type StripImage } from "../components/ImageStrip";
+import { RailTools } from "../components/RailTools";
 
 type Timed = Message & { time?: number };
 const MAX_FILES = 20;
@@ -1099,14 +1100,19 @@ export function App() {
         <Button className="search-trigger" onClick={() => setSearch(true)}><MagnifyingGlassIcon aria-hidden="true" /><span>Search</span><kbd>{MOD} K</kbd></Button>
       </header>
       <nav className="rail" aria-label="Views">
-        {NAV.map(([id, short, label, Icon]) => {
+        {(() => {
+          const navItem = ([id, short, label, Icon]: typeof NAV[number]) => {
           const active = id === "home" ? showHome : !showHome && view === id;
-          const item = <button type="button" key={id} className={"rail-item" + (active ? " active" : "")} aria-current={active ? "page" : undefined} aria-label={label} title={label} disabled={id === "agent" && agents.length === 0} onClick={() => go(id)}>{navIcons === "art" ? <img className="rail-art" src={`./rail/${RAIL_ART[id] || id}.png`} alt="" aria-hidden="true" draggable={false} /> : navIcons === "color" ? <img className="rail-color" src={`./nav-color/${id}.svg`} alt="" aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{short}</span>{id === "overview" && tasksNeedLook > 0 && <span className="rail-count" aria-label={`${tasksNeedLook} waiting or stalled`}>{tasksNeedLook}</span>}</button>;
-          if (id !== "servers" || !toolPages.length) return item;
-          // Custom tools with a page of their own (Extensions > Tools) get a tab right under Servers.
-          return <React.Fragment key={id}>{item}{toolPages.map(t => { const on = !showHome && view === "tool:" + t.id; return <button type="button" key={t.id} className={"rail-item" + (on ? " active" : "")} aria-current={on ? "page" : undefined} aria-label={t.name} title={t.name} onClick={() => go("tool:" + t.id)}><ToolRailIcon id={t.id} page={t.pageUrl!} icon={t.pageIcon} cached={t.iconData} /><span>{t.name.length > 9 ? t.name.slice(0, 8) + "…" : t.name}</span></button>; })}</React.Fragment>;
-        })}
-        <RemoteRailButton />
+          return <button type="button" key={id} className={"rail-item" + (active ? " active" : "")} aria-current={active ? "page" : undefined} aria-label={label} title={label} disabled={id === "agent" && agents.length === 0} onClick={() => go(id)}>{navIcons === "art" ? <img className="rail-art" src={`./rail/${RAIL_ART[id] || id}.png`} alt="" aria-hidden="true" draggable={false} /> : navIcons === "color" ? <img className="rail-color" src={`./nav-color/${id}.svg`} alt="" aria-hidden="true" /> : <Icon aria-hidden="true" />}<span>{short}</span>{id === "overview" && tasksNeedLook > 0 && <span className="rail-count" aria-label={`${tasksNeedLook} waiting or stalled`}>{tasksNeedLook}</span>}</button>;
+          };
+          // Fixed views on top, then the tools in a scroll area of their own (folders like Discord), Settings pinned at the bottom.
+          return <>
+            <div className="rail-main">{NAV.filter(n => n[0] !== "settings").map(navItem)}</div>
+            {toolPages.length > 0 && <hr className="rail-divider" />}
+            {toolPages.length > 0 ? <RailTools tools={toolPages} current={showHome ? "" : view} go={go} icon={t => <ToolRailIcon id={t.id} page={t.pageUrl!} icon={t.pageIcon} cached={t.iconData} />} /> : <div className="rail-tools" />}
+            <hr className="rail-divider" />
+            <div className="rail-bottom">
+              <RemoteRailButton />
         {(import.meta as any).env?.DEV &&<button type="button" className={"rail-item rail-dev" + (mock ? " active" : "")} aria-label={mock ? "Mock data is loaded (dev only)" : "Fill with mock data (dev only)"} title="Dev only: a mock workspace with agents, messages, memory, skills, schedules and outputs" onClick={async () => {
           const choice = mock
             ? await ask.choose("Mock data is loaded", { description: "Unload goes back to the workspace you had open and deletes the mock folder. Reload starts the mock over with fresh data.", options: [{ id: "reload", label: "Reload mock" }, { id: "unload", label: "Unload mock", primary: true }] })
@@ -1114,6 +1120,10 @@ export function App() {
           if (!choice) return;
           try { await (choice === "unload" ? (window as any).army.devUnmock() : (window as any).army.devMock()); window.location.reload(); } catch (e) { setError(String(e)); }
         }}><BeakerIcon aria-hidden="true" /><span>{mock ? "Mock on" : "Mock"}</span></button>}
+              {NAV.filter(n => n[0] === "settings").map(navItem)}
+            </div>
+          </>;
+        })()}
       </nav>
       <ServerApprovals />
       <RailServers open={id => { setServerFocus({ id, n: Date.now() }); setView("servers"); }} />
