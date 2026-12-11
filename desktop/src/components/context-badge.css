@@ -7,7 +7,8 @@
   background: #c9c9c9; border: 1.25px solid var(--ctx-ink); color: var(--ctx-ink);
   vertical-align: baseline; cursor: help; user-select: none; transition: transform .15s ease;
 }
-.ctx-badge svg { display: block; width: 8px; height: 8px; fill: currentColor; }
+/* Strong enough to beat list rules that size every svg in a row (.mp-model svg is 14px). */
+.ctx-badge > svg.ctx-mark { display: block; width: 8px; height: 8px; min-width: 0; margin: 0; padding: 0; flex: none; fill: currentColor; stroke: none; }
 .ctx-badge.yellow { --ctx-ink: #c99000; }
 .ctx-badge:focus-visible { transform: scale(1.15); outline: none; }
 .ctx-tip {

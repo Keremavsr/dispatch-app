@@ -4,12 +4,12 @@ import "./context-badge.css";
 
 /**
  * A warning next to a model name when its context window is too small for agent work.
- * The Dispatch prompt, tools and app names alone take about 25K tokens, so a 32K model compacts after almost every
- * step and a 64K one after a few. Red: too small for agents. Yellow: works, but long chats compact often.
+ * The Dispatch prompt, tools and app names alone take about 25K tokens and long agent chats grow fast, so below 128K
+ * a model compacts after a few steps (red). Up to ~256K it works but compacts on long chats and as the boss (yellow).
  * Only custom models (Providers, Custom AI) are checked: Claude, Codex and Antigravity models all have large windows.
  */
 type Info = { context: number; local: boolean };
-const RED = 64 * 1024, YELLOW = 128 * 1024;
+const RED = 128 * 1024, YELLOW = 300 * 1000;
 let cache: Record<string, Info> | null = null;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -45,8 +45,8 @@ export function contextWarning(provider: string, model: string, table: Record<st
 export function warningFor(size: number, guessed = false): { level: "red" | "yellow"; text: string } | null {
   if (!size) return null;
   const lead = guessed ? `Context window not read yet (the server was off); agents get ${k(size)}.` : `${k(size)} context window.`;
-  if (size < RED) return { level: "red", text: `${lead} Too small for agents: the Dispatch prompt and tools alone take about 25K, so it compacts after almost every step. Fine for Ask aside and short questions.` };
-  if (size < YELLOW) return { level: "yellow", text: `${lead} Works for short tasks; long chats and the boss compact often. 200K or more is comfortable.` };
+  if (size < RED) return { level: "red", text: `${lead} Too small for agents: the Dispatch prompt and tools alone take about 25K, so it compacts after a few steps. Fine for Ask aside and short questions.` };
+  if (size < YELLOW) return { level: "yellow", text: `${lead} Fine for most tasks, but long chats and the boss compact now and then, losing older detail. 500K or more is comfortable.` };
   return null;
 }
 
@@ -71,7 +71,7 @@ export function ContextBadge({ provider = "", model = "", context, className = "
     <span ref={ref} className={`ctx-badge ${warn.level} ${className}`} role="img" aria-label={warn.text} tabIndex={0}
       onFocus={show} onBlur={() => setTip(null)} onClick={e => e.stopPropagation()}>
       {/* Drawn, not a font glyph: a "!" sits off centre differently in every font. */}
-      <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="4.1" y="1.9" width="1.8" height="4.1" rx=".9" /><circle cx="5" cy="7.7" r=".95" /></svg>
+      <svg className="ctx-mark" width="8" height="8" viewBox="0 0 10 10" aria-hidden="true"><rect x="4.1" y="1.9" width="1.8" height="4.1" rx=".9" /><circle cx="5" cy="7.7" r=".95" /></svg>
     </span>
     {tip && createPortal(<div className={`ctx-tip ${warn.level}` + (tip.up ? " up" : "")} role="tooltip" style={{ left: tip.x, top: tip.y }}>{warn.text}</div>, document.body)}
   </>;
