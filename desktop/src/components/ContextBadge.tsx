@@ -56,13 +56,23 @@ export function ContextBadge({ provider = "", model = "", context, className = "
   const [tip, setTip] = useState<{ x: number; y: number; up: boolean } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => subscribe(() => tick(x => x + 1)), []);
+  // The model name next to it shows the note too, not only the mark itself.
+  useEffect(() => {
+    const host = ref.current?.parentElement; if (!host) return;
+    const on = () => show(), off = () => setTip(null);
+    host.addEventListener("mouseenter", on); host.addEventListener("mouseleave", off);
+    return () => { host.removeEventListener("mouseenter", on); host.removeEventListener("mouseleave", off); };
+  });
   const warn = context !== undefined ? warningFor(context) : contextWarning(provider, model);
   if (!warn) return null;
   // The note floats over everything (fixed, in a portal): lists and pickers that scroll would clip it otherwise.
   const show = () => { const r = ref.current?.getBoundingClientRect(); if (r) setTip({ x: Math.min(Math.max(r.left + r.width / 2, 150), window.innerWidth - 150), y: r.top > 120 ? r.top - 8 : r.bottom + 8, up: r.top > 120 }); };
   return <>
     <span ref={ref} className={`ctx-badge ${warn.level} ${className}`} role="img" aria-label={warn.text} tabIndex={0}
-      onMouseEnter={show} onMouseLeave={() => setTip(null)} onFocus={show} onBlur={() => setTip(null)} onClick={e => e.stopPropagation()}>!</span>
+      onFocus={show} onBlur={() => setTip(null)} onClick={e => e.stopPropagation()}>
+      {/* Drawn, not a font glyph: a "!" sits off centre differently in every font. */}
+      <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="4.1" y="1.9" width="1.8" height="4.1" rx=".9" /><circle cx="5" cy="7.7" r=".95" /></svg>
+    </span>
     {tip && createPortal(<div className={`ctx-tip ${warn.level}` + (tip.up ? " up" : "")} role="tooltip" style={{ left: tip.x, top: tip.y }}>{warn.text}</div>, document.body)}
   </>;
 }

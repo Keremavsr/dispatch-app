@@ -1,14 +1,15 @@
-/* Context window warning: a near-white grey disc with a coloured ring and mark. Red: too small for agents. Yellow: low. */
+/* Context window warning: a small grey disc with a coloured ring and mark, at the top right of the model name.
+   Red: too small for agents. Yellow: low. */
 .ctx-badge {
   --ctx-ink: #d33a3a;
-  display: inline-grid; place-items: center; flex: none;
-  width: 15px; height: 15px; margin-left: 6px; border-radius: 50%;
-  background: #ececec; border: 1.5px solid var(--ctx-ink); color: var(--ctx-ink);
-  font: 800 10px/1 system-ui, sans-serif; vertical-align: middle; cursor: help; user-select: none;
-  transition: transform .15s ease;
+  position: relative; top: -.32em; align-self: center; display: inline-grid; place-items: center; flex: none;
+  width: 11px; height: 11px; margin-left: 3px; border-radius: 50%; box-sizing: border-box;
+  background: #c9c9c9; border: 1.25px solid var(--ctx-ink); color: var(--ctx-ink);
+  vertical-align: baseline; cursor: help; user-select: none; transition: transform .15s ease;
 }
+.ctx-badge svg { display: block; width: 8px; height: 8px; fill: currentColor; }
 .ctx-badge.yellow { --ctx-ink: #c99000; }
-.ctx-badge:hover, .ctx-badge:focus-visible { transform: scale(1.12); outline: none; }
+.ctx-badge:focus-visible { transform: scale(1.15); outline: none; }
 .ctx-tip {
   position: fixed; z-index: 10000; transform: translate(-50%, 0); max-width: 280px; padding: 8px 10px;
   border-radius: 8px; background: #161616; color: #ededed; border: 1px solid #333;
