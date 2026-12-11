@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ContextBadge } from "./ContextBadge";
 import { CheckIcon, ChevronDownIcon, MagnifyingGlassIcon } from "@heroicons/react/16/solid";
 import { ProviderIcon } from "./common";
 import { labels } from "../lib/data";
@@ -148,7 +149,7 @@ export function ModelPicker({ value, onChange, providers: entries, models, effor
     <div className={"mp" + (inline ? " inline" : "")} ref={wrap}>
       {!inline && <button type="button" className={"mp-trigger" + (open && !closing ? " open" : "")} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${name(value.provider)}, ${value.model || "default"}${shownEffort ? `, effort ${shownEffort}` : ""}`} onClick={toggle}>
         <ProviderIcon className="mp-icon" provider={value.provider} model={value.model} alt="" />
-        <span className="mp-text"><b>{name(value.provider)}</b><small>{value.model || "default"}</small></span>
+        <span className="mp-text"><b>{name(value.provider)}</b><small>{value.model || "default"}<ContextBadge provider={value.provider} model={value.model} /></small></span>
         {fast && value.provider === "codex" && <span className="mp-tag fast">{speed === "ultra" ? "Ultrafast" : "Fast"}</span>}
         {value.permission && <span className={"mp-tag" + (RISKY.has(value.permission) ? " risky" : "")}>{permLabel(value.permission)}</span>}
         {shownEffort && <span className="mp-tag">{EFFORT_LABEL[shownEffort] || shownEffort}</span>}
@@ -170,7 +171,7 @@ export function ModelPicker({ value, onChange, providers: entries, models, effor
               {list.map((m, i) => {
                 const on = sameGroup(value.provider, browse) && value.model === m;
                 return <button type="button" role="option" aria-selected={on} key={m} className={"mp-model" + (on ? " on" : "")} style={{ "--i": Math.min(i, 10) } as React.CSSProperties} onClick={() => pickModel(m)}>
-                  <span className="mp-model-id">{m}</span>{on && <CheckIcon aria-hidden="true" />}
+                  <span className="mp-model-id">{m}</span><ContextBadge provider={groupById[browse] ? "local:" + encodeURIComponent(m) : browse} model={m} />{on && <CheckIcon aria-hidden="true" />}
                 </button>;
               })}
               {!list.length && <p className="mp-empty">{query ? "No model matches." : "No models listed. Refresh models in Providers."}</p>}

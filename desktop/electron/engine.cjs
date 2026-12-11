@@ -1870,7 +1870,7 @@ ipcMain.handle('tools:install', (_e, id = 'comfyui', mode = 'install') => {
   terminal.onExit(({ exitCode }) => { watchTools(); notify('tool:done', { id, exitCode, name }); });
   return name;
 });
-ipcMain.handle('templates:list', () => ({ items: templates.list(workspace), efforts: providersLib.EFFORTS, permissions: providersLib.PERMISSIONS, models: { ...templates.MODELS, ...providersLib.allModels(), local: localAI.list().length ? localAI.list().map(item => item.model) : ['default'], ...Object.fromEntries(localAI.list().map(item => ['local:' + encodeURIComponent(item.model), [item.model]])) }, localProviders: localAI.list().map(item => ({ id: 'local:' + encodeURIComponent(item.model), name: localAI.label(item.model) || item.name, group: item.name || 'Local AI', model: item.model, icon: item.icon })) }));
+ipcMain.handle('templates:list', () => ({ items: templates.list(workspace), efforts: providersLib.EFFORTS, permissions: providersLib.PERMISSIONS, models: { ...templates.MODELS, ...providersLib.allModels(), local: localAI.list().length ? localAI.list().map(item => item.model) : ['default'], ...Object.fromEntries(localAI.list().map(item => ['local:' + encodeURIComponent(item.model), [item.model]])) }, localProviders: localAI.list().map(item => ({ id: 'local:' + encodeURIComponent(item.model), name: localAI.label(item.model) || item.name, group: item.name || 'Local AI', model: item.model, icon: item.icon, context: item.context || 0, local: localAI.isLocal(item.baseURL) })) }));
 const sideChat = require('./side-chat.cjs').create({ resolve: resolveCommand, localAI, workspace: () => workspace, send: (channel, value) => notify(channel, value) });
 ipcMain.handle('side:state', () => sideChat.state());
 ipcMain.handle('side:ask', (_e, text) => sideChat.ask(text));
@@ -2028,6 +2028,7 @@ const { safeStorage } = require('electron');
 const serverVault = { seal: text => { if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot store passwords securely'); return safeStorage.encryptString(text).toString('base64'); }, open: s => safeStorage.decryptString(Buffer.from(s, 'base64')) };
 localAI.setVault(serverVault);
 // Providers saved before the Codex route existed: find out once, in the background, which speak the Responses API.
+localAI.setOnMeasured(() => { notify('templates-changed', null); notify('local-ai-changed', null); });
 setTimeout(() => { localAI.redetect().then(changed => { if (changed) { notify('templates-changed', null); notify('local-ai-changed', null); } }).catch(() => {}); }, 5000);
 const serverStore = () => serversLib.create(path.join(globalDir(), 'servers.json'), serverVault);
 const vpnStore = () => vpnsLib.create(path.join(globalDir(), 'vpns.json'), serverVault, { dataDir: globalDir() });

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { ContextBadge } from "../components/ContextBadge";
 import { MAC } from "../lib/platform";
 import { PlusIcon, XMarkIcon } from "@heroicons/react/16/solid";
 import { Button, Console, StatusDot, type Tone } from "../components/common";
@@ -321,7 +322,7 @@ export function Providers({ focus = "" }: { focus?: string }) {
         })()}
         </div>
         {savedNotice && <div className="local-save-notice" role="status"><span><strong>Saved for every workspace</strong><small>{savedNotice}</small></span><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => setSavedNotice("")}><XMarkIcon /></button></div>}
-        {Object.values(groups).map(list => <div className="prov-row local-saved-row cai-saved" key={list[0].name + list[0].baseURL}><img className="prov-icon" src={customIcon(list[0].icon)} alt="" /><div className="prov-main"><div className="prov-title"><b>{list[0].name || list[0].model}</b><span className="tag">{/^http:/.test(list[0].baseURL) ? "Local" : "Remote"}</span>{list[0].hasKey && <span className="tag">Key</span>}{list[0].api === "responses" && <span className="tag">Responses</span>}</div><small>{list[0].baseURL}</small><div className="cai-saved-models">{list.map(item => <span key={item.model} className="cai-chip"><button type="button" title="Edit" onClick={() => openForm(item)}>{item.model}</button><button type="button" className="cai-chip-x" aria-label={`Remove ${item.model}`} onClick={() => setDeletingLocal(item.model)}><XMarkIcon aria-hidden="true" /></button></span>)}<button type="button" className="cai-chip add" onClick={() => openForm({ ...list[0], model: "" })}><PlusIcon aria-hidden="true" />Model</button></div></div></div>)}
+        {Object.values(groups).map(list => <div className="prov-row local-saved-row cai-saved" key={list[0].name + list[0].baseURL}><img className="prov-icon" src={customIcon(list[0].icon)} alt="" /><div className="prov-main"><div className="prov-title"><b>{list[0].name || list[0].model}</b><span className="tag">{/^http:/.test(list[0].baseURL) ? "Local" : "Remote"}</span>{list[0].hasKey && <span className="tag">Key</span>}{list[0].api === "responses" && <span className="tag">Responses</span>}</div><small>{list[0].baseURL}</small><div className="cai-saved-models">{list.map(item => <span key={item.model} className="cai-chip"><button type="button" title="Edit" onClick={() => openForm(item)}>{item.model}<ContextBadge provider={"local:" + encodeURIComponent(item.model)} model={item.model} /></button><button type="button" className="cai-chip-x" aria-label={`Remove ${item.model}`} onClick={() => setDeletingLocal(item.model)}><XMarkIcon aria-hidden="true" /></button></span>)}<button type="button" className="cai-chip add" onClick={() => openForm({ ...list[0], model: "" })}><PlusIcon aria-hidden="true" />Model</button></div></div></div>)}
 
       </div>
       {task && (

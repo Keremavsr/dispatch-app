@@ -79,7 +79,8 @@ async function redetect() {
   }
   // Entries saved before the context window was read from the server: read it once (sized marks that it was asked).
   const sizes = new Map();
-  for (const item of items.filter(x => !x.context && !x.sized && !isLocal(x.baseURL))) {
+  // A server on this computer may be off at start: it is asked again on every start until it answers.
+  for (const item of items.filter(x => !x.context && (isLocal(x.baseURL) || !x.sized))) {
     if (!sizes.has(item.baseURL)) { const r = await check({ ...item, apiKey: apiKey(item.model) }).catch(() => null); sizes.set(item.baseURL, r?.ok ? r.contexts || {} : null); }
     const found = sizes.get(item.baseURL); if (!found) continue;
     if (found[item.model]) item.context = found[item.model];
@@ -127,6 +128,10 @@ function contextsOf(json) {
   }
   return out;
 }
+// llama.cpp lists no window in /models; its /props has the one the server was started with (-c).
+async function propsWindow(baseURL) {
+  try { const r = await fetch(new URL('/props', baseURL), { signal: AbortSignal.timeout(3000) }); if (!r.ok) return 0; const j = await r.json(); const n = Math.round(Number(j?.default_generation_settings?.n_ctx || j?.n_ctx || 0)); return n >= 1024 ? n : 0; } catch { return 0; }
+}
 // Servers that tag models by task (EVREN: chat, vision chat, ocr, embedding...): every chat kind can run an agent,
 // the rest cannot. Matching the non-chat tasks keeps a vision chat model (qwen3-vl) in the list.
 const NOT_CHAT_TASK = /ocr|embed|rerank|guard|moderat|transcri|asr|tts|speech|decision|classif/i;
@@ -145,7 +150,9 @@ async function check(config) {
     }
     const json = await response.json(); const all = Array.isArray(json.data) ? json.data.filter(x => !x.task || !NOT_CHAT_TASK.test(String(x.task))).map(x => x.id).filter(Boolean) : [];
     const ids = [...all.filter(id => !NOT_CHAT.test(id)).sort((a, b) => a.localeCompare(b)), ...all.filter(id => NOT_CHAT.test(id))];
-    return { ok: true, models: ids, other: ids.filter(id => NOT_CHAT.test(id)), matches: ids.includes(value.model), contexts: contextsOf(json) };
+    const contexts = contextsOf(json);
+    if (isLocal(value.baseURL) && !Object.keys(contexts).length) { const n = await propsWindow(value.baseURL); if (n) for (const id of ids) contexts[id] = n; }
+    return { ok: true, models: ids, other: ids.filter(id => NOT_CHAT.test(id)), matches: ids.includes(value.model), contexts };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
 // A model server on this computer before a message goes to it: 'up', 'loading' (llama.cpp answers 503 meanwhile) or 'down'.
@@ -156,8 +163,18 @@ async function ready(model) {
     const h = await fetch(new URL('/health', item.baseURL), { signal: AbortSignal.timeout(3000) }).catch(e => { throw e; });
     if (h.status === 503) return { state: 'loading', ...at };
   } catch { return { state: 'down', ...at }; }
+  // Up and its window never read (it was off when Dispatch started): read it now, for the context warning.
+  if (!item.context) measure(model).catch(() => {});
   return { state: 'up', ...at };
 }
+async function measure(model) {
+  const items = raw(); const item = items.find(x => x.model === model); if (!item || item.context) return false;
+  const r = await check({ ...item, apiKey: apiKey(item.model) }).catch(() => null);
+  const n = r?.ok && r.contexts?.[item.model]; if (!n) return false;
+  item.context = n; write(items); onMeasured(); return true;
+}
+let onMeasured = () => {};
+function setOnMeasured(fn) { onMeasured = fn; }
 // OpenCode config for one provider. The key goes in the agent's own environment only (OPENCODE_CONFIG_CONTENT).
 const contextOf = model => { const v = read(model); return v ? routerWindow(v) || v.context || (isLocal(v.baseURL) ? 16384 : HOSTED_CONTEXT) : null; };
 function envConfig(value, key = apiKey(value.model)) {
@@ -165,4 +182,4 @@ function envConfig(value, key = apiKey(value.model)) {
   const limit = { context: value.context || (local ? 16384 : HOSTED_CONTEXT), output: value.output || (local ? 4096 : 16384) };
   return JSON.stringify({ provider: { 'dispatch-local': { npm: value.api === 'responses' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible', name: value.name || 'Dispatch Custom AI', options: { baseURL: value.baseURL, ...(key ? { apiKey: key } : {}) }, models: { [value.model]: { name: value.model, limit } } } } });
 }
-module.exports = { probeResponses, detectApi, redetect, viaCodex, codexArgs, PROVIDER_ENV, ready, contextOf, label, read, list, save, remove, check, envConfig, apiKey, setVault, isLocal };
+module.exports = { setOnMeasured, probeResponses, detectApi, redetect, viaCodex, codexArgs, PROVIDER_ENV, ready, contextOf, label, read, list, save, remove, check, envConfig, apiKey, setVault, isLocal };

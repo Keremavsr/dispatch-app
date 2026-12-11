@@ -1,4 +1,5 @@
 import { MobileSettings } from "./Mobile";
+import { ContextBadge } from "../components/ContextBadge";
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MOD, modKey } from "../lib/platform";
 const Office = lazy(() => import("../office/Office").then(m => ({ default: m.Office })));
@@ -519,7 +520,7 @@ export function App() {
   const chooseBoss = (file: string) => { const t = bossTemplates.find(x => x.file === file); setBossFile(file); if (t) { setProvider(t.provider); setBossModel(t.model || "default"); } };
   const bossPicker = <div className="boss-picker">
     <label className="field">Boss template<select aria-label="Boss template" value={bossFile} onChange={e => chooseBoss(e.target.value)}>{bossTemplates.map(t => <option key={t.file} value={t.file}>{t.name} · {t.scope === "built-in" ? "Default" : t.scope === "project" ? "Project" : t.scope === "global" ? "Global" : "Claude Code"}</option>)}</select></label>
-    <label className="field">Provider<select aria-label="Provider" value={provider} onChange={e => { setProvider(e.target.value); setBossModel(modelLists[e.target.value]?.[0] || "default"); }}>{providers.filter(p => p !== "local").map(p => <option key={p} value={p}>{labels[p]}</option>)}{localProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}{provider === "local" && <option value="local">Local AI (legacy)</option>}</select></label>
+    <label className="field"><span>Provider<ContextBadge provider={provider} model={bossModel} /></span><select aria-label="Provider" value={provider} onChange={e => { setProvider(e.target.value); setBossModel(modelLists[e.target.value]?.[0] || "default"); }}>{providers.filter(p => p !== "local").map(p => <option key={p} value={p}>{labels[p]}</option>)}{localProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}{provider === "local" && <option value="local">Local AI (legacy)</option>}</select></label>
     <label className="field">Model<select aria-label="Model" value={bossModel} onChange={async e => { if (e.target.value !== "__custom") { setBossModel(e.target.value); return; } const id = await ask.prompt("Custom model", "Model id", bossModel); if (id) setBossModel(id); }}>{Array.from(new Set([...(modelLists[provider] || []), bossModel].filter(Boolean))).map(m => <option key={m} value={m}>{m}</option>)}<option value="__custom">Custom…</option></select></label>
   </div>;
   const selectedBoss = () => ({ ...bossTemplates.find(t => t.file === bossFile), provider, model: bossModel });
@@ -1172,7 +1173,7 @@ export function App() {
                         <div className="tile" key={a.name}>
                           <div className="tile-head">
                             <AgentId agent={a} template={agentTemplates[a.name]} />
-                            <small>{a.model}</small>
+                            <small>{a.model}<ContextBadge provider={a.provider} model={a.model} /></small>
                             <StatusDot tone={a.tone} label={a.status} />
                             <span className="grow" />
                             <Button className="ghost" onClick={() => { setSelected(a.name); setView("agent"); setMode("chat"); }}>Message</Button>
@@ -1277,7 +1278,7 @@ export function App() {
                 {!ide && <button type="button" className={"button ghost ide-toggle" + (ide ? " on" : "")} onClick={() => toggleIde()} aria-pressed={ide} aria-label={ide ? "Hide files" : "Show files"} title={`Files, editor and terminal (${MOD} E)`}><CodeBracketIcon aria-hidden="true" />Files</button>}
                 <div className="chat-title">
                   <AgentId agent={team.find(a => a.name === selected) || { name: selected, provider: agentProvider(selected), model: tplOf(selected).model || "default", tone: "idle", status: "Idle" }} template={agentTemplates[selected]} />
-                  {!String(tplOf(selected).provider).startsWith("local") ? <select className="model-switch" aria-label="Agent model" title="Switch this agent's model" value={tplOf(selected).model || "default"} onChange={e => void switchModel(selected, e.target.value)}>{Array.from(new Set([...(modelLists[tplOf(selected).provider] || []), tplOf(selected).model || "default"])).map(m => <option key={m} value={m}>{m}</option>)}<option value="__custom">Custom…</option></select> : <small>{tplOf(selected).model}</small>}
+                  {!String(tplOf(selected).provider).startsWith("local") ? <select className="model-switch" aria-label="Agent model" title="Switch this agent's model" value={tplOf(selected).model || "default"} onChange={e => void switchModel(selected, e.target.value)}>{Array.from(new Set([...(modelLists[tplOf(selected).provider] || []), tplOf(selected).model || "default"])).map(m => <option key={m} value={m}>{m}</option>)}<option value="__custom">Custom…</option></select> : <small>{tplOf(selected).model}<ContextBadge provider={String(tplOf(selected).provider)} model={tplOf(selected).model} /></small>}
                   {(effortLists[tplOf(selected).provider] || []).length > 0 && <select className="model-switch effort-switch" aria-label="Agent effort" title="Reasoning effort for this agent" value={tplOf(selected).effort || ""} onChange={e => void switchEffort(selected, e.target.value)}><option value="">Effort: default</option>{effortLists[tplOf(selected).provider].map(x => <option key={x} value={x}>Effort: {x}</option>)}</select>}
                   {(permissionLists[tplOf(selected).provider] || []).length > 0 && <select className="model-switch permission-switch" aria-label="Agent permission mode" title="Permission and approval mode for this agent" value={tplOf(selected).permission || ""} onChange={e => void switchPermission(selected, e.target.value)}><option value="">Permission: default</option>{permissionLists[tplOf(selected).provider].map(x => <option key={x} value={x}>Permission: {PERMISSION_LABEL[x] || x}</option>)}</select>}
                 </div>

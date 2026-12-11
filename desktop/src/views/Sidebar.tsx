@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { ContextBadge } from "../components/ContextBadge";
 import { createPortal } from "react-dom";
 import { BookmarkIcon, ChevronRightIcon, CommandLineIcon, EllipsisHorizontalIcon, PlayIcon, PlusIcon } from "@heroicons/react/16/solid";
 import { Button, ProviderIcon, StatusDot, type Tone } from "../components/common";
@@ -178,7 +179,7 @@ export function Sidebar(p: Props) {
           return <div className={"team-row" + (a.status === "Stopped" ? " stopped" : "") + (hasActions ? " has-actions" : "")} key={a.name} onContextMenu={e => { e.preventDefault(); openMenu(a.name, e.currentTarget.querySelector(".row-more") || e.currentTarget); }} onKeyDown={e => { if (e.key === "Delete" && a.name !== "boss") { e.preventDefault(); p.act(a.name, "dismiss"); } }}>
             <Button className={"list-row agent " + (p.activeView && p.selected === a.name ? "selected" : "")} onClick={() => p.select(a.name)} aria-label={`${a.name} · ${a.model} · ${a.status.toLowerCase()}`} title={a.status}>
               <ProviderIcon className="provider-icon row-icon" provider={a.provider} model={a.model} alt="" />
-              <span className="row-text"><b>{a.name}{tgOwner === a.name && <TelegramMark title="Answers Telegram" />}</b><small title={(a.enlistedBy ? `by ${a.enlistedBy} · ` : "") + a.model}>{a.enlistedBy ? `by ${a.enlistedBy} · ` : ""}{a.model}</small></span>
+              <span className="row-text"><b>{a.name}{tgOwner === a.name && <TelegramMark title="Answers Telegram" />}</b><small title={(a.enlistedBy ? `by ${a.enlistedBy} · ` : "") + a.model}>{a.enlistedBy ? `by ${a.enlistedBy} · ` : ""}{a.model}<ContextBadge provider={a.provider} model={a.model} /></small></span>
               <StatusDot tone={a.tone} label={a.status} />
             </Button>
             {/* A stopped agent starts again in one click, without opening the menu. */}

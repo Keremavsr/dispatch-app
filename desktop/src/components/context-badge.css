@@ -1,0 +1,20 @@
+/* Context window warning: a near-white grey disc with a coloured ring and mark. Red: too small for agents. Yellow: low. */
+.ctx-badge {
+  --ctx-ink: #d33a3a;
+  display: inline-grid; place-items: center; flex: none;
+  width: 15px; height: 15px; margin-left: 6px; border-radius: 50%;
+  background: #ececec; border: 1.5px solid var(--ctx-ink); color: var(--ctx-ink);
+  font: 800 10px/1 system-ui, sans-serif; vertical-align: middle; cursor: help; user-select: none;
+  transition: transform .15s ease;
+}
+.ctx-badge.yellow { --ctx-ink: #c99000; }
+.ctx-badge:hover, .ctx-badge:focus-visible { transform: scale(1.12); outline: none; }
+.ctx-tip {
+  position: fixed; z-index: 10000; transform: translate(-50%, 0); max-width: 280px; padding: 8px 10px;
+  border-radius: 8px; background: #161616; color: #ededed; border: 1px solid #333;
+  font: 500 12px/1.45 system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); pointer-events: none;
+  animation: ctx-tip-in .14s ease-out;
+}
+.ctx-tip.up { transform: translate(-50%, -100%); }
+@keyframes ctx-tip-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ctx-badge, .ctx-tip { transition: none; animation: none; } }

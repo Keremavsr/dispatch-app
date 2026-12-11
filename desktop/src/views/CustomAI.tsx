@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ContextBadge } from "../components/ContextBadge";
 import localIcons from "../../electron/local-icons.json";
 import { CheckIcon, ChevronDownIcon, FolderIcon, MagnifyingGlassIcon } from "@heroicons/react/16/solid";
 import { Button } from "../components/common";
@@ -17,6 +18,7 @@ export const customIcon = (icon?: string) => icon?.startsWith("data:image/png;")
 export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSaved: (items: CustomItem[], count: number) => void }) {
   const [d, setD] = useState<Draft>(() => edit ? { baseURL: edit.baseURL, name: edit.name, icon: edit.icon, api: edit.api || "chat", apiKey: "", hasKey: edit.hasKey } : { baseURL: "", name: "", icon: "default", api: "chat", apiKey: "" });
   const [models, setModels] = useState<string[] | null>(null);
+  const [contexts, setContexts] = useState<Record<string, number>>({});
   const [other, setOther] = useState<string[]>([]);
   const [picked, setPicked] = useState<string[]>(edit?.model ? [edit.model] : []);
   const [query, setQuery] = useState("");
@@ -51,7 +53,7 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
     try {
       const r = await api().check({ ...d, model: picked[0] || manual || "" });
       if (!r.ok) { setModels(null); setStatus({ text: r.error || "Could not connect.", tone: "bad" }); return; }
-      setModels(r.models); setOther(r.other || []);
+      setModels(r.models); setOther(r.other || []); setContexts(r.contexts || {});
       // A remote multi-model key (OpenRouter, EVREN...): every chat model comes in checked; untick what you do not want.
       // A server on this computer keeps the old way: you pick the one you run.
       if (!edit && !/^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|192\.168\.|10\.)/i.test(d.baseURL.trim())) setPicked(r.models.filter((m: string) => !(r.other || []).includes(m))); setShown(PAGE); setTyping(!r.models.length);
@@ -126,6 +128,7 @@ export function CustomAIForm({ edit, onSaved }: { edit: CustomItem | null; onSav
                       <button type="button" role="option" aria-selected={on} className={"cai-model" + (on ? " on" : "") + (side ? " side" : "")} onClick={() => toggle(m)}>
                         <span className="cai-check" aria-hidden="true"><CheckIcon /></span>
                         <span className="cai-model-id">{m}</span>
+                        {!side && contexts[m] > 0 && <ContextBadge context={contexts[m]} />}
                         {side && <small>not for chat</small>}
                       </button>
                     </li>;
