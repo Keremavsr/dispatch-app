@@ -35,7 +35,9 @@ test('connected MCP apps reach every supported agent and are skipped elsewhere',
  const codex = configure('codex', { extra: {} }, resolver, null, { connectors, catalog: [{ name: 'Notion', desc: 'Pages.' }] });
  assert.equal(codex.args.some(a => a.includes('mcp_notion')), false);
  const gw = codex.args.find(a => a.startsWith('mcp_servers.dispatch_apps='));
- assert.ok(gw && gw.includes('mcp-apps.cjs') && gw.includes('DISPATCH_APPS=') && gw.includes('127.0.0.1:5/x/notion') && gw.includes('DISPATCH_APPS_CATALOG='));
+ assert.ok(gw && gw.includes('mcp-apps.cjs') && gw.includes('DISPATCH_APPS_FILE=') && !gw.includes('127.0.0.1:5/x/notion'), 'the app list stays off the command line');
+ const saved = JSON.parse(require('fs').readFileSync(/DISPATCH_APPS_FILE="([^"]+)"/.exec(gw)[1].replace(/\\\\/g, '\\'), 'utf8'));
+ assert.equal(saved.apps[0].url, 'http://127.0.0.1:5/x/notion'); assert.deepEqual(saved.catalog, [{ name: 'Notion', desc: 'Pages.' }]);
  assert.deepEqual(codex.connected, ['Notion', 'Playwright']);
  assert.equal(configure('codex', { extra: { dispatch_apps: 'none' } }, resolver, null, { connectors }).args.some(a => a.includes('dispatch_apps')), false, 'no apps, no gateway');
  // A template can limit the apps: a list keeps only those, "none" drops them all.
@@ -51,7 +53,7 @@ test('memory is boss-only and never comes from a template', () => {
  assert.ok(!configure('claude', { extra: {} }, resolver).ids.includes('memory'));
  assert.deepEqual(configure('qoder', { extra: {} }, resolver, null, { memory: true }).ids, [], 'unsupported provider gets no memory and no error');
 });
-const gateway = apps => ({ command: process.execPath, args: [require('path').join(__dirname, 'mcp-apps.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', DISPATCH_APPS: JSON.stringify(apps.map(({ id, name, ...rest }) => ({ id, name, desc: '', ...rest }))), DISPATCH_APPS_CATALOG: '[]' } });
+const gateway = () => ({ command: process.execPath, args: [require('path').join(__dirname, 'mcp-apps.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', DISPATCH_APPS_FILE: require('path').join(require('os').tmpdir(), 'dispatch-apps', 'agent.json') } });
 test('antigravity and gemini receive stdio, HTTP, and connected MCP servers', () => {
  const url = 'http://127.0.0.1:8000/mcp';
  const connectors = [{ id: 'canva', name: 'Canva', url: 'http://127.0.0.1:5/x/canva' }];

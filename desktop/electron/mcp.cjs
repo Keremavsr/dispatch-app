@@ -1,5 +1,7 @@
 // Dispatch-managed MCP presets. Selection is stored in each agent template.
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 // builtin: an MCP server shipped with Dispatch, run with Electron's own Node (no PATH lookup).
 const PRESETS = Object.freeze({ rustxng: { name: 'RustXNG', command: 'rustxng', args: ['mcp'] }, ddgs: { name: 'DDGS', command: 'ddgs', args: ['mcp'] }, comfyui: { name: 'ComfyUI', builtin: path.join(__dirname, 'mcp-comfy.cjs'), args: [] }, voicestudio: { name: 'VoiceStudio', builtin: path.join(__dirname, 'mcp-voice.cjs'), args: [] }, memory: { name: 'Memory', builtin: path.join(__dirname, 'mcp-memory.cjs'), args: [], bossOnly: true }, unreal: { name: 'Unreal', remote: true }, blender: { name: 'Blender', builtin: path.join(__dirname, 'mcp-blender.cjs'), args: [] }, servers: { name: 'Servers', builtin: path.join(__dirname, 'mcp-servers.cjs'), args: [], auto: true } });
 const SUPPORTED = ['claude', 'codex', 'opencode', 'local', 'antigravity', 'gemini', 'copilot'];
@@ -48,7 +50,15 @@ function configure(provider, template, resolve, localConfig, options = {}) {
     else servers[`mcp_${c.id}`] = app;
     connected.push(c.name);
   }
-  if (gatewayApps.length) servers.dispatch_apps = { command: process.execPath, args: [path.join(__dirname, 'mcp-apps.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', DISPATCH_APPS: JSON.stringify(gatewayApps), DISPATCH_APPS_CATALOG: JSON.stringify((options.catalog || []).map(x => ({ name: x.name, desc: String(x.desc || '').slice(0, 90) }))) } };
+  // The app list goes in a file: on the command line it passed cmd.exe's 8191-character limit (Codex runs through
+  // codex.cmd) and the agent died at once with "The command line is too long".
+  if (gatewayApps.length) {
+    const dir = options.appsDir || path.join(os.tmpdir(), 'dispatch-apps');
+    const file = path.join(dir, `${String(options.agent || 'agent').replace(/[^a-zA-Z0-9_-]/g, '_')}.json`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ apps: gatewayApps, catalog: (options.catalog || []).map(x => ({ name: x.name, desc: String(x.desc || '').slice(0, 90) })) }), { mode: 0o600 });
+    servers.dispatch_apps = { command: process.execPath, args: [path.join(__dirname, 'mcp-apps.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', DISPATCH_APPS_FILE: file } };
+  }
   const args = [];
   const config = localConfig ? JSON.parse(localConfig) : {};
   const hasServers = Object.keys(servers).length > 0;

@@ -7,8 +7,10 @@ const readline = require('readline');
 const { spawn } = require('child_process');
 const send = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 const parse = (s, d) => { try { return JSON.parse(s || '') || d; } catch { return d; } };
-const APPS = parse(process.env.DISPATCH_APPS, []);          // [{id, name, desc, url} | {id, name, desc, command, args, env}]
-const CATALOG = parse(process.env.DISPATCH_APPS_CATALOG, []); // [{name, desc}] every app Dispatch can connect
+// DISPATCH_APPS_FILE: {apps: [{id, name, desc, url} | {id, name, desc, command, args, env}], catalog: [{name, desc}]}
+const CONFIG = (() => { try { return JSON.parse(require('fs').readFileSync(process.env.DISPATCH_APPS_FILE || '', 'utf8')); } catch { return {}; } })();
+const APPS = Array.isArray(CONFIG.apps) ? CONFIG.apps : parse(process.env.DISPATCH_APPS, []);
+const CATALOG = Array.isArray(CONFIG.catalog) ? CONFIG.catalog : parse(process.env.DISPATCH_APPS_CATALOG, []);
 const PROTOCOL = '2025-06-18';
 const first = s => String(s || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0].slice(0, 160);
 
