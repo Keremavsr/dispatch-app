@@ -113,7 +113,9 @@ function codexArgs(value) {
   // Codex knows no window for a model it has no metadata for and falls back to ~258K. Give it the real one (from the
   // server's /models or set by the user); a hosted model nobody told us about gets 1M.
   const window = routerWindow(value) || value.context || (isLocal(value.baseURL) ? 0 : HOSTED_CONTEXT);
-  if (window) args.push('-c', `model_context_window=${window}`);
+  // Codex compacts at ~90% of the window, checked after a request: one big message on top (a long paste) went past the
+  // window with the server's 16K answer reserve (Evren, 262K: 245K + 16K). Compact earlier, leaving room for both.
+  if (window) args.push('-c', `model_context_window=${window}`, '-c', `model_auto_compact_token_limit=${Math.max(8192, Math.floor(window * 0.85) - 16384)}`);
   return args;
 }
 // The context window each model has, when the server's /models says so (EVREN, OpenRouter, vLLM, LM Studio...).

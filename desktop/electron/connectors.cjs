@@ -407,9 +407,10 @@ function create({ file, vault, open, notify = () => {} }) {
     // With two accounts of one app, each tool set says which account it is.
     const many = c => all.filter(x => (x.catalog || x.id) === (c.catalog || c.id)).length > 1;
     const named = c => many(c) || c.label ? `${c.name} (${c.label || 'Account 1'})` : c.name;
+    const desc = c => (CATALOG.find(x => x.id === (c.catalog || c.id)) || c).desc || '';
     return all.filter(c => c.status !== 'expired').map(c => c.auth === 'local'
-      ? { id: slug(c.id), name: named(c), command: c.command, args: c.args || [], ...(c.keyEnv ? { env: { [c.keyEnv]: secrets(c).access_token || '', ...(c.keyEnvExtra || {}) } } : {}) }
-      : { id: slug(c.id), name: named(c), url: proxy.url ? `${proxy.url}/${encodeURIComponent(c.id)}` : '' }).filter(x => x.command || x.url);
+      ? { id: slug(c.id), name: named(c), desc: desc(c), command: c.command, args: c.args || [], ...(c.keyEnv ? { env: { [c.keyEnv]: secrets(c).access_token || '', ...(c.keyEnvExtra || {}) } } : {}) }
+      : { id: slug(c.id), name: named(c), desc: desc(c), url: proxy.url ? `${proxy.url}/${encodeURIComponent(c.id)}` : '' }).filter(x => x.command || x.url);
   }
 
   // Loopback proxy: http://127.0.0.1:<port>/<secret>/<id>. Streams responses (SSE included) back to the agent.

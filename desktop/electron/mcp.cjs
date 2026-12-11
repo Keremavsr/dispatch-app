@@ -35,11 +35,20 @@ function configure(provider, template, resolve, localConfig, options = {}) {
   const appsRule = String(template?.extra?.dispatch_apps || '').trim();
   const appSlug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'mcp';
   const allowedApps = !appsRule || appsRule === 'all' ? null : new Set(appsRule === 'none' ? [] : appsRule.split(',').map(x => appSlug(x.trim())).filter(Boolean));
+  // Claude Code defers tool schemas itself, so it gets each app directly. Every other CLI puts every schema in every
+  // request (two Vercel accounts + Resend = ~650 tools, ~230K tokens), so it gets one gateway (mcp-apps.cjs) that
+  // shows only the app names and looks tools up on demand.
+  const viaGateway = provider !== 'claude';
+  const gatewayApps = [];
   if (SUPPORTED.includes(provider)) for (const c of (options.connectors || []).filter(c => !allowedApps || allowedApps.has(c.id))) {
-    if (c.url) servers[`mcp_${c.id}`] = { url: c.url };
-    else { try { const spec = resolve(c.command); servers[`mcp_${c.id}`] = { command: spec.file, args: [...spec.args, ...c.args], ...(c.env ? { env: c.env } : {}) }; } catch { continue; } }
+    let app;
+    if (c.url) app = { url: c.url };
+    else { try { const spec = resolve(c.command); app = { command: spec.file, args: [...spec.args, ...c.args], ...(c.env ? { env: c.env } : {}) }; } catch { continue; } }
+    if (viaGateway) gatewayApps.push({ id: c.id, name: c.name, desc: c.desc || '', ...app });
+    else servers[`mcp_${c.id}`] = app;
     connected.push(c.name);
   }
+  if (gatewayApps.length) servers.dispatch_apps = { command: process.execPath, args: [path.join(__dirname, 'mcp-apps.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', DISPATCH_APPS: JSON.stringify(gatewayApps), DISPATCH_APPS_CATALOG: JSON.stringify((options.catalog || []).map(x => ({ name: x.name, desc: String(x.desc || '').slice(0, 90) }))) } };
   const args = [];
   const config = localConfig ? JSON.parse(localConfig) : {};
   const hasServers = Object.keys(servers).length > 0;

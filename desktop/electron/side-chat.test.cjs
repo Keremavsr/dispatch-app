@@ -146,3 +146,23 @@ test('create streams JSON lines from fake CLI script and preserves session on fo
     assert.deepEqual(sc.state().messages, []);
   });
 });
+
+test('a Responses API custom AI runs on Codex, antigravity in plan mode, and the workspace is read-only on demand', async () => {
+  await withTempHome(() => {
+    const localAI = { read: () => ({ name: 'Evren', model: 'qwen', baseURL: 'https://x.example/v1', api: 'responses' }), viaCodex: i => i.api === 'responses', codexArgs: i => ['-m', i.model], apiKey: () => 'k', PROVIDER_ENV: 'DISPATCH_PROVIDER_KEY' };
+    const first = command({ provider: 'local', model: 'qwen', session: '', text: 'hi' }, { localAI, workspace: 'D:/ws' });
+    assert.equal(first.cmd, 'codex'); assert.equal(first.parser, 'codex');
+    assert.equal(first.env.DISPATCH_PROVIDER_KEY, 'k');
+    assert.equal(first.args[first.args.indexOf('--add-dir') + 1], 'D:/ws');
+    assert.match(first.args.at(-1), /D:\/ws/);
+    const again = command({ provider: 'local', model: 'qwen', session: 'thr', text: 'more' }, { localAI });
+    assert.deepEqual(again.args.slice(0, 3), ['exec', 'resume', 'thr']); assert.ok(again.args.includes('qwen'));
+    const claude = command({ provider: 'claude', session: '', text: 'hi' }, { workspace: 'D:/ws' });
+    assert.equal(claude.args[claude.args.indexOf('--tools') + 1], 'Read,Grep,Glob');
+    const agy = command({ provider: 'antigravity', model: 'm', session: 'c1', text: 'hi' }, { workspace: 'D:/ws' });
+    assert.equal(agy.cmd, 'agy'); assert.equal(agy.args[agy.args.indexOf('--mode') + 1], 'plan'); assert.equal(agy.args[agy.args.indexOf('--conversation') + 1], 'c1');
+    assert.deepEqual(parse('antigravity', JSON.stringify({ event: 'init', conversation_id: 'c9' })), { session: 'c9' });
+    assert.deepEqual(parse('antigravity', JSON.stringify({ event: 'result', result: { conversation_id: 'c9', status: 'OK', response: 'hey' } })), { done: true, session: 'c9', final: 'hey', error: '' });
+    assert.equal(parse('antigravity', JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'quota\nmore' } })).error, 'quota');
+  });
+});

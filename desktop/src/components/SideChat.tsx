@@ -52,13 +52,13 @@ export function SideChat({ open, onClose }: { open: boolean; onClose: () => void
   return (
     <aside className={"side-chat" + (open ? " open" : "")} aria-label="Side chat" aria-hidden={!open} inert={!open}>
       <header className="sc-head">
-        <div className="sc-title"><h2>Ask aside</h2><small>Answers only. Your project and team are not touched.</small></div>
+        <div className="sc-title"><h2>Ask aside</h2><small>Starts with no project context. Reads files only when a question needs it; changes nothing.</small></div>
         <button type="button" className="icon-button" title="New conversation" aria-label="New conversation" disabled={busy} onClick={async () => setState(await army().side.reset())}><PlusIcon /></button>
         <button type="button" className="icon-button" aria-label="Close side chat" onClick={onClose}><XMarkIcon /></button>
       </header>
       <div className="sc-model">
         <ModelPicker label="Side chat model" value={value} onChange={v => void choose(v)} models={models} efforts={efforts}
-          providers={[{ id: "claude", name: labels.claude }, { id: "codex", name: labels.codex }, ...locals.map((p: any) => ({ id: p.id, name: p.name, group: p.group }))]} />
+          providers={[{ id: "claude", name: labels.claude }, { id: "codex", name: labels.codex }, { id: "antigravity", name: labels.antigravity }, ...locals.map((p: any) => ({ id: p.id, name: p.name, group: p.group }))]} />
       </div>
       <div className="sc-list" ref={list}>
         {!state?.messages.length && <div className="sc-empty"><b>Ask anything.</b><p>A command you forgot, what an error means, a word for a commit message. The answer stays here.</p></div>}

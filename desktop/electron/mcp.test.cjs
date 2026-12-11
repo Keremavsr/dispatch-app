@@ -31,7 +31,13 @@ test('connected MCP apps reach every supported agent and are skipped elsewhere',
  const claude = configure('claude', { extra: {} }, resolver, null, { connectors });
  assert.deepEqual(JSON.parse(claude.args[1]).mcpServers, { mcp_notion: { type: 'http', url: connectors[0].url }, mcp_playwright: { command: '/bin/npx', args: ['-y', '@playwright/mcp@latest'] } });
  assert.deepEqual(claude.connected, ['Notion', 'Playwright']);
- assert.ok(configure('codex', { extra: {} }, resolver, null, { connectors }).args.some(a => a.startsWith('mcp_servers.mcp_notion={url=')));
+ // Other CLIs put every tool schema in every request: they get one gateway that lists the apps and looks tools up on demand.
+ const codex = configure('codex', { extra: {} }, resolver, null, { connectors, catalog: [{ name: 'Notion', desc: 'Pages.' }] });
+ assert.equal(codex.args.some(a => a.includes('mcp_notion')), false);
+ const gw = codex.args.find(a => a.startsWith('mcp_servers.dispatch_apps='));
+ assert.ok(gw && gw.includes('mcp-apps.cjs') && gw.includes('DISPATCH_APPS=') && gw.includes('127.0.0.1:5/x/notion') && gw.includes('DISPATCH_APPS_CATALOG='));
+ assert.deepEqual(codex.connected, ['Notion', 'Playwright']);
+ assert.equal(configure('codex', { extra: { dispatch_apps: 'none' } }, resolver, null, { connectors }).args.some(a => a.includes('dispatch_apps')), false, 'no apps, no gateway');
  // A template can limit the apps: a list keeps only those, "none" drops them all.
  assert.deepEqual(Object.keys(JSON.parse(configure('claude', { extra: { dispatch_apps: 'Notion' } }, resolver, null, { connectors }).args[1]).mcpServers), ['mcp_notion']);
  assert.equal(configure('claude', { extra: { dispatch_apps: 'none' } }, resolver, null, { connectors }).args.some(a => a.includes('mcp_notion')), false);
@@ -45,6 +51,7 @@ test('memory is boss-only and never comes from a template', () => {
  assert.ok(!configure('claude', { extra: {} }, resolver).ids.includes('memory'));
  assert.deepEqual(configure('qoder', { extra: {} }, resolver, null, { memory: true }).ids, [], 'unsupported provider gets no memory and no error');
 });
+const gateway = apps => ({ command: process.execPath, args: [require('path').join(__dirname, 'mcp-apps.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', DISPATCH_APPS: JSON.stringify(apps.map(({ id, name, ...rest }) => ({ id, name, desc: '', ...rest }))), DISPATCH_APPS_CATALOG: '[]' } });
 test('antigravity and gemini receive stdio, HTTP, and connected MCP servers', () => {
  const url = 'http://127.0.0.1:8000/mcp';
  const connectors = [{ id: 'canva', name: 'Canva', url: 'http://127.0.0.1:5/x/canva' }];
@@ -54,7 +61,7 @@ test('antigravity and gemini receive stdio, HTTP, and connected MCP servers', ()
    dispatch_rustxng: { command: '/bin/rustxng', args: ['mcp'] },
    dispatch_unreal: { url },
    dispatch_memory: { command: process.execPath, args: [require('path').join(__dirname, 'mcp-memory.cjs')], env: { ELECTRON_RUN_AS_NODE: '1' } },
-   mcp_canva: { url: connectors[0].url },
+   dispatch_apps: gateway(connectors),
   },
  });
  assert.deepEqual(ag.connected, ['Canva']);
@@ -65,7 +72,7 @@ test('antigravity and gemini receive stdio, HTTP, and connected MCP servers', ()
   mcpServers: {
    dispatch_ddgs: { command: '/bin/ddgs', args: ['mcp'] },
    dispatch_unreal: { httpUrl: url },
-   mcp_canva: { httpUrl: connectors[0].url },
+   dispatch_apps: gateway(connectors),
   },
  });
  assert.deepEqual(gem.connected, ['Canva']);
@@ -80,8 +87,7 @@ test('copilot receives stdio, HTTP, memory and connected MCP servers in its mcp-
    dispatch_ddgs: { type: 'local', command: '/bin/ddgs', args: ['mcp'] },
    dispatch_unreal: { type: 'http', url },
    dispatch_memory: { type: 'local', command: process.execPath, args: [require('path').join(__dirname, 'mcp-memory.cjs')], env: { ELECTRON_RUN_AS_NODE: '1' } },
-   mcp_canva: { type: 'http', url: connectors[0].url },
-   mcp_playwright: { type: 'local', command: '/bin/npx', args: ['-y', '@playwright/mcp@latest'] },
+   dispatch_apps: { type: 'local', ...gateway([connectors[0], { ...connectors[1], command: '/bin/npx' }]) },
   },
  });
  assert.deepEqual(cp.connected, ['Canva', 'Playwright']);
