@@ -27,8 +27,11 @@ async function sessionCard(vault, a, ctx) {
   const rel = `${folderFor(vault, a.where, ctx.project)}/Last-Session.md`;
   const { day, time } = stamp();
   const card = `## ${day} ${time} · ${label} · ${sid}\n${body.trim()}\n`;
-  const cur = vault.read(rel);
-  if (!cur.exists) return vault.edit({ path: rel, expected_sha256: null, content: `# Last-Session\n\n${card}` });
+  vault.checkSecrets(body);
+  // read and write under one vault lock: the card is merged into the file as it is at that moment
+  return vault.transaction(({ read, edit }) => {
+  const cur = read(rel);
+  if (!cur.exists) return edit({ path: rel, expected_sha256: null, content: `# Last-Session\n\n${card}` });
   const text = cur.content.replace(/\r\n/g, '\n');
   const lines = text.split('\n');
   const mine = lines.findIndex(l => /^## /.test(l) && l.trimEnd().endsWith(`· ${sid}`));
@@ -36,9 +39,10 @@ async function sessionCard(vault, a, ctx) {
   if (mine >= 0) { let end = lines.findIndex((l, i) => i > mine && /^## /.test(l)); if (end < 0) end = lines.length; next = [...lines.slice(0, mine), ...card.trimEnd().split('\n'), '', ...lines.slice(end)].join('\n'); }
   else { const first = lines.findIndex(l => /^## /.test(l)); next = first < 0 ? `${text.trimEnd()}\n\n${card}` : [...lines.slice(0, first), ...card.trimEnd().split('\n'), '', ...lines.slice(first)].join('\n'); }
   if (cur.content.includes('\r\n')) next = next.replace(/\n/g, '\r\n');
-  const out = await vault.edit({ path: rel, expected_sha256: cur.sha256, content: next });
+  const out = edit({ path: rel, expected_sha256: cur.sha256, content: next });
   const size = next.length, limit = LIMITS['Last-Session.md'];
   return size > limit ? { ...out, warning: `${rel} is ${size} characters, over its ${limit} limit. Run memory_compact on it.` } : out;
+  });
 }
 
 // Receipts: the outcome of a piece of work, in the day's file daily/YYYY-MM-DD.md. The same event_id with the
@@ -59,16 +63,19 @@ async function receipt(vault, a, ctx) {
   for (const r of refs) if (!vault.read(r).exists) throw new Error(`Reference "${r}" is not a note in the vault.`);
   vault.checkSecrets(summary);
   const id = sha256(String(a.event_id || `${ctx.session}:${summary}`)).slice(0, 16), hash = sha256(JSON.stringify([summary, refs])).slice(0, 12);
+  // the duplicate check and the append run under one vault lock, so two approvals cannot both add it
+  return vault.transaction(({ read, edit }) => {
   for (const f of dailyFiles(vault).slice(-62)) {
-    const hit = receiptsIn(vault.read(`daily/${f}`).content || '', `daily/${f}`).find(x => x.id === id);
+    const hit = receiptsIn(read(`daily/${f}`).content || '', `daily/${f}`).find(x => x.id === id);
     if (hit) { if (hit.hash === hash) return { status: 'unchanged', path: hit.path }; throw new Error('Conflict: this event_id was already recorded with other content. Use a new event_id for a new outcome.'); }
   }
   const { day, time } = stamp(), rel = `daily/${day}.md`;
   const project = String(a.project || ctx.project || '').replace(/\n/g, ' ');
   const section = `## ${time}${project ? ` · ${project}` : ''}\n<!-- receipt:${id}:${hash} -->\n${summary}\n${refs.length ? `Kaynaklar: ${refs.map(r => `[[${r.replace(/\.md$/i, '')}]]`).join(', ')}\n` : ''}`;
-  const cur = vault.read(rel);
-  if (!cur.exists) return { ...(await vault.edit({ path: rel, expected_sha256: null, content: `${frontmatter({ kind: 'daily', date: day })}# ${day}\n\n${section}` })), id };
-  return { ...(await vault.edit({ path: rel, expected_sha256: cur.sha256, content: `${cur.content.replace(/\s*$/, '')}\n\n${section}` })), id };
+  const cur = read(rel);
+  if (!cur.exists) return { ...edit({ path: rel, expected_sha256: null, content: `${frontmatter({ kind: 'daily', date: day })}# ${day}\n\n${section}` }), id };
+  return { ...edit({ path: rel, expected_sha256: cur.sha256, content: `${cur.content.replace(/\s*$/, '')}\n\n${section}` }), id };
+  });
 }
 // "What did we do lately": receipts of the last N days (newest first) and open tasks. Agent-written claims, not verified facts.
 function recap(vault, a = {}) {
@@ -154,10 +161,11 @@ function audit(vault, a = {}) {
 
 // Compact: moves old Last-Session cards (and closed Threads topics) verbatim to <folder>/Arsiv/<File>-YYYY-MM.md
 // until the live file fits its limit. The newest card and every open thread stay. Nothing is summarised or deleted.
-async function compact(vault, a, ctx) {
-  const name = /thread/i.test(String(a.file)) ? 'Threads.md' : 'Last-Session.md', dir = folderFor(vault, a.where, ctx.project), rel = `${dir}/${name}`, limit = LIMITS[name];
-  const cur = vault.read(rel); if (!cur.exists) throw new Error(`${rel} does not exist.`);
-  const text = cur.content.replace(/\r\n/g, '\n');
+// Applied under one vault lock: the archive and the live file are written together, against the file the
+// suggestion was made for (ctx.expect: path -> sha256); a section already in the archive is not added twice.
+const compactTarget = (vault, a, ctx) => `${folderFor(vault, a.where, ctx.project)}/${/thread/i.test(String(a.file)) ? 'Threads.md' : 'Last-Session.md'}`;
+function compactPlan(cur, rel, name, dir) {
+  const limit = LIMITS[name], text = cur.content.replace(/\r\n/g, '\n');
   if (text.length <= limit) return { status: 'unchanged', path: rel, chars: text.length, limit };
   const parts = text.split(/\n(?=## )/), keep = [...parts], moved = [];
   const closed = i => /^##\s+(Önceki|Onceki|Previous|Kapanan|Kapalı|Kapali|Closed)/i.test(keep[i]);
@@ -166,14 +174,25 @@ async function compact(vault, a, ctx) {
   for (let i = keep.length - 1; i > 0 && size() > limit; i--) if (closed(i)) moved.unshift(...keep.splice(i, 1));
   if (name === 'Last-Session.md') { const firstCard = keep.findIndex(p => /^## /.test(p)); for (let i = keep.length - 1; i > firstCard && size() > limit; i--) if (/^## /.test(keep[i])) moved.unshift(...keep.splice(i, 1)); }
   const month = stamp().day.slice(0, 7), archive = `${dir}/Arsiv/${name.replace(/\.md$/, '')}-${month}.md`;
-  const plan = { path: rel, archive, moved: moved.map(p => p.split('\n')[0]), charsBefore: text.length, charsAfter: size() + 60, limit, needsRewrite: size() > limit };
-  if (a.dry_run !== false || !moved.length) return { status: 'plan', ...plan };
-  const pointer = `Arşivlenen metin: \`${archive}\``;
-  const live = keep.join('\n').replace(/\s*$/, '\n') + (keep.join('\n').includes(pointer) ? '' : `\n${pointer}\n`);
-  const arc = vault.read(archive), add = moved.join('\n').trim() + '\n';
-  await vault.edit({ path: archive, expected_sha256: arc.exists ? arc.sha256 : null, content: arc.exists ? `${arc.content.replace(/\s*$/, '')}\n\n${add}` : `${frontmatter({ visibility: 'private', kind: 'archive', source: rel })}${add}` });
-  const out = await vault.edit({ path: rel, expected_sha256: cur.sha256, content: cur.content.includes('\r\n') ? live.replace(/\n/g, '\r\n') : live });
-  return { ...out, ...plan };
+  return { status: 'plan', path: rel, archive, keep, movedText: moved, moved: moved.map(p => p.split('\n')[0]), charsBefore: text.length, charsAfter: size() + 60, limit, needsRewrite: size() > limit };
+}
+const publicPlan = ({ keep, movedText, ...p }) => p;
+async function compact(vault, a, ctx) {
+  const name = /thread/i.test(String(a.file)) ? 'Threads.md' : 'Last-Session.md', dir = folderFor(vault, a.where, ctx.project), rel = compactTarget(vault, a, ctx);
+  if (a.dry_run !== false) { const cur = vault.read(rel); if (!cur.exists) throw new Error(`${rel} does not exist.`); return publicPlan(compactPlan(cur, rel, name, dir)); }
+  return vault.transaction(({ read, edit }) => {
+    const cur = read(rel); if (!cur.exists) throw new Error(`${rel} does not exist.`);
+    if (ctx.expect && rel in ctx.expect && ctx.expect[rel] !== cur.sha256) throw new Error(`Conflict: ${rel} changed after this compaction was suggested; nothing was moved. Skip it and let the boss suggest it again.`);
+    const plan = compactPlan(cur, rel, name, dir);
+    if (plan.status !== 'plan' || !plan.movedText.length) return publicPlan(plan);
+    const pointer = `Arşivlenen metin: \`${plan.archive}\``;
+    const live = plan.keep.join('\n').replace(/\s*$/, '\n') + (plan.keep.join('\n').includes(pointer) ? '' : `\n${pointer}\n`);
+    const arc = read(plan.archive), had = (arc.content || '').replace(/\r\n/g, '\n');
+    const add = plan.movedText.filter(p => !had.includes(p.trim())).join('\n').trim();
+    if (add) edit({ path: plan.archive, expected_sha256: arc.exists ? arc.sha256 : null, content: arc.exists ? `${arc.content.replace(/\s*$/, '')}\n\n${add}\n` : `${frontmatter({ visibility: 'private', kind: 'archive', source: rel })}${add}\n` });
+    const out = edit({ path: rel, expected_sha256: cur.sha256, content: cur.content.includes('\r\n') ? live.replace(/\n/g, '\r\n') : live });
+    return { ...out, ...publicPlan(plan) };
+  });
 }
 
-module.exports = { noteCreate, noteEdit, sessionCard, receipt, receiptsIn, recap, task, learn, observation, triage, audit, compact, stamp, slug, LIMITS };
+module.exports = { compactTarget, noteCreate, noteEdit, sessionCard, receipt, receiptsIn, recap, task, learn, observation, triage, audit, compact, stamp, slug, LIMITS };

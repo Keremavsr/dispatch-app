@@ -148,3 +148,92 @@ test('MCP: vault off keeps the tool list; vault on adds tools, writes wait for a
     m.vault.close();
   } finally { for (const c of servers) c.kill(); for (const d of [root, home, ws]) rm(d); }
 });
+
+// A workspace with vault mode on and every boss write asking first (askBeforeSave).
+function vaultWorld() {
+  const root = tmp(), home = path.join(root, 'home', '.dispatch'), ws = path.join(root, 'ws', '.dispatch'), vault = path.join(root, 'Beyin');
+  fs.mkdirSync(vault, { recursive: true });
+  put(home, 'memory-global.json', JSON.stringify({ vaultEnabled: true, vaultPath: vault, askBeforeSave: true }));
+  put(ws, 'memory-project.json', JSON.stringify({ vaultProject: 'demo' }));
+  const store = (session, extra = {}) => create({ globalDir: home, projectDir: ws, log: path.join(ws, 'memory-log.jsonl'), session, ...extra });
+  // the index lives in home/.dispatch: close it before the folder goes (Windows keeps open files)
+  const done = () => { try { store().vault?.close(); } catch {} rm(root); };
+  return { root, vault, ws, store, done };
+}
+
+// Review M4: the card of one boss session stays one card, whoever approves it.
+test('approved session cards of one boss session update the same card', async () => {
+  const w = vaultWorld();
+  try {
+    const boss = w.store('sohbet01'), app = () => w.store(); // the app builds a new store, with a new random session, per click
+    for (const body of ['İlk durum.', 'İkinci durum.']) {
+      const c = await boss.propose({ tool: 'memory_session_card', args: { label: 'kasa', body }, note: 'Oturum kartı.' });
+      assert.equal(c.session, 'sohbet01');
+      await app().resolve(c.id, true);
+    }
+    const card = read(w.vault, 'projeler/demo/Last-Session.md');
+    assert.equal((card.match(/^## /gm) || []).length, 1, card);
+    assert.match(card, /· sohbet01\nİkinci durum\./);
+    boss.vault.close();
+  } finally { w.done(); }
+});
+
+// Review M5: approving applies the compaction the user was shown, or nothing.
+test('an approved compaction is refused when the file changed after the suggestion; archiving never duplicates', async () => {
+  const w = vaultWorld();
+  try {
+    const cards = Array.from({ length: 12 }, (_, i) => `## 2026-12-${String(20 - i).padStart(2, '0')} 10:00 · iş ${i} · s${i}\n${'Uydurma ayrıntı. '.repeat(20)}\n`);
+    put(w.vault, 'projeler/demo/Last-Session.md', `# Last-Session\n\n${cards.join('\n')}`);
+    const m = w.store('s');
+    const c = await m.propose({ tool: 'memory_compact', args: { file: 'Last-Session', dry_run: false }, note: 'Eski kartlar arşive.' });
+    assert.deepEqual(Object.keys(c.pre), ['projeler/demo/Last-Session.md']);
+    fs.appendFileSync(path.join(w.vault, 'projeler', 'demo', 'Last-Session.md'), '\nElle eklenen satır.\n');
+    await assert.rejects(w.store().resolve(c.id, true), /changed after this compaction was suggested/);
+    assert.equal(m.candidates().length, 1, 'still waiting');
+    assert.equal(fs.existsSync(path.join(w.vault, 'projeler', 'demo', 'Arsiv')), false, 'nothing archived');
+    await w.store().resolve(c.id, false);
+    // a retry after a half-done run: the archive already holds a card, it is not added again
+    put(w.vault, 'projeler/demo/Last-Session.md', `# Last-Session\n\n${cards.join('\n')}`);
+    const v = m.vault, last = cards[cards.length - 1].trim();
+    put(w.vault, `projeler/demo/Arsiv/Last-Session-${T.stamp().day.slice(0, 7)}.md`, `---\n{"visibility":"private"}\n---\n${last}\n`);
+    await T.compact(v, { file: 'Last-Session', dry_run: false }, { project: 'demo' });
+    const arc = read(w.vault, `projeler/demo/Arsiv/Last-Session-${T.stamp().day.slice(0, 7)}.md`);
+    assert.equal(arc.split(last).length - 1, 1, 'each card once');
+    assert.match(read(w.vault, 'projeler/demo/Last-Session.md'), /Arşivlenen metin:/);
+    v.close();
+  } finally { w.done(); }
+});
+
+// Review M6: a secret-looking value never reaches a file, the suggestion queue or the activity log.
+test('secret filter covers suggestions of every tool, the activity log and the final text of a partial edit', async () => {
+  const w = vaultWorld();
+  try {
+    const m = w.store('s'), fake = 'api_key = sahte-0000-1111';
+    await assert.rejects(m.propose({ tool: 'add_observations', args: { observations: [{ entityName: 'x', contents: [fake] }] }, note: 'not' }), /Refused/);
+    await assert.rejects(m.propose({ tool: 'memory_learn', args: { title: 'a', summary: 'b' }, note: `Not: ${fake}` }), /Refused/);
+    assert.equal(fs.existsSync(m.candidatesFile) ? read(m.candidatesFile, '').includes('sahte-0000') : false, false);
+    m.record({ by: 'boss', tool: 'memory_observation', detail: fake, ok: false, error: `Refused: ${fake}` });
+    const log = fs.readFileSync(path.join(w.ws, 'memory-log.jsonl'), 'utf8');
+    assert.doesNotMatch(log, /sahte-0000/); assert.match(log, /\[gizlendi\]/);
+    // an anchor edit that completes "password = <value>" only in the final text
+    put(w.vault, 'Ana/Notlar.md', '# Notlar\n\npassword = X\n');
+    const r = m.vault.read('Ana/Notlar.md');
+    await assert.rejects(m.vault.edit({ path: 'Ana/Notlar.md', expected_sha256: r.sha256, edits: [{ old: '= X', new: '= X-sahte0000' }] }), /Refused/);
+    assert.equal(read(w.vault, 'Ana/Notlar.md'), '# Notlar\n\npassword = X\n');
+    m.vault.close();
+  } finally { w.done(); }
+});
+
+// Review M8: the opening prompt follows the same visibility rule as search.
+test('a private or rejected companion note never reaches the opening prompt', () => {
+  const w = vaultWorld();
+  try {
+    put(w.vault, 'Ana/Core.md', '---\nvisibility: private\n---\n# Core\n\nGİZLİ-ÇEKİRDEK metni.\n');
+    put(w.vault, 'Ana/Kurallar.md', '---\n{"validity":"rejected"}\n---\n# Kurallar\n\n- REDDEDİLMİŞ kural.\n');
+    put(w.vault, 'projeler/demo/Core.md', '# Demo\n\nAçık proje notu.\n');
+    const m = w.store('s'), text = m.promptText({ provider: 'codex' });
+    assert.match(text, /Açık proje notu/);
+    assert.doesNotMatch(text, /GİZLİ-ÇEKİRDEK|REDDEDİLMİŞ/);
+    m.vault.close();
+  } finally { w.done(); }
+});

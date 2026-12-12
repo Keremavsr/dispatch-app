@@ -2,11 +2,13 @@
 // Dispatch memory MCP server (stdio, JSON-RPC 2.0, no dependencies). Given to the boss only.
 // Tool set follows the official MCP Memory server (create_entities, add_observations, ...) with a
 // `scope` argument, plus tiered reads: memory_search (L1) and memory_open (L2).
-// Env: DISPATCH_MEMORY_GLOBAL_DIR, DISPATCH_MEMORY_PROJECT_DIR, DISPATCH_MEMORY_LOG, DISPATCH_AGENT.
+// Env: DISPATCH_MEMORY_GLOBAL_DIR, DISPATCH_MEMORY_PROJECT_DIR, DISPATCH_MEMORY_LOG, DISPATCH_AGENT,
+// DISPATCH_MEMORY_SESSION (the boss chat, so its Last-Session card stays one card across restarts and approvals).
 const memory = require('./memory.cjs').create({
   globalDir: process.env.DISPATCH_MEMORY_GLOBAL_DIR || require('node:path').join(require('node:os').homedir(), '.dispatch'),
   projectDir: process.env.DISPATCH_MEMORY_PROJECT_DIR || require('node:path').join(process.cwd(), '.dispatch'),
   log: process.env.DISPATCH_MEMORY_LOG || '',
+  watchVault: true,
 });
 const AGENT = process.env.DISPATCH_AGENT || 'boss';
 

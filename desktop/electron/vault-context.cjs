@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseNote, fold } = require('./vault.cjs');
+const { parseNote, fold, hiddenMeta } = require('./vault.cjs');
 
 const WEIGHTS = { rules: 0.40, card: 0.15, threads: 0.12, core: 0.08, journal: 0.06, notes: 0.06 };
 const strip = text => parseNote(text).body.replace(/^\s+|\s+$/g, '');
@@ -114,6 +114,7 @@ function build(vault, { project, budgetTokens = 3000, sharedBudgetTokens = 400, 
   for (const [rel, kind, view] of srcs) {
     let file; try { file = vault.abs(rel); } catch { continue; }
     let raw; try { raw = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    if (hiddenMeta(parseNote(raw).meta)) continue; // private, rejected or retired: never in the prompt, like search
     let real = file; try { real = fs.realpathSync(file); } catch {}
     if (alreadyLoaded.has(real.toLowerCase())) { loaded.push(rel); continue; }
     const text = view(raw);

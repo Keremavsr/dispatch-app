@@ -19,7 +19,7 @@ const tokens = text => Math.ceil(String(text || '').length / 4);
 const words = s => String(s || '').toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
 const readJson = f => { try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
 
-function create({ globalDir, projectDir, log }) {
+function create({ globalDir, projectDir, log, watchVault = false, session: sessionId }) {
   const dirs = { global: path.join(globalDir, 'memory'), project: path.join(projectDir, 'memory') };
   // Distinct names, so the two scopes never share a file even when the workspace is the home folder.
   const files = { global: path.join(dirs.global, 'global.jsonl'), project: path.join(dirs.project, 'project.jsonl') };
@@ -27,7 +27,7 @@ function create({ globalDir, projectDir, log }) {
   const settings = () => ({ ...GLOBAL_DEFAULTS, ...readJson(settingsFiles.global), ...PROJECT_DEFAULTS, ...readJson(settingsFiles.project) });
   // Vault mode is read once per store; the boss's memory server lives for one session.
   const here = path.dirname(projectDir), first = settings();
-  const vault = first.vaultEnabled && first.vaultPath ? require('./vault.cjs').open({ root: first.vaultPath, stateDir: globalDir, companionDir: first.vaultCompanionDir || 'Ana', secretFilter: first.secretFilter !== false }) : null;
+  const vault = first.vaultEnabled && first.vaultPath ? require('./vault.cjs').open({ root: first.vaultPath, stateDir: globalDir, companionDir: first.vaultCompanionDir || 'Ana', secretFilter: first.secretFilter !== false, watch: watchVault }) : null;
   const vaultProject = () => String(settings().vaultProject || '').trim() || path.basename(here);
   const graphs = vault ? { global: vault.graph(vault.companionDir), project: vault.graph(vault.projectDir(vaultProject())) } : { global: new KnowledgeGraphManager(files.global), project: new KnowledgeGraphManager(files.project) };
   function saveSettings(patch) {
@@ -57,6 +57,8 @@ function create({ globalDir, projectDir, log }) {
 
   function record(entry) {
     if (!log) return;
+    // in vault mode nothing that looks like a secret reaches the activity log, not even a refused write
+    if (vault) entry = { ...entry, ...(entry.detail != null ? { detail: vault.mask(entry.detail) } : {}), ...(entry.error != null ? { error: vault.mask(entry.error) } : {}) };
     try { fs.mkdirSync(path.dirname(log), { recursive: true }); fs.appendFileSync(log, JSON.stringify({ t: new Date().toISOString(), ...entry }) + '\n'); } catch {}
   }
   function activity(limit = 200) {
@@ -79,21 +81,27 @@ function create({ globalDir, projectDir, log }) {
     delete_relations: (g, a) => g.deleteRelations(a.relations || []),
   };
   // Vault writes (vault-tools.cjs): notes, the session card, receipts, tasks, lessons, observations, compaction.
-  const session = process.env.DISPATCH_MEMORY_SESSION || require('node:crypto').randomBytes(4).toString('hex');
-  const VT = vault ? require('./vault-tools.cjs') : null, ctx = () => ({ project: vaultProject(), session });
+  // The boss session: from the engine (the boss chat id), so a suggestion approved later by another store
+  // (the app's approve button) still updates the same Last-Session card.
+  const session = String(sessionId || process.env.DISPATCH_MEMORY_SESSION || require('node:crypto').randomBytes(4).toString('hex'));
+  const VT = vault ? require('./vault-tools.cjs') : null, ctx = c => ({ project: vaultProject(), session: c?.session || session });
   const VAULT_WRITES = vault ? {
-    memory_note_create: a => VT.noteCreate(vault, a), memory_note_edit: a => VT.noteEdit(vault, a), memory_session_card: a => VT.sessionCard(vault, a, ctx()),
-    memory_receipt: a => VT.receipt(vault, a, ctx()), memory_task: a => VT.task(vault, a, ctx()), memory_learn: a => VT.learn(vault, a, ctx()),
-    memory_observation: a => VT.observation(vault, a), memory_compact: a => VT.compact(vault, { ...a, dry_run: false }, ctx()),
+    memory_note_create: a => VT.noteCreate(vault, a), memory_note_edit: a => VT.noteEdit(vault, a), memory_session_card: (a, c) => VT.sessionCard(vault, a, ctx(c)),
+    memory_receipt: (a, c) => VT.receipt(vault, a, ctx(c)), memory_task: (a, c) => VT.task(vault, a, ctx(c)), memory_learn: (a, c) => VT.learn(vault, a, ctx(c)),
+    memory_observation: a => VT.observation(vault, a), memory_compact: (a, c) => VT.compact(vault, { ...a, dry_run: false }, { ...ctx(c), expect: c?.pre }),
   } : {};
   const vaultWritable = () => { if (!settings().bossCanWrite) throw new Error('Memory is read-only: the user turned off "Boss can write" in Dispatch settings.'); };
-  const apply = (tool, args) => {
-    if (VAULT_WRITES[tool]) { vaultWritable(); return VAULT_WRITES[tool](args); }
+  // c: the suggestion being approved (its session and the file state it was made against), absent for direct writes
+  const apply = (tool, args, c) => {
+    if (VAULT_WRITES[tool]) { vaultWritable(); return VAULT_WRITES[tool](args, c); }
     if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`); return WRITES[tool](writable(args.scope), args);
   };
-  function propose({ tool, args, note, by = 'boss' }) {
+  // What a suggestion was made against: compaction must archive exactly the text the user was shown.
+  const preconditions = (tool, args) => tool === 'memory_compact' ? (p => ({ [p.path]: p.sha256 }))(vault.read(VT.compactTarget(vault, args, ctx()))) : undefined;
+  async function propose({ tool, args, note, by = 'boss' }) {
     if (!WRITES[tool] && !VAULT_WRITES[tool]) throw new Error(`Unknown memory write ${tool}`);
-    if (VAULT_WRITES[tool]) { vaultWritable(); vault.checkSecrets(args); } else writable(args.scope); // same checks as a direct write: scope on, boss may write
+    if (VAULT_WRITES[tool]) vaultWritable(); else writable(args.scope); // same checks as a direct write: scope on, boss may write
+    if (vault) vault.checkSecrets(args, note); // nothing secret-looking is stored, not even as a suggestion
     const { note: _n, ...clean } = args;
     const key = JSON.stringify([tool, clean]);
     return withCandidates(items => {
@@ -104,7 +112,7 @@ function create({ globalDir, projectDir, log }) {
       if (items.some(c => c.status === 'rejected' && JSON.stringify([c.tool, c.args]) === key)) throw new Error('The user already skipped this exact suggestion. Do not propose it again.');
       const waiting = items.filter(c => c.status === 'pending').length;
       if (waiting >= 3) throw new Error(`${waiting} memory suggestions already wait for the user. Do not add more until they decide; fold anything important into one later write.`);
-      const c = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), by, tool, scope: clean.scope || 'project', note: String(note || '').trim().slice(0, 300), args: clean, status: 'pending' };
+      const c = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), by, tool, scope: clean.scope || 'project', note: String(note || '').trim().slice(0, 300), args: clean, status: 'pending', ...(vault ? { session, pre: preconditions(tool, clean) } : {}) };
       items.push(c);
       // Keep the file small: every pending one, and the last 50 decided.
       const decided = items.filter(x => x.status !== 'pending');
@@ -118,7 +126,7 @@ function create({ globalDir, projectDir, log }) {
       const c = items.find(x => x.id === id && x.status === 'pending');
       if (!c) throw new Error('This suggestion was already handled.');
       if (approve) {
-        await apply(c.tool, c.args);
+        await apply(c.tool, c.args, c);
         record({ by: `${c.by} (you approved)`, tool: c.tool, scope: c.scope, detail: c.note.slice(0, 400), ok: true });
       } else record({ by: 'you', tool: 'rejected', scope: c.scope, detail: c.note.slice(0, 400), ok: true });
       c.status = approve ? 'saved' : 'rejected'; c.decidedAt = new Date().toISOString();
@@ -178,8 +186,8 @@ function create({ globalDir, projectDir, log }) {
     const label = h => !h.project ? 'global' : h.project.toLowerCase() === mine ? 'project' : 'projects';
     const allowed = new Set(scope === 'projects' ? ['projects'] : sc.length === 1 ? sc : [...sc, 'projects']);
     const n = Math.max(1, Math.min(25, Number(limit) || 6));
-    return vault.search(query, { project: project || (sc.length === 1 && sc[0] === 'project' ? vaultProject() : undefined), kind, limit: 50 })
-      .map(h => ({ ...h, scope: label(h) })).filter(h => project || allowed.has(h.scope)).slice(0, n);
+    return vault.search(query, { project: project || (sc.length === 1 && sc[0] === 'project' ? vaultProject() : undefined), kind, limit: n, filter: project ? undefined : x => allowed.has(label(x)) })
+      .map(h => ({ ...h, scope: label(h) }));
   }
   const isPath = n => /[\\/]/.test(n) || /\.md$/i.test(n);
   // L2: full entities and every relation touching them. In vault mode a note path returns the note and its sha256.
