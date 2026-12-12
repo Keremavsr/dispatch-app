@@ -61,4 +61,12 @@ Testler yalnız geçici klasörde sahte veriyle. Kerem'in gerçek verisinde boss
 5. Arayüz: Memory görünümünde kasa modu, yol, proje eşleme, göç düğmesi (plan → onay → uygula).
 6. CLAUDE.md/AGENTS.md yönetilen bölüm.
 
+## 9. Uygulamada netleşenler
+- Git'te izlenen `beyin/` taşınmaz: dosyalar depoda kalır, `projeler/<ad>` depodaki `beyin/`'e junction olur; indeks junction'ları izler. Plan her proje için seçilen yolu yazar.
+- Çift yükleme önlemi yolları gerçek yola çözer (junction dahil): `~/.claude/CLAUDE.md` junction üzerinden `Ana/` dosyalarını içe aktarıyorsa Claude boss'ta o dosyalar L0'a ikinci kez girmez.
+- Sır süzgeci (`secretFilter`) kasa modunda varsayılan açık: parola, token, anahtar kalıbı görülen not, receipt, görev ve gözlem yazılmaz.
+- Göçte bütün JSONL varlıkları `hafiza/` altına girer (beyin dosyalarıyla çakışsa da); `memory_audit` yakın kopyaları listeler.
+- `node:sqlite` (FTS5) kurulu Dispatch.exe'de (Electron 45.2.3) `ELECTRON_RUN_AS_NODE` ile doğrulandı; yüklenemezse aynı arama düz JS BM25 ile çalışır.
+- Geri alma, göçten sonra yapılan değişiklikleri korur: taşınan klasör tüm yeni dosyalarıyla geri gider; göçün yazdığı ve sonradan düzenlenen not `Arsiv/geri-alma-<tarih>/` altına kopyalanır.
+
 Bilinen sınır: avenox'taki gibi kapsam bir güvenlik duvarı değil, kaza korumasıdır; kabuğu olan ajan kasa dosyasını doğrudan okuyabilir. Arama kelime tabanlıdır, anlam araması yoktur.
