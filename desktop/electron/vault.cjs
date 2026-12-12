@@ -165,7 +165,14 @@ function walk(root) {
   return out;
 }
 
-function open({ root, stateDir, companionDir = 'Ana', secretFilter = true, store: storeKind } = {}) {
+// One open vault per folder and settings in a process (the app builds a memory store per request); close() forgets it.
+const opened = new Map();
+function open(opts = {}) {
+  const key = JSON.stringify([path.resolve(opts.root || ''), opts.stateDir, opts.companionDir || 'Ana', opts.secretFilter !== false, opts.store || '']);
+  if (!opened.has(key)) { const v = openVault(opts); const close = v.close; v.close = () => { opened.delete(key); close(); }; opened.set(key, v); }
+  return opened.get(key);
+}
+function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, store: storeKind } = {}) {
   if (!root) throw new Error('No vault folder set.');
   root = path.resolve(root);
   const key = sha256(root.toLowerCase()).slice(0, 12);

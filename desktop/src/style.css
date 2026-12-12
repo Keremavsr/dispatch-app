@@ -1066,6 +1066,10 @@ html.overlay-window, html.overlay-window body, html.overlay-window #root { backg
 .move-list .setting-row code { font-family: var(--font-mono); font-size: var(--text-xs, 12px); overflow-wrap: anywhere; }
 .mem-budget { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 .mem-budget input { width: 90px; }
+.mem-path { width: min(360px, 50%); }
+.mem-actions-inline { display: flex; gap: 8px; }
+.setting-row.mem-plan { flex-direction: column; align-items: stretch; }
+.mem-plan .mem-actions-inline { justify-content: flex-end; }
 label.setting-row { cursor: var(--cursor-pointer); }
 @media (max-width: 860px) { .mem-body { grid-template-columns: 1fr; } .mem-grid { grid-template-columns: 1fr; } }
 

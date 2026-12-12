@@ -8,7 +8,8 @@ type Entity = { name: string; entityType: string; observations: string[]; summar
 type Relation = { from: string; to: string; relationType: string };
 type Scope = "project" | "global";
 type Snapshot = {
-  settings: { projectEnabled: boolean; globalEnabled: boolean; includeGlobal: boolean; autoInject: boolean; bossCanWrite: boolean; askBeforeSave: boolean; budgetTokens: number; disableProviderMemory: boolean };
+  settings: { projectEnabled: boolean; globalEnabled: boolean; includeGlobal: boolean; autoInject: boolean; bossCanWrite: boolean; askBeforeSave: boolean; budgetTokens: number; disableProviderMemory: boolean; vaultEnabled: boolean; vaultPath: string; vaultProject: string; vaultBudgetTokens: number; sharedBudgetTokens: number; secretFilter: boolean; instructionBlock: boolean; vaultLastManifest: string };
+  vault: { root: string; project: string; companionDir: string; store: string; projects: string[]; notes: number } | null;
   scopes: Record<Scope, { file: string; enabled: boolean; entities: Entity[]; relations: Relation[]; tokens: number }>;
   overview: { text: string; shown: number; total: number; tokens: number };
   activity: { t: string; by: string; tool: string; scope: string; detail?: string; ok: boolean; tokens?: number; results?: number; error?: string }[];
@@ -17,7 +18,7 @@ type Draft = { name: string; entityType: string; summary: string; pinned: boolea
 
 const army = () => (window as any).army;
 const clean = (e: unknown) => String(e).replace(/^Error: Error invoking remote method '[^']+': (Error: )?/, "");
-const TOOL_LABEL: Record<string, string> = { memory_search: "Searched", memory_open: "Opened", memory_overview: "Read index", create_entities: "Created", add_observations: "Added facts", update_entity: "Updated", create_relations: "Linked", delete_observations: "Removed facts", delete_entities: "Deleted", delete_relations: "Unlinked", proposed: "Suggested", rejected: "Skipped" };
+const TOOL_LABEL: Record<string, string> = { memory_search: "Searched", memory_open: "Opened", memory_overview: "Read index", create_entities: "Created", add_observations: "Added facts", update_entity: "Updated", create_relations: "Linked", delete_observations: "Removed facts", delete_entities: "Deleted", delete_relations: "Unlinked", proposed: "Suggested", rejected: "Skipped", memory_note_create: "Created note", memory_note_edit: "Edited note", memory_session_card: "Session card", memory_receipt: "Recorded outcome", memory_recap: "Recap", memory_task: "Task", memory_learn: "Lesson", memory_observation: "Observation", memory_triage: "Triage", memory_audit: "Audit", memory_compact: "Compacted" };
 
 function useMemory() {
   const [data, setData] = useState<Snapshot | null>(null);
@@ -45,6 +46,7 @@ export function MemorySettings({ open }: { open: () => void }) {
     ["disableProviderMemory", "Turn off Claude's own memory for the boss", "So facts are kept in one place you can see"],
   ];
   return (
+    <>
     <section className="settings-group">
       <h2 className="label">Memory</h2>
       <p className="setting-note">Only the boss uses memory. Other agents get the facts they need inside their task.</p>
@@ -63,6 +65,68 @@ export function MemorySettings({ open }: { open: () => void }) {
         <Button className="secondary" onClick={open}>Open memory</Button>
       </div>
       {error && <p className="tpl-error">{error}</p>}
+    </section>
+    <VaultSettings data={data} set={set} load={load} setError={setError} />
+    </>
+  );
+}
+
+/** Settings > Memory > Vault: one Markdown folder for every project, the project this workspace maps to, budgets and the move of existing memory. */
+function VaultSettings({ data, set, load, setError }: { data: Snapshot; set: (patch: Partial<Snapshot["settings"]>) => Promise<unknown>; load: () => Promise<unknown>; setError: (e: string) => void }) {
+  const s = data.settings;
+  const [plan, setPlan] = useState<{ text: string; warnings: string[] } | null>(null);
+  const [done, setDone] = useState("");
+  const [path, setPath] = useState(s.vaultPath);
+  const fail = (e: unknown) => setError(clean(e));
+  const preview = () => { setDone(""); return army().memory.vaultPlan(path).then(setPlan).catch(fail); };
+  const apply = async () => {
+    if (!await ask.confirm("Move your memory into the vault?", { description: "Everything is copied to a backup folder first. Old folders keep working through links, and Undo puts everything back.", action: "Move" })) return;
+    await army().memory.vaultApply(path).then((r: { manifest: string }) => { setPlan(null); setDone(`Done. Backup and undo list: ${r.manifest}`); return load(); }).catch(fail);
+  };
+  const undo = async () => {
+    if (!await ask.confirm("Undo the move into the vault?", { description: "Folders go back where they were, with every change made since. Notes the move created and you edited later are kept in the vault's Arsiv folder.", action: "Undo", danger: true })) return;
+    await army().memory.vaultRollback().then(() => { setDone("Undone."); return load(); }).catch(fail);
+  };
+  return (
+    <section className="settings-group">
+      <h2 className="label">Vault</h2>
+      <p className="setting-note">One folder of Markdown notes holds the memory of every project, and you can open it in Obsidian. Off keeps memory as it is.</p>
+      <label className="setting-row">
+        <div><b>Use one vault for every project</b><p>{data.vault ? `${data.vault.notes} notes, ${data.vault.projects.length} projects. This workspace is "${data.vault.project}".` : "The boss reads and writes the vault instead of this workspace's memory file."}</p></div>
+        <input type="checkbox" aria-label="Use one vault for every project" checked={!!s.vaultEnabled} disabled={!s.vaultPath} onChange={e => void set({ vaultEnabled: e.target.checked })} />
+      </label>
+      <label className="setting-row">
+        <div><b>Vault folder</b><p>A folder outside your projects, for example Beyin in your home folder.</p></div>
+        <input className="mem-path" aria-label="Vault folder" value={path} placeholder="C:\\Users\\you\\Beyin" onChange={e => setPath(e.target.value)} onBlur={() => void set({ vaultPath: path })} />
+      </label>
+      <label className="setting-row">
+        <div><b>This workspace in the vault</b><p>Folder name under projeler/. Empty uses the workspace folder name.</p></div>
+        <input aria-label="Vault project" defaultValue={s.vaultProject} placeholder={data.vault?.project || "project"} onBlur={e => void set({ vaultProject: e.target.value })} />
+      </label>
+      <label className="setting-row">
+        <div><b>Opening budget</b><p>Most tokens of main and project notes the boss starts with. A cut part names its file.</p></div>
+        <span className="mem-budget"><input type="number" min={0} max={20000} step={500} aria-label="Vault opening budget in tokens" defaultValue={s.vaultBudgetTokens} onBlur={e => void set({ vaultBudgetTokens: Number(e.target.value) })} /> tokens</span>
+      </label>
+      <label className="setting-row">
+        <div><b>Lessons from other projects</b><p>Most tokens for lessons and patterns other projects saved. 0 leaves them out.</p></div>
+        <span className="mem-budget"><input type="number" min={0} max={20000} step={100} aria-label="Lessons budget in tokens" defaultValue={s.sharedBudgetTokens} onBlur={e => void set({ sharedBudgetTokens: Number(e.target.value) })} /> tokens</span>
+      </label>
+      <label className="setting-row">
+        <div><b>Refuse secrets</b><p>A note, outcome or task that looks like a password, token or key is not written.</p></div>
+        <input type="checkbox" aria-label="Refuse secrets" checked={s.secretFilter !== false} onChange={e => void set({ secretFilter: e.target.checked })} />
+      </label>
+      <div className="setting-row">
+        <div><b>Move existing memory in</b><p>Brain folders, Claude's global brain and Dispatch memory of your recent workspaces. See the plan first; nothing changes until you press Move.</p></div>
+        <span className="mem-actions-inline">
+          {s.vaultLastManifest && <Button className="ghost" onClick={() => void undo()}>Undo move</Button>}
+          <Button className="secondary" disabled={!path.trim()} onClick={() => void preview()}>Show plan</Button>
+        </span>
+      </div>
+      {plan && <div className="setting-row mem-plan">
+        <pre className="mem-index">{plan.text}</pre>
+        <span className="mem-actions-inline"><Button className="ghost" onClick={() => setPlan(null)}>Close</Button><Button className="primary" onClick={() => void apply()}>Move</Button></span>
+      </div>}
+      {done && <p className="setting-note">{done}</p>}
     </section>
   );
 }
@@ -103,7 +167,7 @@ export function Memory() {
         <button type="button" className="icon-button lg" title={`Show ${current.file}`} aria-label="Show memory file in folder" onClick={() => army().memory.reveal(scope)}><FolderArrowDownIcon /></button>
       </div>
       <p className="page-lead mem-lead">
-        {!current.enabled ? `${scope === "project" ? "Project" : "Global"} memory is off, so the boss cannot see these entries. Turn it on in Settings.` : `Only the boss reads and writes this. ${data.scopes[scope].entities.length} entries, about ${current.tokens} tokens in full; the boss starts with about ${data.overview.tokens} tokens and searches for the rest.`}
+        {data.vault ? `Vault ${data.vault.root}: ${scope === "project" ? `entries of projeler/${data.vault.project}/hafiza` : `entries of ${data.vault.companionDir}/hafiza`}, ${data.scopes[scope].entities.length} of them. The boss starts with about ${data.overview.tokens} tokens of notes and searches the rest of the vault.` : !current.enabled ? `${scope === "project" ? "Project" : "Global"} memory is off, so the boss cannot see these entries. Turn it on in Settings.` : `Only the boss reads and writes this. ${data.scopes[scope].entities.length} entries, about ${current.tokens} tokens in full; the boss starts with about ${data.overview.tokens} tokens and searches for the rest.`}
       </p>
       <div className="mem-toolbar">
         <div className="mem-seg" role="tablist" aria-label="Memory scope">

@@ -1701,20 +1701,28 @@ let memoryWatcher = null;
 function watchMemory() {
   memoryWatcher?.close();
   const m = memoryStore();
-  memoryWatcher = chokidar.watch([...Object.values(m.files), ...Object.values(m.settingsFiles), path.join(workspace, '.dispatch', 'memory-log.jsonl'), m.candidatesFile], { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 120 } });
+  // In vault mode the vault folder is watched too (notes edited in Obsidian or by hand show up at once).
+  memoryWatcher = chokidar.watch([...Object.values(m.files), ...Object.values(m.settingsFiles), path.join(workspace, '.dispatch', 'memory-log.jsonl'), m.candidatesFile, ...(m.vault ? [m.vault.root] : [])], { ignoreInitial: true, ignored: p => /[\\/](\.[^\\/]+|node_modules)$/.test(p), awaitWriteFinish: { stabilityThreshold: 120 } });
   memoryWatcher.on('all', file => notify(path.resolve(file) === path.resolve(m.candidatesFile) ? 'memory-candidates' : 'memory-changed', null));
 }
 async function memorySnapshot() {
   const m = memoryStore(), scopes = {};
   for (const s of memoryLib.SCOPES) { const g = await m.graph(s); scopes[s] = { file: m.files[s], enabled: m.enabled(s), entities: g.entities, relations: g.relations, tokens: m.tokens(g.entities.map(e => [e.name, e.entityType, e.summary, ...e.observations].join(' ')).join('\n')) }; }
-  const o = m.overview();
-  return { settings: m.settings(), scopes, overview: { text: o.text, shown: o.shown, total: o.total, tokens: o.tokens }, activity: m.activity() };
+  const o = m.overview(undefined, {});
+  const vault = m.vault ? { root: m.vault.root, project: m.vaultProject(), companionDir: m.vault.companionDir, store: m.vault.store, projects: m.vault.projects(), notes: m.vault.notes().length } : null;
+  return { vault, settings: m.settings(), scopes, overview: { text: o.text, shown: o.shown, total: o.total, tokens: o.tokens }, activity: m.activity() };
 }
 const memScope = s => { if (!memoryLib.SCOPES.includes(s)) throw new Error('Unknown memory scope'); return s; };
 ipcMain.handle('memory:get', () => memorySnapshot());
 ipcMain.handle('memory:candidates', () => memoryStore().candidates());
 ipcMain.handle('memory:resolve', (_e, id, approve) => memoryStore().resolve(String(id), !!approve));
-ipcMain.handle('memory:settings', (_e, patch) => memoryStore().saveSettings(patch || {}));
+ipcMain.handle('memory:settings', (_e, patch) => { const out = memoryStore().saveSettings(patch || {}); if (patch && ('vaultEnabled' in patch || 'vaultPath' in patch)) watchMemory(); return out; });
+// Vault migration (vault-migrate.cjs): plan shows what would happen; apply backs up, moves and turns vault mode on.
+const vaultMigrate = require('./vault-migrate.cjs');
+const vaultPlan = vaultPath => vaultMigrate.plan({ vault: String(vaultPath || '').trim(), globalDir: globalDir(), home: process.env.DISPATCH_TEST_HOME || os.homedir(), workspaces: [...new Set([workspace, ...recentWorkspaces()])] });
+ipcMain.handle('memory:vault-plan', (_e, vaultPath) => { const p = vaultPlan(vaultPath); return { text: vaultMigrate.describe(p), steps: p.steps.length, warnings: p.warnings }; });
+ipcMain.handle('memory:vault-apply', (_e, vaultPath) => { const r = vaultMigrate.apply(vaultPlan(vaultPath)); memoryStore().saveSettings({ vaultLastManifest: r.manifest }); watchMemory(); notify('memory-changed', null); return r; });
+ipcMain.handle('memory:vault-rollback', () => { const f = memoryStore().settings().vaultLastManifest; if (!f) throw new Error('No migration to undo.'); const r = vaultMigrate.rollback(f); memoryStore().saveSettings({ vaultLastManifest: '' }); watchMemory(); notify('memory-changed', null); return r; });
 ipcMain.handle('memory:save', async (_e, scope, entity, isNew) => {
   const m = memoryStore(), g = m.graphs[memScope(scope)];
   const name = String(entity?.name || '').trim(); if (!name) throw new Error('Name is required');
@@ -1726,7 +1734,7 @@ ipcMain.handle('memory:save', async (_e, scope, entity, isNew) => {
 });
 ipcMain.handle('memory:delete', async (_e, scope, name) => { const m = memoryStore(); await m.graphs[memScope(scope)].deleteEntities([String(name)]); m.record({ by: 'user', tool: 'delete_entities', scope, detail: String(name), ok: true }); return true; });
 ipcMain.handle('memory:relation', async (_e, scope, relation, remove) => { const m = memoryStore(), g = m.graphs[memScope(scope)]; const r = { from: String(relation.from), to: String(relation.to), relationType: String(relation.relationType || '').trim() }; if (!r.relationType) throw new Error('Relation type is required'); if (remove) await g.deleteRelations([r]); else await g.createRelations([r]); m.record({ by: 'user', tool: remove ? 'delete_relations' : 'create_relations', scope, detail: `${r.from} ${r.relationType} ${r.to}`, ok: true }); return true; });
-ipcMain.handle('memory:reveal', (_e, scope) => { const f = memoryStore().files[memScope(scope)]; fs.mkdirSync(path.dirname(f), { recursive: true }); if (fs.existsSync(f)) shell.showItemInFolder(f); else void shell.openPath(path.dirname(f)); return true; });
+ipcMain.handle('memory:reveal', (_e, scope) => { const m = memoryStore(); if (m.vault) { const dir = m.vault.abs(memScope(scope) === 'global' ? m.vault.companionDir : m.vault.projectDir(m.vaultProject())); fs.mkdirSync(dir, { recursive: true }); void shell.openPath(dir); return true; } const f = m.files[memScope(scope)]; fs.mkdirSync(path.dirname(f), { recursive: true }); if (fs.existsSync(f)) shell.showItemInFolder(f); else void shell.openPath(path.dirname(f)); return true; });
 ipcMain.handle('memory:clear-activity', () => { try { fs.writeFileSync(path.join(workspace, '.dispatch', 'memory-log.jsonl'), ''); } catch {} return true; });
 const builtinEnv = (id, opts = {}) => id === 'blender' ? { DISPATCH_BLENDER_EXE: require('./blender.cjs').exe() } : id === 'servers' ? { DISPATCH_SERVERS_URL: serversBridge.url, DISPATCH_AGENT: opts.agent || 'agent' } : id === 'memory' ? { DISPATCH_MEMORY_GLOBAL_DIR: globalDir(), DISPATCH_MEMORY_PROJECT_DIR: path.join(workspace, '.dispatch'), DISPATCH_MEMORY_LOG: path.join(workspace, '.dispatch', 'memory-log.jsonl'), DISPATCH_AGENT: 'boss' } : id === 'comfyui' ? { COMFY_URL: tools.comfyConfig().url, COMFY_ROOT: tools.comfyConfig().layout?.root || '', DISPATCH_OUTPUTS: outputsFile() } : id === 'voicestudio' ? { VOICE_URL: tools.voiceUrl(), DISPATCH_OUTPUTS: outputsFile() } : {};
 let outputsWatcher = null, galleryWatcher = null, outputsOffset = 0;

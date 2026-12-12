@@ -12,7 +12,7 @@ const path = require('node:path');
 const { KnowledgeGraphManager, withFileLock } = require('./memory-graph.cjs');
 
 const SCOPES = ['project', 'global'];
-const GLOBAL_DEFAULTS = { globalEnabled: true, autoInject: true, bossCanWrite: true, askBeforeSave: true, budgetTokens: 1200, disableProviderMemory: true, vaultEnabled: false, vaultPath: '', vaultCompanionDir: 'Ana', vaultBudgetTokens: 3000, sharedBudgetTokens: 400, secretFilter: true };
+const GLOBAL_DEFAULTS = { globalEnabled: true, autoInject: true, bossCanWrite: true, askBeforeSave: true, budgetTokens: 1200, disableProviderMemory: true, vaultEnabled: false, vaultPath: '', vaultCompanionDir: 'Ana', vaultBudgetTokens: 3000, sharedBudgetTokens: 400, secretFilter: true, vaultLastManifest: '' };
 const PROJECT_DEFAULTS = { projectEnabled: true, includeGlobal: true, vaultProject: '', instructionBlock: false };
 const clampTokens = v => Math.max(0, Math.min(20000, Math.round(Number(v) || 0)));
 const tokens = text => Math.ceil(String(text || '').length / 4);

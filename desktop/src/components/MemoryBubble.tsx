@@ -17,6 +17,15 @@ export function candidateLines(c: Candidate): Line[] {
     case "delete_observations": return (a.deletions || []).flatMap((d: any) => (d.observations || []).map((t: string, i: number) => ({ name: i ? "" : d.entityName, text: t, gone: true })));
     case "delete_entities": return (a.entityNames || []).map((n: string) => ({ name: n, text: "whole entry", gone: true }));
     case "create_relations": case "delete_relations": return (a.relations || []).map((r: any) => ({ name: r.from, text: `${r.relationType} ${r.to}`, gone: c.tool === "delete_relations" }));
+    // vault mode
+    case "memory_note_create": return [{ name: a.path, text: String(a.content ?? a.body ?? "").slice(0, 400) }];
+    case "memory_note_edit": return a.edits?.length ? a.edits.flatMap((e: any, i: number) => [{ name: i ? "" : a.path, text: e.old, gone: true }, { name: "", text: e.new }]) : [{ name: a.path, text: String(a.content ?? "").slice(0, 400) }];
+    case "memory_session_card": return [{ name: a.label, text: a.body }];
+    case "memory_receipt": return [{ name: a.project || "", text: a.summary }];
+    case "memory_task": return [{ name: a.title || a.id, text: a.action === "update" ? Object.entries(a.changes || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") : a.body || a.status || "" }];
+    case "memory_learn": return [{ name: a.title, text: a.summary }];
+    case "memory_observation": return [{ name: a.type || "", text: a.text }, ...(a.quote ? [{ name: "", text: `"${a.quote}"` }] : [])];
+    case "memory_compact": return [{ name: a.file, text: "old cards move to the archive, word for word" }];
     default: return [];
   }
 }
