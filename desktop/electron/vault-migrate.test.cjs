@@ -354,3 +354,17 @@ test('CLI: dry run by default', () => {
     assert.equal(fs.existsSync(w.vault), false);
   } finally { rm(w.root); }
 });
+
+test('a second run for one more workspace leaves notes of the first run as they are, no name-2.md copies', () => {
+  const w = world();
+  try {
+    const extra = path.join(w.top, 'Projeler', 'Kanal');
+    put(extra, 'beyin/Core.md', '# Kanal\n\nÖrnek ikinci proje.\n');
+    M.apply(planOf(w), { backupDir: path.join(w.root, 'yedek-1') });
+    const second = planOf(w, { workspaces: [extra] });
+    assert.ok(!second.steps.some(s => s.type === 'entities'), JSON.stringify(second.steps.map(s => s.why)));
+    M.apply(second, { backupDir: path.join(w.root, 'yedek-2') });
+    assert.deepEqual(fs.readdirSync(path.join(w.vault, 'Ana', 'hafiza')), ['user.md']);
+    assert.ok(isLink(path.join(extra, 'beyin')));
+  } finally { rm(w.root); }
+});

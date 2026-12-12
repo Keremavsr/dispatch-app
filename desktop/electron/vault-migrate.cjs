@@ -50,6 +50,8 @@ const hashes = dir => Object.fromEntries(listFiles(dir).map(f => [f, fileSha(at(
 const sameHashes = (a, b) => { const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k] === b[k]); };
 const safeName = s => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/[. ]+$/, '').trim() || 'proje';
 const entityFile = name => String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').replace(/[. ]+$/, '').slice(0, 120) || 'entity';
+// A note already written with the same text (an earlier run of the migration): left as it is, never copied as name-2.md.
+const alreadyThere = (dir, note) => { try { return fs.readFileSync(path.join(dir, `${entityFile(note.name)}.md`), 'utf8') === note.text; } catch { return false; } };
 const lower = p => path.resolve(p).toLowerCase();
 const inside = (a, b) => (lower(a) + path.sep).startsWith(lower(b) + path.sep);
 const slash = p => String(p).split(path.sep).join('/');
@@ -80,7 +82,7 @@ function plan({ vault, home = os.homedir(), globalDir = path.join(home, '.dispat
   const steps = [], warnings = [], projects = [], used = new Set();
   const list = [...new Set((workspaces || readJson(path.join(globalDir, 'workspaces.json')) || []).map(w => path.resolve(String(w))))];
   const entitySteps = (from, to, label) => {
-    const notes = notesOf(from); if (!notes.length) return;
+    const notes = notesOf(from).filter(n => !alreadyThere(to, n)); if (!notes.length) return;
     const skip = notes.filter(n => findSecret(n.text)).map(n => n.name);
     for (const n of skip) warnings.push(`${label}: a memory entry ("${maskSecrets(n).slice(0, 60)}") looks like it holds a password, token or key; it stays only in ${from}.`);
     if (notes.length > skip.length) steps.push({ type: 'entities', from, to, count: notes.length - skip.length, why: `${label}: ${notes.length - skip.length} Dispatch memory entries become notes in ${slash(path.relative(vault, to))}` });
@@ -208,6 +210,7 @@ function apply(p, { backupDir, noLinks = false, forceCopy = false, afterStep } =
         const taken = new Set(fs.readdirSync(s.to).map(f => f.toLowerCase()));
         for (const note of notesOf(s.from)) {
           if (findSecret(note.text)) continue; // the whole note as it would be written, relations included
+          if (alreadyThere(s.to, note)) continue;
           const base = entityFile(note.name); let f = `${base}.md`, k = 2; while (taken.has(f.toLowerCase())) f = `${base}-${k++}.md`; taken.add(f.toLowerCase());
           write(path.join(s.to, f), note.text);
         }
