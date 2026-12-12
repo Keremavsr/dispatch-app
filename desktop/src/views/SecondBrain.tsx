@@ -265,7 +265,7 @@ function NoteView({ path, kinds, notes = [], onClose, onMoved, reload }: { path:
           <button role="tab" aria-selected={mode === "edit"} onClick={() => setMode("edit")}>Edit</button>
         </div>
       </div>
-      {mode === "preview" ? <div className="brn-preview"><WikiLinks.Provider value={openLink}><Markdown text={draft.body || ""} /></WikiLinks.Provider></div>
+      {mode === "preview" ? <div className="brn-preview"><WikiLinks.Provider value={openLink}><Markdown text={(draft.body || "").replace(/^[ \t]*<!--[\s\S]*?-->[ \t]*\r?\n?/gm, "")} /></WikiLinks.Provider></div>
         : <textarea className="mem-facts brn-text" aria-label="Note text" value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} spellCheck={false} />}
 
       {error && <div className="brn-conflict" role="alert"><p>{error}</p>{conflict && <Button className="secondary" onClick={() => void fetchNote()}>Reload the note</Button>}</div>}

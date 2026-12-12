@@ -215,7 +215,7 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
   // goes back there even when the archive name had to differ (a note of the same name was archived before).
   const RECORD = `${ARCHIVE}/.dispatch-arsiv.json`;
   const readRecord = vault => { try { const v = JSON.parse(fs.readFileSync(vault.abs(RECORD), 'utf8')); return v && typeof v.entries === 'object' && v.entries ? v : { version: 1, entries: {} }; } catch { return { version: 1, entries: {} }; } };
-  const writeRecord = (vault, rec) => { try { atomicWrite(vault.guard(vault.abs(RECORD)), JSON.stringify(rec, null, 2) + '\n'); } catch {} };
+  const writeRecord = (vault, rec) => { const f = vault.guard(vault.abs(RECORD)); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(rec, null, 2) + '\n'); };
   const archiveTarget = (vault, rel) => {
     let to = `${ARCHIVE}/${rel}`;
     if (fs.existsSync(vault.abs(to))) to = to.replace(/\.md$/i, `-${crypto.randomBytes(3).toString('hex')}.md`);
@@ -234,12 +234,18 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
   };
   function archiveNow(vault, rel, expected) {
     const to = moveNow(vault, rel, archiveTarget(vault, rel), expected);
-    const rec = readRecord(vault); rec.entries[to] = rel; writeRecord(vault, rec);
+    // Without the record a restore could not find its way back, so a failed record write undoes the move.
+    try { const rec = readRecord(vault); rec.entries[to] = rel; writeRecord(vault, rec); }
+    catch (e) {
+      try { moveNow(vault, to, rel, expected); } catch (back) { throw new Error(`The archive record could not be written (${e.message}), and the note could not be moved back from "${to}" (${back.message}).`); }
+      throw new Error(`The archive record could not be written, so "${rel}" stays where it was: ${e.message}`);
+    }
     return to;
   }
   function restoreNow(vault, rel, expected) {
     const to = moveNow(vault, rel, restoreTarget(vault, rel), expected);
-    const rec = readRecord(vault); if (rel in rec.entries) { delete rec.entries[rel]; writeRecord(vault, rec); }
+    // The note is back; a record entry left behind only names a free archive path and is replaced when it is reused.
+    try { const rec = readRecord(vault); if (rel in rec.entries) { delete rec.entries[rel]; writeRecord(vault, rec); } } catch {}
     return to;
   }
   // One action on one note, checked against the sha256 the panel showed when it has one.
@@ -303,9 +309,11 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
       if ((keepSha && a.sha256 !== keepSha) || (dropSha && b.sha256 !== dropSha)) throw new Error('Conflict: a note changed on disk since the panel read it. Reload and try again.');
       const { meta, body } = parseNote(b.content);
       const title = String(meta.name || meta.title || (body.match(/^#\s+(.+)$/m) || [])[1] || path.posix.basename(drop, '.md')).trim();
-      const eol = a.content.includes('\r\n') ? '\r\n' : '\n', mark = `(merged from ${b.path})`;
+      // The merge's identity is the dropped note's content (its sha256), not its path: a retry of the same merge
+      // finds its marker and adds nothing, a different note later written at the same path is merged as new.
+      const eol = a.content.includes('\r\n') ? '\r\n' : '\n', mark = `(merged from ${b.path})`, id = `<!-- dispatch-merge ${b.sha256.slice(0, 16)} -->`;
       const text = body.replace(/^\s*#\s+.+\r?\n/, '').trim();
-      const next = a.content.includes(mark) ? null : `${a.content.replace(/\s*$/, '')}${eol}${eol}## ${title} ${mark}${eol}${eol}${text.replace(/\r?\n/g, eol)}${eol}`;
+      const next = a.content.includes(id) ? null : `${a.content.replace(/\s*$/, '')}${eol}${eol}## ${title} ${mark}${eol}${id}${eol}${eol}${text.replace(/\r?\n/g, eol)}${eol}`;
       const archived = archiveNow(vault, b.path, b.sha256); // fails before anything changed
       if (next != null) {
         try { tx.edit({ path: a.path, expected_sha256: a.sha256, content: next }); }

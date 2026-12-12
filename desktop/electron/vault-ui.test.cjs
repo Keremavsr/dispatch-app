@@ -172,7 +172,7 @@ test('audit: near duplicates, merge, keep (dismiss) and trash', () => withUi(asy
   ui.dismiss({ key: dup.key, undo: true });
   const m = await ui.merge({ keep: 'knowledge/kaliplar/pnpm-a.md', drop: 'knowledge/kaliplar/pnpm-b.md' });
   assert.equal(m.archived, 'Arsiv/knowledge/kaliplar/pnpm-b.md');
-  assert.match(read(root, 'knowledge/kaliplar/pnpm-a.md'), /## Pnpm B \(merged from knowledge\/kaliplar\/pnpm-b\.md\)\n\n.*ek\n$/);
+  assert.match(read(root, 'knowledge/kaliplar/pnpm-a.md'), /## Pnpm B \(merged from knowledge\/kaliplar\/pnpm-b\.md\)\n<!-- dispatch-merge [0-9a-f]{16} -->\n\n.*ek\n$/);
   assert.ok(has(root, 'Arsiv/knowledge/kaliplar/pnpm-b.md'));
   const t = await ui.trash({ paths: ['Arsiv/knowledge/kaliplar/pnpm-b.md', '../outside.md'], sha: { 'Arsiv/knowledge/kaliplar/pnpm-b.md': ui.read('Arsiv/knowledge/kaliplar/pnpm-b.md').sha256, '../outside.md': 'x' } });
   assert.deepEqual(t.done, ['Arsiv/knowledge/kaliplar/pnpm-b.md']);
@@ -258,7 +258,7 @@ test('merge: a failed step leaves both notes as they were, and a retry adds the 
   assert.equal(read(root, 'notlar/keep.md'), '# Keep\n'); assert.ok(has(root, 'notlar/drop.md')); assert.equal(has(root, 'Arsiv/notlar/drop.md'), false);
   // A retry after an earlier merge that already added the text: the text is not added twice.
   put(root, 'notlar/drop.md', '# Drop\n\nText\n');
-  put(root, 'notlar/keep.md', '# Keep\n\n## Drop (merged from notlar/drop.md)\n\nText\n');
+  put(root, 'notlar/keep.md', `# Keep\n\n## Drop (merged from notlar/drop.md)\n<!-- dispatch-merge ${ui.read('notlar/drop.md').sha256.slice(0, 16)} -->\n\nText\n`);
   const r = await ui.merge({ keep: 'notlar/keep.md', drop: 'notlar/drop.md' });
   assert.equal(read(root, 'notlar/keep.md').split('merged from').length, 2);
   assert.equal(r.archived, 'Arsiv/notlar/drop.md');
@@ -309,4 +309,31 @@ test('archive record: a note archived under another name goes back to where it c
   assert.equal(back.done[0].path, 'notlar/r.md'); assert.equal(read(root, 'notlar/r.md'), 'New note');
   assert.equal(read(root, 'Arsiv/notlar/r.md'), 'Older archived note');
   assert.ok(!ui.list().notes.some(n => n.path.endsWith('.dispatch-arsiv.json')));
+}));
+
+test('merge: a different note written later at the same path is merged, not skipped as a retry', () => withUi(async ({ ui, root }) => {
+  put(root, 'notlar/keep.md', '# Keep\n');
+  put(root, 'notlar/drop.md', '# Drop\n\nFirst text\n');
+  await ui.merge({ keep: 'notlar/keep.md', drop: 'notlar/drop.md' });
+  put(root, 'notlar/drop.md', '# Drop\n\nSecond text\n');
+  const r = await ui.merge({ keep: 'notlar/keep.md', drop: 'notlar/drop.md' });
+  const kept = read(root, 'notlar/keep.md');
+  assert.match(kept, /First text/); assert.match(kept, /Second text/);
+  assert.equal(kept.split('dispatch-merge').length, 3);
+  assert.match(r.archived, /^Arsiv\/notlar\/drop-[0-9a-f]{6}\.md$/);
+  // and the archive record still sends each one back to notlar/drop.md
+  fs.rmSync(path.join(root, 'notlar', 'drop.md'), { force: true });
+  assert.equal((await ui.bulk({ action: 'restore', paths: [r.archived] })).done[0].path, 'notlar/drop.md');
+}));
+
+test('archive: when the archive record cannot be written, the note stays where it was', () => withUi(async ({ ui, root }) => {
+  put(root, 'Arsiv/notlar/w.md', 'Older archived note');
+  put(root, 'notlar/w.md', 'New note');
+  fs.mkdirSync(path.join(root, 'Arsiv', '.dispatch-arsiv.json')); // a folder where the record file goes: every write fails
+  const r = await ui.bulk({ action: 'archive', paths: ['notlar/w.md'] });
+  assert.equal(r.done.length, 0); assert.match(r.failed[0].error, /archive record could not be written/);
+  assert.equal(read(root, 'notlar/w.md'), 'New note');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Arsiv', 'notlar')), ['w.md'], 'no stray archive copy');
+  await assert.rejects(ui.merge({ keep: 'Ana/Core.md', drop: 'notlar/w.md' }), /archive record/);
+  assert.equal(read(root, 'notlar/w.md'), 'New note'); assert.doesNotMatch(read(root, 'Ana/Core.md'), /New note/);
 }));
