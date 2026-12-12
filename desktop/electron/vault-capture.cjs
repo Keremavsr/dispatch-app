@@ -179,9 +179,21 @@ function writeJson(file, value) {
 // touches. Only the claimed version is finished: removed when applied, moved to rejected/ (under its own claim
 // name, never over another) when it fails for good (secret, empty text), put back when it fails for a passing reason
 // (the lock is busy) unless a newer version arrived. A claim left by a run that stopped halfway is taken again
-// after two minutes. Writes <id>.result.json for a request that asked to wait for its answer (the CLI shows it).
-const STALE_CLAIM_MS = 2 * 60000;
-const newClaim = () => `${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
+// as soon as its owner process is gone (see claimInfo). Writes <id>.result.json for a request that asked to wait for its answer (the CLI shows it).
+// A claim's name records when it started and which process owns it: "<name>.<start>-<random>.<pid>.claimed".
+// Ownership is decided from that record, never from file times (a rename keeps the old mtime): a claim is taken
+// over only when its owner process no longer runs, or (against a reused process id) when it started more than an
+// hour ago, far longer than one request can take. pid 0 marks a claim given back after a passing failure.
+const CLAIM_RE = /^(.*)\.([0-9a-z]+)-([0-9a-f]+)\.(\d+)\.claimed$/;
+const OWNER_MAX_MS = 60 * 60000;
+const claimName = (base, start, pid) => `${base}.${start.toString(36)}-${crypto.randomBytes(4).toString('hex')}.${pid}.claimed`;
+const claimInfo = f => { const m = f.match(CLAIM_RE); return m && { base: m[1], start: parseInt(m[2], 36), pid: Number(m[4]) }; };
+function ownerAlive(pid) {
+  if (!pid) return false;
+  if (pid === process.pid) return true;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+const claimFree = (info, now = Date.now()) => !ownerAlive(info.pid) || now - info.start > OWNER_MAX_MS;
 async function applyRequest(vault, req, id) {
   if (req.kind === 'capture') return capture(vault, { text: req.text, project: req.project, source: req.source || 'cli', at: req.at, id });
   if (req.kind === 'trace') return trace(vault, { client: req.client, session: req.session, transcript: req.transcript, cwd: req.cwd, project: req.project, at: req.at });
@@ -192,19 +204,20 @@ async function drain({ globalDir, openVault, apply = applyRequest }) {
   let all = []; try { all = fs.readdirSync(dir); } catch { return { done: 0, rejected: 0, waiting: 0 }; }
   for (const f of all) if (/\.result\.json$/.test(f) || /\.tmp$/.test(f)) { try { if (Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 10 * 60000) fs.unlinkSync(path.join(dir, f)); } catch {} }
   const fresh = all.filter(f => /\.json$/.test(f) && !/\.result\.json$/.test(f) && !f.startsWith('.')).sort();
-  const stale = all.filter(f => /\.claimed$/.test(f) && (() => { try { return Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > STALE_CLAIM_MS; } catch { return false; } })()).sort();
+  const stale = all.map(f => ({ f, info: claimInfo(f) })).filter(x => x.info && claimFree(x.info)).sort((a, b) => a.info.start - b.info.start).map(x => x.f);
   if (!fresh.length && !stale.length) return { done: 0, rejected: 0, waiting: 0 };
   const vault = openVault();
   if (!vault) return { done: 0, rejected: 0, waiting: fresh.length + stale.length };
   // claim: older leftover claims first (they hold older versions), then the new requests in name order
+  // A rename is atomic: of two processes taking the same file, one gets it and the other gets ENOENT.
   const claimed = [];
   for (const f of [...stale, ...fresh]) {
-    const name = /\.claimed$/.test(f) ? f.replace(/\.[0-9a-z]+\.claimed$/, '.json') : f;
-    const mine = path.join(dir, `${name.replace(/\.json$/, '')}.${newClaim()}.claimed`);
-    try { fs.renameSync(path.join(dir, f), mine); claimed.push({ name, file: mine }); } catch {}
+    const info = claimInfo(f), base = info ? info.base : f.replace(/\.json$/, ''), start = info ? info.start : Date.now();
+    const mine = path.join(dir, claimName(base, start, process.pid));
+    try { fs.renameSync(path.join(dir, f), mine); claimed.push({ name: `${base}.json`, file: mine, start }); } catch {}
   }
   let done = 0, rejected = 0, waiting = 0;
-  for (const { name, file } of claimed) {
+  for (const { name, file, start } of claimed) {
     let req; try { req = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { if (e.code === 'ENOENT') continue; req = null; }
     const id = String(req?.id || name.replace(/\.json$/, '')).replace(/[^\w-]/g, '').slice(0, 64);
     const answer = r => { if (req?.wait) try { writeJson(path.join(dir, `${id}.result.json`), r); } catch {} };
@@ -216,9 +229,9 @@ async function drain({ globalDir, openVault, apply = applyRequest }) {
     } catch (e) {
       const msg = vault.mask(String(e.message || e));
       if (TRANSIENT.test(msg)) {
-        // back in the queue, unless a newer version of the same request is already waiting
-        const back = path.join(dir, name);
-        try { if (fs.existsSync(back)) fs.unlinkSync(file); else fs.renameSync(file, back); } catch {}
+        // given back under a new unique name (owner 0, same start), so it never lands on a path a newer version
+        // of the request may be written to; older versions are taken first next time
+        try { fs.renameSync(file, path.join(dir, claimName(name.replace(/\.json$/, ''), start, 0))); } catch {}
         waiting++; continue;
       }
       try { writeJson(path.join(dir, 'rejected', path.basename(file).replace(/\.claimed$/, '.json')), { ...(req && typeof req === 'object' ? { ...req, text: req.text != null ? vault.mask(String(req.text)) : undefined } : {}), error: msg, rejectedAt: new Date().toISOString() }); fs.unlinkSync(file); } catch {}
@@ -248,4 +261,4 @@ function enqueue(globalDir, req) {
   return id;
 }
 
-module.exports = { capture, pending, settle, trace, summarize, drain, applyRequest, inbox, dismiss, enqueue, inboxDir, addToSection, INBOX_HEADING };
+module.exports = { capture, pending, settle, trace, summarize, drain, applyRequest, claimInfo, claimName, inbox, dismiss, enqueue, inboxDir, addToSection, INBOX_HEADING };

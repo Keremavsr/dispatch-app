@@ -7,7 +7,7 @@ const S = require('./vault-sync.cjs');
 const tmp = n => fs.mkdtempSync(path.join(os.tmpdir(), `dispatch-sync-${n}-`));
 const put = (root, rel, text) => { const f = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
 const get = (root, rel) => { try { return fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8'); } catch { return null; } };
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+const git = (cwd, ...args) => { const o = typeof args.at(-1) === 'object' ? args.pop() : {}; return execFileSync('git', args, { cwd, encoding: 'utf8', ...o }); };
 
 // Isolated git: no user config (identity falls back to "Dispatch (<host>)"), no system config.
 before(() => { const cfg = path.join(tmp('cfg'), 'gitconfig'); fs.writeFileSync(cfg, ''); process.env.GIT_CONFIG_GLOBAL = cfg; process.env.GIT_CONFIG_NOSYSTEM = '1'; });
@@ -194,4 +194,54 @@ test('links are found at any depth', () => {
   assert.deepEqual(S.linksIn(v), [`${Array.from({ length: 15 }, (_, i) => `d${i}`).join('/')}/bag`]);
   assert.equal(S.conflictName('a/b.md', '20261212-101010', 1), 'a/b.cakisma-20261212-101010.md');
   assert.equal(S.conflictName('a/resim', '20261212-101010', 2), 'a/resim.cakisma-20261212-101010-2');
+});
+
+test('every commit to send is checked for paths under a folder link, not only the last one', async () => {
+  const remote = bare(), a = machine('pc-a', remote), outside = tmp('repo');
+  put(a.v, 'Ana/Core.md', '# Core\n');
+  assert.equal((await a.sync.run()).ok, true);
+  const sent = git(remote, 'rev-parse', 'main'), id = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+  // a commit made by hand carries a folder; the next one drops it and a junction to another repo takes its place
+  put(a.v, 'projeler/Ayri/Core.md', '# Ayrı\n'); git(a.v, 'add', '-A'); git(a.v, ...id, 'commit', '-q', '-m', 'ekle');
+  git(a.v, 'rm', '-r', '-q', '--cached', 'projeler/Ayri'); git(a.v, ...id, 'commit', '-q', '-m', 'çıkar');
+  fs.mkdirSync(path.join(outside, 'beyin'), { recursive: true });
+  fs.renameSync(path.join(a.v, 'projeler', 'Ayri', 'Core.md'), path.join(outside, 'beyin', 'Core.md'));
+  fs.rmdirSync(path.join(a.v, 'projeler', 'Ayri'));
+  fs.symlinkSync(path.join(outside, 'beyin'), path.join(a.v, 'projeler', 'Ayri'), 'junction');
+  assert.deepEqual(await S.boundary(a.v, 'HEAD'), [], 'the last tree alone looks clean');
+  const r = await a.sync.run();
+  assert.equal(r.state, 'boundary', r.message);
+  assert.deepEqual(r.boundary.map(x => x.path), ['projeler/Ayri/Core.md']);
+  assert.match(r.message, /the commits to send/);
+  assert.equal(git(remote, 'rev-parse', 'main'), sent, 'nothing sent');
+});
+
+test('blobs are read in size-bounded batches, so many large notes never overflow one read', async () => {
+  const remote = bare(), a = machine('pc-a', remote);
+  for (let i = 0; i < 5; i++) put(a.v, `knowledge/buyuk-${i}.md`, `# Büyük ${i}\n${'satır metni\n'.repeat(20000)}`);
+  git(a.v, 'init', '-q'); git(a.v, 'add', '-A'); git(a.v, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x');
+  const names = git(a.v, 'ls-files').trim().split('\n').map(p => `HEAD:${p}`);
+  let calls = 0;
+  const got = await S.readObjects(a.v, names, { batchBytes: 300000, onBatch: () => calls++ });
+  assert.equal(calls, 5, 'one blob per batch at this limit');
+  for (const n of names) assert.equal(got.get(n).toString('utf8'), fs.readFileSync(path.join(a.v, n.slice(5)), 'utf8'));
+  calls = 0; await S.readObjects(a.v, names, { onBatch: () => calls++ });
+  assert.equal(calls, 1, 'small enough for one batch by default');
+});
+
+test('a path is matched to a folder link with the case rule of the folder that holds the link', async () => {
+  const V = require('./vault.cjs'), real = V.caseInsensitive;
+  const v = tmp('case'), target = tmp('t');
+  git(v, 'init', '-q');
+  fs.mkdirSync(path.join(v, 'projeler'));
+  fs.symlinkSync(target, path.join(v, 'projeler', 'Ayri'), 'junction');
+  // the index holds a path that differs from the link only in case (as another computer may send it)
+  const blob = git(v, 'hash-object', '-w', '--stdin', { input: 'x' }).trim();
+  execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},Projeler/AYRI/x.md`], { cwd: v });
+  try {
+    V.caseInsensitive = () => false;
+    assert.deepEqual(await S.boundary(v, null), [], 'case-sensitive folder: another folder');
+    V.caseInsensitive = () => true;
+    assert.deepEqual((await S.boundary(v, null)).map(b => b.path), ['Projeler/AYRI/x.md'], 'case-insensitive folder: the same folder');
+  } finally { V.caseInsensitive = real; }
 });

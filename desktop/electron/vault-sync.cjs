@@ -23,7 +23,8 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
-const { findSecret, atomicWrite } = require('./vault.cjs');
+const V = require('./vault.cjs');
+const { findSecret, atomicWrite } = V;
 const { withFileLock } = require('./memory-graph.cjs');
 
 const REMOTE = 'dispatch';
@@ -62,9 +63,9 @@ function saveSettings(globalDir, patch = {}) {
 }
 
 // ── git ───────────────────────────────────────────────────────────────────
-function git(root, args, { input, allowFail = false, timeout = 120000, encoding = 'utf8' } = {}) {
+function git(root, args, { input, allowFail = false, timeout = 120000, encoding = 'utf8', maxBuffer = 256 * 1024 * 1024 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-c', 'core.quotepath=false', '-c', 'color.ui=false', ...args], { cwd: root, encoding, maxBuffer: 256 * 1024 * 1024, timeout, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C' } }, (err, stdout, stderr) => {
+    const child = execFile('git', ['-c', 'core.quotepath=false', '-c', 'color.ui=false', ...args], { cwd: root, encoding, maxBuffer, timeout, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C' } }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
       if (err && (!allowFail || typeof err.code !== 'number')) { const e = new Error(`git ${args.find(a => !a.startsWith('-')) || ''}: ${String(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`); e.code = code; e.stderr = String(stderr || ''); return reject(e); }
       resolve({ code, stdout, stderr: String(stderr || '') });
@@ -102,7 +103,13 @@ function linksIn(root) {
   return out.sort();
 }
 const escapeIgnore = rel => `/${rel.replace(/([\\*?[\]!# ])/g, '\\$1')}`;
-const foldPath = p => (process.platform === 'linux' ? p : p.toLowerCase());
+// Is the git path rel the link itself or inside it? Compared with the case rule of the folder that holds the link
+// (vault.cjs caseInsensitive probes the file system), not by platform: a case-sensitive APFS volume or NTFS folder
+// keeps "Projeler/x" and "projeler/x" apart.
+function linkRules(r) {
+  return linksIn(r).map(link => { const ci = V.caseInsensitive(path.join(r, ...link.split('/').slice(0, -1))); return { link, ci, key: ci ? link.toLowerCase() : link }; });
+}
+const inLink = (rules, rel) => rules.find(({ ci, key }) => { const p = ci ? rel.toLowerCase() : rel; return p === key || p.startsWith(key + '/'); });
 
 // ── Content checks ────────────────────────────────────────────────────────
 // Everything that would be committed or sent is checked as content (git blobs), not as diff lines: the first
@@ -115,15 +122,22 @@ const UNREADABLE = 'content that cannot be checked (not UTF-8 text)';
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const asText = buf => { if (!buf || buf.includes(0)) return null; try { return utf8.decode(buf); } catch { return null; } };
 // Reads objects by name ("<sha>" or "<rev>:<path>") in one git cat-file --batch call; unknown or oversize -> null.
-async function readObjects(r, names) {
+const BATCH_BYTES = 64 * 1024 * 1024;
+async function readObjects(r, names, { batchBytes = BATCH_BYTES, onBatch } = {}) {
   const out = new Map(); names = [...new Set(names)].filter(n => !/[\r\n]/.test(n)); if (!names.length) return out;
   const meta = (await git(r, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { input: names.join('\n') + '\n' })).stdout.split('\n');
   const want = [];
   names.forEach((n, i) => { const m = String(meta[i] || '').match(/^([0-9a-f]+) (\w+) (\d+)$/); out.set(n, null); if (m && m[2] === 'blob' && Number(m[3]) <= MAX_SCAN) want.push([n, m[1], Number(m[3])]); });
-  if (!want.length) return out;
-  const buf = (await git(r, ['cat-file', '--batch'], { input: want.map(w => w[1]).join('\n') + '\n', encoding: 'buffer' })).stdout;
-  let pos = 0;
-  for (const [n, , size] of want) { const nl = buf.indexOf(10, pos); pos = nl + 1; out.set(n, buf.subarray(pos, pos + size)); pos += size + 1; }
+  // read in batches of at most batchBytes (one blob alone may be up to MAX_SCAN), so many large notes never
+  // overflow one git call's output
+  for (let i = 0; i < want.length;) {
+    const batch = []; let total = 0;
+    while (i < want.length && (!batch.length || total + want[i][2] <= batchBytes)) { batch.push(want[i]); total += want[i][2]; i++; }
+    const buf = (await git(r, ['cat-file', '--batch'], { input: batch.map(w => w[1]).join('\n') + '\n', encoding: 'buffer', maxBuffer: total + batch.length * 128 + 4096 })).stdout;
+    onBatch?.(batch.length);
+    let pos = 0;
+    for (const [n, , size] of batch) { const nl = buf.indexOf(10, pos); pos = nl + 1; out.set(n, buf.subarray(pos, pos + size)); pos += size + 1; }
+  }
   return out;
 }
 // items: [{ path, sha }]; bases: revisions whose version of the same path counts as already known.
@@ -158,21 +172,28 @@ async function outgoingBlobs(r, sha, theirs) {
 // With base, a path under a folder link counts only when rev added or changed it since base (an unchanged one
 // merges as a plain delete when this computer stopped tracking it, and nothing is written through the link).
 async function boundary(r, rev, base) {
-  const links = linksIn(r).map(foldPath), bad = [];
+  const rules = linkRules(r), bad = [];
   const tree = async t => z((await git(r, ['ls-tree', '-r', '-z', '--full-tree', t])).stdout).map(x => { const m = x.match(/^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s); return m && [m[1], m[3], m[2]]; });
   const was = base ? new Map((await tree(base)).filter(Boolean).map(([, p, sha]) => [p, sha])) : null;
   const records = rev ? await tree(rev)
     : z((await git(r, ['ls-files', '-s', '-z'])).stdout).map(x => { const m = x.match(/^(\d+) [0-9a-f]+ \d\t(.*)$/s); return m && [m[1], m[2]]; });
   for (const rec of records) {
-    if (!rec) continue; const [mode, rel, sha] = rec, f = foldPath(rel);
-    const link = links.find(l => f === l || f.startsWith(l + '/'));
+    if (!rec) continue; const [mode, rel, sha] = rec;
+    const link = inLink(rules, rel);
     if (link && was && was.get(rel) === sha && mode !== '160000' && mode !== '120000') continue;
     if (mode === '160000') bad.push({ path: rel, reason: 'another git repository (submodule)' });
     else if (mode === '120000') bad.push({ path: rel, reason: 'a link' });
-    else if (link) bad.push({ path: rel, reason: `inside the folder link ${linksIn(r).find(l => foldPath(l) === link)}` });
+    else if (link) bad.push({ path: rel, reason: `inside the folder link ${link.link}` });
     if (bad.length >= 50) break;
   }
   return bad;
+}
+// The same check on every commit a push of sha would send (not only its last tree): a path under a link, a link or
+// a submodule anywhere in that history stops the sync. Trees shared by several commits are read once.
+async function historyBoundary(r, sha, theirs) {
+  const trees = [...new Set((await git(r, ['log', '--format=%T', sha, ...(theirs ? ['--not', theirs] : [])])).stdout.split('\n').filter(Boolean))];
+  for (const t of trees) { const bad = await boundary(r, t); if (bad.length) return bad; }
+  return [];
 }
 const boundaryMessage = (bad, where) => `Nothing was sent: ${where} holds ${bad.length} path(s) git must not carry (a folder link, a link, or another repository), first ${bad[0].path}. Stop tracking them in the vault folder, e.g. git rm -r --cached "${bad[0].path.split('/').slice(0, 2).join('/')}", then sync again.`;
 const conflictName = (rel, when, n) => { const ext = path.posix.extname(rel), base = ext ? rel.slice(0, -ext.length) : rel; return `${base}.cakisma-${when}${n > 1 ? `-${n}` : ''}${ext}`; };
@@ -302,8 +323,8 @@ function create({ globalDir, vaultRoot, lockFile, host = os.hostname(), now = ()
       const sha = await head(r);
       if (!sha) { out.message = 'The vault is empty and so is the remote.'; break; }
       if (theirs && (await git(r, ['merge-base', '--is-ancestor', sha, theirs], { allowFail: true })).code === 0) break; // nothing to send
-      const bad = await boundary(r, sha);
-      if (bad.length) return stop({ boundary: bad, where: 'the commit to send' });
+      const bad = await historyBoundary(r, sha, theirs);
+      if (bad.length) return stop({ boundary: bad, where: 'the commits to send' });
       const hits = await scanBlobs(r, await outgoingBlobs(r, sha, theirs), theirs ? [theirs] : [], s.allowSecrets);
       if (hits.length) return stop({ hits }, `Nothing was sent: commits waiting to go hold ${hits.length} item(s) that look like a secret or cannot be checked. Remove them from those commits, or allow one you checked.`);
       const pushed = await git(r, ['push', '-q', REMOTE, `${sha}:refs/heads/${s.branch}`], { allowFail: true });
@@ -332,4 +353,4 @@ function create({ globalDir, vaultRoot, lockFile, host = os.hostname(), now = ()
   return { status, run, allow, settings: () => settings(globalDir), saveSettings: p => saveSettings(globalDir, p) };
 }
 
-module.exports = { create, settings, saveSettings, checkRemote, scanBlobs, boundary, asText, lineHash, linksIn, conflictName, managedBlock, REMOTE, DEFAULTS };
+module.exports = { create, settings, saveSettings, checkRemote, scanBlobs, readObjects, boundary, historyBoundary, inLink, asText, lineHash, linksIn, conflictName, managedBlock, REMOTE, DEFAULTS };

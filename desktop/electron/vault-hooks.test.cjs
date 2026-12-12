@@ -95,3 +95,41 @@ test('a file edited after the install keeps the edit; only our entries go', () =
   h.install('claude'); h.uninstall('claude');
   assert.equal(fs.readFileSync(file, 'utf8'), mid);
 });
+
+test('the way back is saved before each settings file is written; a failed install puts every file back', () => {
+  const home = tmp('home'), stateDir = tmp('state'), stateFile = path.join(stateDir, 'vault-hooks-state.json');
+  const claudeBefore = '{"model":"opus"}\n';
+  const seen = [];
+  const writer = (file, text) => {
+    const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    seen.push(Object.keys(st).filter(c => st[c].pending && st[c].after === text));
+    if (/hooks\.json$/.test(file)) throw new Error('disk full');
+    require('./vault.cjs').atomicWrite(file, text);
+  };
+  const h = H.create({ home, env: {}, bin: bin(), stateDir, writeFile: writer });
+  const claude = put(h.paths().claude, claudeBefore);
+  assert.throws(() => h.install(['claude', 'codex']), /Nothing was installed.*disk full/);
+  assert.deepEqual(seen.slice(0, 2), [['claude'], ['codex']], 'each record was on disk, pending, before its file was written');
+  assert.equal(seen.length, 3, 'the third write is the rollback of the first file');
+  assert.equal(fs.readFileSync(claude, 'utf8'), claudeBefore, 'the first file got its bytes back');
+  assert.equal(fs.existsSync(h.paths().codex), false, 'the second file was never created');
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), {}, 'no record left behind');
+});
+
+test('a record left pending by a run that stopped halfway is settled from the file', () => {
+  const home = tmp('home'), stateDir = tmp('state'), stateFile = path.join(stateDir, 'vault-hooks-state.json');
+  const h = H.create({ home, env: {}, bin: bin(), stateDir });
+  const file = put(h.paths().claude, '{"model":"opus"}\n');
+  h.install('claude');
+  const after = fs.readFileSync(file, 'utf8');
+  // stopped after the write, before the record was cleared
+  const st = JSON.parse(fs.readFileSync(stateFile, 'utf8')); st.claude.pending = true; fs.writeFileSync(stateFile, JSON.stringify(st));
+  h.uninstall('claude');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"model":"opus"}\n', 'the old bytes came back');
+  // stopped before the write: the record goes, the file is the user's as it was
+  fs.writeFileSync(stateFile, JSON.stringify({ claude: { file: h.paths().claude, existed: true, before: '{"model":"opus"}\n', after, pending: true } }));
+  h.install('claude');
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).claude.before, '{"model":"opus"}\n');
+  h.uninstall('claude');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"model":"opus"}\n');
+});

@@ -81,7 +81,7 @@ function codexFeature(file) {
   return false;
 }
 
-function create({ home, env, bin, stateDir, now = () => new Date() } = {}) {
+function create({ home, env, bin, stateDir, now = () => new Date(), writeFile = atomicWrite } = {}) {
   const files = () => paths({ home, env });
   // What each install found and wrote, so an uninstall can give back exactly the file that was there before.
   const stateFile = () => path.join(stateDir || path.join(home || os.homedir(), '.dispatch'), 'vault-hooks-state.json');
@@ -110,45 +110,75 @@ function create({ home, env, bin, stateDir, now = () => new Date() } = {}) {
     const f = files();
     return list.map(c => ({ c, file: f[c], ...readConfig(f[c]) }));
   };
+  const readRaw = file => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+  // A record is saved (pending) before its settings file is written, and cleared after. A pending record left by a
+  // run that stopped halfway is settled by looking at the file: our bytes there -> the write happened; the old bytes
+  // (or no file, when there was none) -> it never happened and the record goes; anything else -> someone edited the
+  // file since, the record stays and an uninstall takes out only our entries.
+  function settle(state) {
+    let changed = false;
+    for (const [c, rec] of Object.entries(state)) {
+      if (!rec || !rec.pending) continue;
+      let cur; try { cur = readRaw(targetOf(rec.file)); } catch { continue; }
+      if (cur !== rec.after && (rec.existed ? cur === rec.before : cur == null)) delete state[c];
+      else delete rec.pending;
+      changed = true;
+    }
+    if (changed) saveState(state);
+    return state;
+  }
   function install(clients) {
     const b = binPath();
     if (!b || !path.isAbsolute(b) || !fs.existsSync(b)) throw new Error('The Dispatch command line tool (dispatch) was not found next to the app, so the hooks would not run.');
-    const state = readState(), done = {};
-    for (const { c, file, text, data } of load(clients)) {
-      const next = render(withOurs(data, c, b), text);
-      if (text === next) { done[c] = { file, changed: false }; continue; }
-      const rec = state[c];
-      // the file as it was without us: kept from the first install while nobody touched the file since; otherwise
-      // the current file (without any older entries of ours) becomes the new starting point
-      const base = rec && rec.file === file && text === rec.after ? { existed: rec.existed, before: rec.before }
-        : hasOurs(data) ? { existed: true, before: render(without(data), text) } : { existed: text != null, before: text };
-      const target = targetOf(file), backup = text != null ? backupOf(target, text) : null;
-      atomicWrite(target, next);
-      state[c] = { file, ...base, after: next };
-      done[c] = { file, changed: true, backup };
+    const state = settle(readState()), done = {}, written = [];
+    try {
+      for (const { c, file, text, data } of load(clients)) {
+        const next = render(withOurs(data, c, b), text);
+        if (text === next) { done[c] = { file, changed: false }; continue; }
+        const rec = state[c];
+        // the file as it was without us: kept from the first install while nobody touched the file since; otherwise
+        // the current file (without any older entries of ours) becomes the new starting point
+        const base = rec && rec.file === file && text === rec.after ? { existed: rec.existed, before: rec.before }
+          : hasOurs(data) ? { existed: true, before: render(without(data), text) } : { existed: text != null, before: text };
+        const target = targetOf(file);
+        // the way back is on disk before the settings change
+        state[c] = { file, ...base, after: next, pending: true }; saveState(state);
+        written.push({ c, target, text, prev: rec });
+        const backup = text != null ? backupOf(target, text) : null;
+        writeFile(target, next);
+        delete state[c].pending; saveState(state);
+        done[c] = { file, changed: true, backup };
+      }
+    } catch (e) {
+      // a half install is undone: every file this call changed gets its bytes back (or goes, if it was created)
+      for (const w of written.reverse()) {
+        try { const cur = readRaw(w.target); if (cur !== w.text) { if (w.text == null) fs.unlinkSync(w.target); else writeFile(w.target, w.text); } } catch {}
+        if (w.prev) state[w.c] = w.prev; else delete state[w.c];
+      }
+      try { saveState(state); } catch {}
+      throw new Error(`Nothing was installed (every changed file was put back): ${e.message}`);
     }
-    saveState(state);
     return { ...done, status: status() };
   }
   // Untouched since the install: the old bytes come back, or the file goes away if the install created it.
   // Edited since: only our entries are taken out, the user's edits stay (a copy of the file is kept first).
+  // The record goes only after its file is done.
   function uninstall(clients) {
-    const state = readState(), done = {};
+    const state = settle(readState()), done = {};
     for (const { c, file, text, data } of load(clients)) {
       const rec = state[c] && state[c].file === file ? state[c] : null, target = targetOf(file);
       if (rec && text != null && text === rec.after) {
-        if (rec.existed) atomicWrite(target, rec.before); else fs.unlinkSync(target);
+        if (rec.existed) writeFile(target, rec.before); else fs.unlinkSync(target);
         done[c] = { file, changed: true, backup: null, restored: rec.existed ? 'previous file' : 'no file' };
       } else if (text != null && hasOurs(data)) {
         let was = null; try { was = rec && rec.before ? JSON.parse(rec.before.replace(/^\uFEFF/, '')) : null; } catch {}
         const keep = was && typeof was === 'object' ? { hooks: !!was.hooks, events: Object.keys(was.hooks || {}) } : null;
         const backup = backupOf(target, text);
-        atomicWrite(target, render(without(data, keep), text));
+        writeFile(target, render(without(data, keep), text));
         done[c] = { file, changed: true, backup, restored: 'our entries removed' };
       } else done[c] = { file, changed: false };
-      delete state[c];
+      if (state[c]) { delete state[c]; saveState(state); }
     }
-    saveState(state);
     return { ...done, status: status() };
   }
   return { status, install, uninstall, paths: files };

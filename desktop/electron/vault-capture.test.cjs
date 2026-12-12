@@ -114,11 +114,35 @@ test('inbox: a refused older version never removes a newer one written meanwhile
   assert.equal(calls, 2);
   assert.deepEqual(fs.readdirSync(dir).filter(f => !fs.statSync(path.join(dir, f)).isDirectory()), []);
   // a passing failure puts the version back, unless a newer one arrived
-  C.enqueue(g, { id: 'q', kind: 'capture', text: 'x', at: AT });
-  await C.drain({ globalDir: g, openVault: () => vault, apply: async () => { throw new Error('Timed out after 60000 ms waiting for the memory file lock'); } });
-  assert.ok(fs.existsSync(path.join(dir, 'q.json')));
+  // a passing failure gives the version back under its own name; a newer version written meanwhile is never overwritten
   C.enqueue(g, { id: name, kind: 'trace', session: 's', transcript: 'v1', at: AT });
   await C.drain({ globalDir: g, openVault: () => vault, apply: async (_v, req) => { if (req.transcript === 'v1') { C.enqueue(g, { id: name, kind: 'trace', session: 's', transcript: 'v2', at: AT }); throw new Error('EBUSY: lock'); } return {}; } });
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, name + '.json'), 'utf8')).transcript, 'v2');
-  assert.equal(fs.readdirSync(dir).filter(f => /\.claimed$/.test(f)).length, 0);
+  const back = fs.readdirSync(dir).filter(f => /\.claimed$/.test(f));
+  assert.equal(back.length, 1); assert.equal(C.claimInfo(back[0]).pid, 0, 'given back, free for the next run');
+  const order = [];
+  await C.drain({ globalDir: g, openVault: () => vault, apply: async (_v, req) => { order.push(req.transcript); return {}; } });
+  assert.deepEqual(order, ['v1', 'v2'], 'the older version first, then the newer one');
+  assert.equal(fs.readdirSync(dir).filter(f => !fs.statSync(path.join(dir, f)).isDirectory()).length, 0);
+});
+
+test('inbox: a claim held by a running owner is never taken, however old its file; a dead owner\'s claim is', async () => {
+  const { vault } = openVault(), g = tmp('g'), dir = C.inboxDir(g);
+  C.enqueue(g, { id: 'uzun', kind: 'capture', text: 'x', at: AT });
+  let release, calls = 0;
+  const first = C.drain({ globalDir: g, openVault: () => vault, apply: () => { calls++; return new Promise(r => { release = r; }); } });
+  await new Promise(r => setTimeout(r, 50));
+  // the claim's file looks three minutes old (a rename keeps the old mtime); the owner (this process) still runs
+  const held = fs.readdirSync(dir).find(f => /\.claimed$/.test(f));
+  const old = new Date(Date.now() - 3 * 60000); fs.utimesSync(path.join(dir, held), old, old);
+  assert.deepEqual(await C.drain({ globalDir: g, openVault: () => vault, apply: async () => { calls++; return {}; } }), { done: 0, rejected: 0, waiting: 0 });
+  release({}); assert.equal((await first).done, 1);
+  assert.equal(calls, 1, 'applied once');
+  // a claim whose owner process has exited is taken over
+  const { execFileSync } = require('node:child_process');
+  const dead = Number(execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']));
+  fs.writeFileSync(path.join(dir, C.claimName('yetim', Date.now(), dead)), JSON.stringify({ id: 'yetim', kind: 'capture', text: 'yetim not', at: AT }));
+  const got = [];
+  assert.equal((await C.drain({ globalDir: g, openVault: () => vault, apply: async (_v, req) => { got.push(req.text); return {}; } })).done, 1);
+  assert.deepEqual(got, ['yetim not']);
 });
