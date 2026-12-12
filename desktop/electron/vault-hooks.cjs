@@ -143,17 +143,31 @@ function create({ home, env, bin, stateDir, now = () => new Date(), writeFile = 
         const target = targetOf(file);
         // the way back is on disk before the settings change
         state[c] = { file, ...base, after: next, pending: true }; saveState(state);
-        written.push({ c, target, text, prev: rec });
+        written.push({ c, target, text, next, prev: rec });
         const backup = text != null ? backupOf(target, text) : null;
         writeFile(target, next);
         delete state[c].pending; saveState(state);
         done[c] = { file, changed: true, backup };
       }
     } catch (e) {
-      // a half install is undone: every file this call changed gets its bytes back (or goes, if it was created)
+      // A half install is undone without ever overwriting the user: a file that still holds exactly the bytes this
+      // call wrote gets its old bytes back (or goes, if the call created it); a file changed since (the user saved a
+      // setting meanwhile) keeps that change and loses only our entries; a file this call never reached is left alone.
       for (const w of written.reverse()) {
-        try { const cur = readRaw(w.target); if (cur !== w.text) { if (w.text == null) fs.unlinkSync(w.target); else writeFile(w.target, w.text); } } catch {}
-        if (w.prev) state[w.c] = w.prev; else delete state[w.c];
+        try {
+          const cur = readRaw(w.target);
+          if (cur === w.next) { if (w.text == null) fs.unlinkSync(w.target); else writeFile(w.target, w.text); if (w.prev) state[w.c] = w.prev; else delete state[w.c]; }
+          else if (cur === w.text) { if (w.prev) state[w.c] = w.prev; else delete state[w.c]; }
+          else if (cur != null) {
+            const data = JSON.parse(cur.replace(/^\uFEFF/, ''));
+            if (hasOurs(data)) {
+              let was = null; try { was = w.text ? JSON.parse(w.text.replace(/^\uFEFF/, '')) : null; } catch {}
+              const keep = was && typeof was === 'object' ? { hooks: !!was.hooks, events: Object.keys(was.hooks || {}) } : null;
+              backupOf(w.target, cur); writeFile(w.target, render(without(data, keep), cur));
+            }
+            delete state[w.c];
+          } else delete state[w.c];
+        } catch { if (state[w.c]) delete state[w.c].pending; } // could not settle it: the record stays, an uninstall finishes the job
       }
       try { saveState(state); } catch {}
       throw new Error(`Nothing was installed (every changed file was put back): ${e.message}`);

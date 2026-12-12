@@ -180,20 +180,29 @@ function writeJson(file, value) {
 // name, never over another) when it fails for good (secret, empty text), put back when it fails for a passing reason
 // (the lock is busy) unless a newer version arrived. A claim left by a run that stopped halfway is taken again
 // as soon as its owner process is gone (see claimInfo). Writes <id>.result.json for a request that asked to wait for its answer (the CLI shows it).
-// A claim's name records when it started and which process owns it: "<name>.<start>-<random>.<pid>.claimed".
-// Ownership is decided from that record, never from file times (a rename keeps the old mtime): a claim is taken
-// over only when its owner process no longer runs, or (against a reused process id) when it started more than an
-// hour ago, far longer than one request can take. pid 0 marks a claim given back after a passing failure.
-const CLAIM_RE = /^(.*)\.([0-9a-z]+)-([0-9a-f]+)\.(\d+)\.claimed$/;
+// A claim's name records the request's age (for order), when the current owner took it and which process that is:
+// "<name>.<order>-<taken>-<random>.<pid>.claimed". Ownership is decided from that record, never from file times (a
+// rename keeps the old mtime): a claim is taken over only when its owner process no longer runs, or (against a
+// reused process id) when the owner took it more than an hour ago, far longer than one request can take. Taking
+// over writes a fresh "taken" time, so the new owner is never displaced in turn. pid 0 marks a claim given back
+// after a passing failure. Claims in the formats of earlier versions are read too and taken over.
+const CLAIM_RE = /^(.*)\.([0-9a-z]+)-([0-9a-z]+)-([0-9a-f]{8})\.(\d+)\.claimed$/;
+const CLAIM_RE_V2 = /^(.*)\.([0-9a-z]+)-([0-9a-f]{8})\.(\d+)\.claimed$/; // <order>-<random>.<pid>, taken = order
+const CLAIM_RE_V1 = /^(.*)\.([0-9a-z]+)([0-9a-f]{8})\.claimed$/; // <time><random>, no owner: from a closed older app
 const OWNER_MAX_MS = 60 * 60000;
-const claimName = (base, start, pid) => `${base}.${start.toString(36)}-${crypto.randomBytes(4).toString('hex')}.${pid}.claimed`;
-const claimInfo = f => { const m = f.match(CLAIM_RE); return m && { base: m[1], start: parseInt(m[2], 36), pid: Number(m[4]) }; };
+const claimName = (base, order, pid, taken = Date.now()) => `${base}.${order.toString(36)}-${taken.toString(36)}-${crypto.randomBytes(4).toString('hex')}.${pid}.claimed`;
+function claimInfo(f) {
+  let m = f.match(CLAIM_RE); if (m) return { base: m[1], start: parseInt(m[2], 36), taken: parseInt(m[3], 36), pid: Number(m[5]) };
+  m = f.match(CLAIM_RE_V2); if (m) return { base: m[1], start: parseInt(m[2], 36), taken: parseInt(m[2], 36), pid: Number(m[4]) };
+  m = f.match(CLAIM_RE_V1); if (m) return { base: m[1], start: parseInt(m[2], 36) || 0, taken: 0, pid: 0 };
+  return null;
+}
 function ownerAlive(pid) {
   if (!pid) return false;
   if (pid === process.pid) return true;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
-const claimFree = (info, now = Date.now()) => !ownerAlive(info.pid) || now - info.start > OWNER_MAX_MS;
+const claimFree = (info, now = Date.now()) => !ownerAlive(info.pid) || now - info.taken > OWNER_MAX_MS;
 async function applyRequest(vault, req, id) {
   if (req.kind === 'capture') return capture(vault, { text: req.text, project: req.project, source: req.source || 'cli', at: req.at, id });
   if (req.kind === 'trace') return trace(vault, { client: req.client, session: req.session, transcript: req.transcript, cwd: req.cwd, project: req.project, at: req.at });

@@ -133,3 +133,22 @@ test('a record left pending by a run that stopped halfway is settled from the fi
   h.uninstall('claude');
   assert.equal(fs.readFileSync(file, 'utf8'), '{"model":"opus"}\n');
 });
+
+test('undoing a half install never overwrites a setting the user saved in between', () => {
+  const home = tmp('home'), stateDir = tmp('state'), A = require('./vault.cjs').atomicWrite;
+  let claudeFile;
+  const writer = (file, text) => {
+    if (/hooks\.json$/.test(file)) {
+      // the user saves a setting in Claude Code while the install is still running, then the second write fails
+      const cur = JSON.parse(fs.readFileSync(claudeFile, 'utf8')); cur.theme = 'dark'; fs.writeFileSync(claudeFile, JSON.stringify(cur, null, 2));
+      throw new Error('disk full');
+    }
+    A(file, text);
+  };
+  const h = H.create({ home, env: {}, bin: bin(), stateDir, writeFile: writer });
+  claudeFile = put(h.paths().claude, '{"model":"opus","hooks":{"Stop":[]}}\n');
+  assert.throws(() => h.install(['claude', 'codex']), /Nothing was installed/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(claudeFile, 'utf8')), { model: 'opus', hooks: { Stop: [] }, theme: 'dark' }, 'the new setting stays, only our hooks went');
+  assert.equal(h.status().claude.installed, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateDir, 'vault-hooks-state.json'), 'utf8')), {});
+});

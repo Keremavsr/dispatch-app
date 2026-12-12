@@ -146,3 +146,36 @@ test('inbox: a claim held by a running owner is never taken, however old its fil
   assert.equal((await C.drain({ globalDir: g, openVault: () => vault, apply: async (_v, req) => { got.push(req.text); return {}; } })).done, 1);
   assert.deepEqual(got, ['yetim not']);
 });
+
+test('inbox: a claim taken over after an hour gets a fresh owner time and is not taken again meanwhile', async () => {
+  const { vault } = openVault(), g = tmp('g'), dir = C.inboxDir(g);
+  fs.mkdirSync(dir, { recursive: true });
+  const hourAgo = Date.now() - 2 * 3600000;
+  // owner looks alive (this process id) but took it two hours ago: a reused process id
+  fs.writeFileSync(path.join(dir, C.claimName('eski', hourAgo, process.pid, hourAgo)), JSON.stringify({ id: 'eski', kind: 'capture', text: 'x', at: AT }));
+  let calls = 0, release;
+  const first = C.drain({ globalDir: g, openVault: () => vault, apply: () => { calls++; return new Promise(r => { release = r; }); } });
+  await new Promise(r => setTimeout(r, 50));
+  const held = fs.readdirSync(dir).find(f => /\.claimed$/.test(f));
+  const info = C.claimInfo(held);
+  assert.equal(info.start, hourAgo, 'the request keeps its age for ordering');
+  assert.ok(Date.now() - info.taken < 60000, 'the new owner time is fresh');
+  assert.deepEqual(await C.drain({ globalDir: g, openVault: () => vault, apply: async () => { calls++; return {}; } }), { done: 0, rejected: 0, waiting: 0 });
+  release({}); await first;
+  assert.equal(calls, 1, 'applied once');
+});
+
+test('inbox: claims left in the formats of earlier versions are taken over and applied', async () => {
+  const { vault } = openVault(), g = tmp('g'), dir = C.inboxDir(g);
+  fs.mkdirSync(dir, { recursive: true });
+  const t = Date.now() - 600000;
+  const { execFileSync } = require('node:child_process');
+  const dead = Number(execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']));
+  fs.writeFileSync(path.join(dir, `v1not.${t.toString(36)}0a1b2c3d.claimed`), JSON.stringify({ id: 'v1not', kind: 'capture', text: 'birinci biçim', at: AT }));
+  fs.writeFileSync(path.join(dir, `v2not.${(t + 1).toString(36)}-0a1b2c3d.${dead}.claimed`), JSON.stringify({ id: 'v2not', kind: 'capture', text: 'ikinci biçim', at: AT }));
+  assert.deepEqual([C.claimInfo(`v1not.${t.toString(36)}0a1b2c3d.claimed`).start, C.claimInfo(`v2not.${(t + 1).toString(36)}-0a1b2c3d.${dead}.claimed`).pid], [t, dead]);
+  const got = [];
+  assert.equal((await C.drain({ globalDir: g, openVault: () => vault, apply: async (_v, req) => { got.push(req.text); return {}; } })).done, 2);
+  assert.deepEqual(got, ['birinci biçim', 'ikinci biçim'], 'oldest first');
+  assert.equal(fs.readdirSync(dir).filter(f => /\.claimed$/.test(f)).length, 0);
+});
