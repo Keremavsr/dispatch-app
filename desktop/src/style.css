@@ -290,7 +290,7 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .tabs[data-active="terminal"] .tab-indicator { transform: translateX(76px); }
 .page-switch { display: flex; align-items: center; padding: 10px 16px; border-bottom: var(--border); flex: none; }
 .page-switch .tabs { margin-left: 0; }
-.page-tabs .tab, .page-tabs .tab-indicator { width: 88px; }
+.page-tabs .tab, .page-tabs .tab-indicator { width: 104px; }
 .page-tabs[data-active="tasks"] .tab-indicator,
 .page-tabs[data-active="plugins"] .tab-indicator,
 .page-tabs[data-active="skills"] .tab-indicator { transform: translateX(100%); }

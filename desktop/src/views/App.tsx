@@ -49,6 +49,7 @@ import { Templates } from "./Templates";
 import { Providers } from "./Providers";
 import { Tools } from "./Tools";
 import { Memory, MemorySettings } from "./Memory";
+import { SecondBrain } from "./SecondBrain";
 import { MemoryBubble } from "../components/MemoryBubble";
 import { Tasks, needsLook } from "./Tasks";
 import type { TaskCard } from "../lib/types";
@@ -297,7 +298,7 @@ function PageSwitch<T extends string>({ label, value, options, onChange }: { lab
         {options.map(([id, text]) => (
           <button key={id} type="button" role="tab" aria-selected={value === id} className="tab" onClick={() => onChange(id)}>{text}</button>
         ))}
-        <span className="tab-indicator" aria-hidden="true" />
+        <span className="tab-indicator" aria-hidden="true" style={{ transform: `translateX(${Math.max(0, options.findIndex(o => o[0] === value)) * 100}%)` }} />
       </div>
     </div>
   );
@@ -343,7 +344,7 @@ export function App() {
   const toolPages = useCustomTools().items.filter(t => t.pageUrl);
   const [overviewTab, setOverviewTab] = useState<"team" | "tasks" | "messages">("team");
   const [toolsTab, setToolsTab] = useState<"tools" | "plugins">("tools");
-  const [brainTab, setBrainTab] = useState<"skills" | "memory">("skills");
+  const [brainTab, setBrainTab] = useState<"skills" | "memory" | "second">("skills");
   const [providerFocus, setProviderFocus] = useState("");
   const [packFile, setPackFile] = useState<string | null>(null);
   const [moveFile, setMoveFile] = useState<string | null>(null);
@@ -1222,8 +1223,8 @@ export function App() {
                 }} />
           ) : view === "brain" ? (
             <>
-              <PageSwitch label="Brain section" value={brainTab} onChange={setBrainTab} options={[["skills", "Skills"], ["memory", "Memory"]]} />
-              {brainTab === "skills" ? <Skills /> : <Memory />}
+              <PageSwitch label="Brain section" value={brainTab} onChange={setBrainTab} options={[["skills", "Skills"], ["memory", "Memory"], ["second", "Second brain"]]} />
+              {brainTab === "skills" ? <Skills /> : brainTab === "memory" ? <Memory /> : <SecondBrain openSettings={() => setView("settings")} />}
             </>
           ) : (
             <div className="page settings">
