@@ -246,3 +246,45 @@ test('index: an older scan never overwrites a newer one; with watch on, a quiet 
     w.close();
   } finally { for (const d of [root, state]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
+
+// Review 2, K3: graph loads and writes, archiving and the incremental index go through the same real-path check.
+test('every path the vault touches is checked on its real target: graph notes, archive, incremental index', async t => {
+  const root = tmp(), state = tmp(), outside = tmp(), repo = tmp();
+  try {
+    put(outside, 'Dis.md', '---\n{"name":"dis"}\n---\n# dis\n\n- dışarıda\n');
+    put(root, 'projeler/demo/hafiza/ic.md', '---\n{"name":"ic"}\n---\n# ic\n\n- içeride\n');
+    // a whole hafiza folder that is an untrusted link: the graph neither reads nor writes there
+    fs.mkdirSync(path.join(root, 'projeler', 'kotu'), { recursive: true });
+    fs.symlinkSync(outside, path.join(root, 'projeler', 'kotu', 'hafiza'), 'junction');
+    const v = V.open({ root, stateDir: state });
+    await assert.rejects(v.graph('projeler/kotu').createEntities([{ name: 'yeni', entityType: 'note', observations: ['x'] }]), /does not trust/);
+    assert.deepEqual(fs.readdirSync(outside), ['Dis.md'], 'nothing written outside');
+    // a single entity file that links outside (needs file-symlink rights on Windows)
+    let fileLink = true;
+    try { fs.symlinkSync(path.join(outside, 'Dis.md'), path.join(root, 'projeler', 'demo', 'hafiza', 'dis.md'), 'file'); } catch { fileLink = false; }
+    const g = v.graph('projeler/demo');
+    const names = (await g.readGraph()).entities.map(e => e.name);
+    assert.deepEqual(names, ['ic'], 'only the note inside the vault is loaded');
+    if (!fileLink) t.diagnostic('file symlinks not allowed here; the single-file case was skipped');
+    // archiving: an Arsiv folder that links outside is refused, the note stays where it was
+    fs.symlinkSync(outside, path.join(root, 'Arsiv'), 'junction');
+    await assert.rejects(g.deleteEntities(['ic']), /does not trust/);
+    assert.ok(fs.existsSync(path.join(root, 'projeler', 'demo', 'hafiza', 'ic.md')));
+    assert.deepEqual(fs.readdirSync(outside), ['Dis.md']);
+    v.close();
+    // the incremental index drops a known note once its link stops being trusted
+    put(repo, 'Core.md', '# Repo\n\nizlenen depo notu\n');
+    fs.symlinkSync(repo, path.join(root, 'projeler', 'iyi'), 'junction');
+    fs.writeFileSync(path.join(root, V.LINKS_FILE), JSON.stringify({ links: { 'projeler/iyi': repo } }));
+    const w = V.open({ root, stateDir: state, watch: true });
+    assert.equal(w.search('izlenen depo')[0]?.path, 'projeler/iyi/Core.md');
+    const walks = w.stats.walks;
+    fs.writeFileSync(path.join(root, V.LINKS_FILE), JSON.stringify({ links: {} }));
+    fs.appendFileSync(path.join(repo, 'Core.md'), 'izlenen satır eklendi\n');
+    let hits = [1];
+    for (let i = 0; i < 40 && hits.length; i++) { await new Promise(r => setTimeout(r, 50)); hits = w.search('izlenen depo'); }
+    assert.deepEqual(hits, [], 'the note left the index');
+    assert.equal(w.stats.walks, walks, 'through the incremental path, not a full walk');
+    w.close();
+  } finally { for (const d of [root, state, outside, repo]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});

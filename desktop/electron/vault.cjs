@@ -171,6 +171,7 @@ function createExclusive(file, text) {
 const skipDir = name => name.startsWith('.') || /^(arsiv|arşiv|eski|node_modules)$/i.test(name);
 const skipFile = name => !/\.md$/i.test(name) || name.startsWith('.') || /-oncesi-/i.test(name) || /\.bak/i.test(name);
 const realOr = p => { try { return fs.realpathSync(p); } catch { return null; } };
+const exists = p => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const under = (p, dir) => { const a = p.toLowerCase(), b = dir.toLowerCase().replace(/[\\/]+$/, ''); return a === b || a.startsWith(b + path.sep); };
 // Walks the vault. A directory link (junction, symlink) is followed once, and only when allow(realPath) says
 // its real target may be read: by default only targets inside the vault itself.
@@ -239,12 +240,19 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
     const raw = String(rel ?? '');
     const clean = raw.replace(/\\/g, '/').replace(/^\.\/+/, '');
     if (!clean.trim() || clean.includes('\0') || /^\/|^[a-z]:/i.test(clean) || clean.split('/').some(s => s === '..')) throw new Error(`Path "${raw}" is not a vault path. Give a path inside the vault, like projeler/<name>/Notlar.md.`);
-    const p = path.resolve(root, clean);
-    if (!under(p, root)) throw new Error(`Path "${raw}" is outside the vault.`);
-    let probe = p, tail = [];
-    while (!fs.existsSync(probe) && under(probe, root) && probe.toLowerCase() !== root.toLowerCase()) { tail.unshift(path.basename(probe)); probe = path.dirname(probe); }
+    return guard(path.resolve(root, clean), raw);
+  }
+  // The one boundary check every file operation of the vault goes through, right before it touches the disk:
+  // the path must sit under the vault folder, and its real target (the deepest part that exists, resolved
+  // through every junction and link, plus the rest of the path) must lie in the vault's real folder or in a
+  // trusted link target. Returns the path unchanged, or throws without touching anything.
+  function guard(p, shown = p) {
+    p = path.resolve(p);
+    if (!under(p, root)) throw new Error(`Path "${shown}" is outside the vault.`);
+    let probe = p; const tail = [];
+    while (!exists(probe) && probe.toLowerCase() !== root.toLowerCase()) { tail.unshift(path.basename(probe)); probe = path.dirname(probe); }
     const real = realOr(probe) || (probe.toLowerCase() === root.toLowerCase() ? root : null);
-    if (!real || !allowed(path.join(real, ...tail))) throw new Error(`Path "${raw}" leads outside the vault through a folder link the vault does not trust.`);
+    if (!real || !allowed(path.join(real, ...tail))) throw new Error(`Path "${shown}" leads outside the vault through a folder link the vault does not trust.`);
     return p;
   }
   const notePath = rel => { if (!/\.md$/i.test(String(rel ?? ''))) throw new Error('Notes are Markdown files: the path must end in .md.'); return abs(rel); };
@@ -264,8 +272,9 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
   let watchers = [], dirty = new Set(), dirtyDirs = new Set(), dirtyAll = true, lastFull = 0;
   const rawSig = st => `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
   const sigNow = rel => { try { return rawSig(fs.statSync(path.join(root, rel))); } catch { return null; } };
-  const still = (rel, raw) => sigNow(rel) === raw;
+  const still = (rel, raw) => raw === null ? (sigNow(rel) === null || !isReachable(rel)) : isReachable(rel) && sigNow(rel) === raw;
   function readEntry(rel) {
+    if (!isReachable(rel)) return null;
     let st; try { st = fs.statSync(path.join(root, rel)); } catch { return null; }
     let text; try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; }
     stats.reads++;
@@ -286,8 +295,8 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
       }
       for (const rel of only) {
         const known = old.has(rel), raw = sigNow(rel);
-        if (raw === null) { if (known) drops.push(rel); continue; }
-        if (!known && (skipFile(path.posix.basename(rel)) || rel.split('/').slice(0, -1).some(skipDir) || !isReachable(rel))) continue;
+        // a path that is gone, skipped, or now leads outside the trusted folders leaves the index
+        if (raw === null || skipFile(path.posix.basename(rel)) || rel.split('/').slice(0, -1).some(skipDir) || !isReachable(rel)) { if (known) drops.push(rel); continue; }
         if (old.get(rel) === raw) continue;
         const e = readEntry(rel); if (e) puts.push(e);
       }
@@ -427,15 +436,16 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
   // Moves a note into the vault archive instead of deleting it.
   function retire(rel) {
     const file = abs(rel), day = new Date().toISOString().slice(0, 10);
-    const dest = path.join(root, 'Arsiv', 'silinen', `${day}-${path.basename(file)}`);
+    let dest = guard(path.join(root, 'Arsiv', 'silinen', `${day}-${path.basename(file)}`));
+    if (exists(dest)) dest = guard(dest.replace(/\.md$/i, `-${crypto.randomBytes(3).toString('hex')}.md`));
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.renameSync(file, fs.existsSync(dest) ? dest.replace(/\.md$/i, `-${crypto.randomBytes(3).toString('hex')}.md`) : dest);
+    guard(dest); fs.renameSync(file, dest);
     touched(file);
   }
   const projects = () => { try { return fs.readdirSync(path.join(root, 'projeler'), { withFileTypes: true }).filter(e => e.isDirectory() || e.isSymbolicLink()).map(e => e.name).sort(); } catch { return []; } };
   const projectDir = name => `projeler/${String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').trim()}`;
 
-  const vault = { root, state, lockFile, companionDir, store: store.kind, stats, abs, notePath, relOf, sync, search, notes, read, create, edit, transaction, retire, projects, projectDir, checkSecrets, secretsAdded, mask: t => secretFilter ? maskSecrets(t) : t, locked, touched, hiddenMeta, scan, commit, close: () => { for (const w of watchers) try { w.close(); } catch {} watchers = []; store.close(); } };
+  const vault = { root, realRoot, guard, state, lockFile, companionDir, store: store.kind, stats, abs, notePath, relOf, sync, search, notes, read, create, edit, transaction, retire, projects, projectDir, checkSecrets, secretsAdded, mask: t => secretFilter ? maskSecrets(t) : t, locked, touched, hiddenMeta, scan, commit, close: () => { for (const w of watchers) try { w.close(); } catch {} watchers = []; store.close(); } };
   const graphs = new Map();
   vault.graph = dirRel => { if (!graphs.has(dirRel)) graphs.set(dirRel, new VaultGraph(vault, dirRel)); return graphs.get(dirRel); };
   return vault;
@@ -484,7 +494,8 @@ class VaultGraph extends KnowledgeGraphManager {
     const graph = { entities: [], relations: [] }; this.loaded = new Map();
     let files = []; try { files = fs.readdirSync(this.dir).filter(f => /\.md$/i.test(f) && !f.startsWith('.')).sort(); } catch {}
     for (const f of files) {
-      const file = path.join(this.dir, f), buf = fs.readFileSync(file), text = buf.toString('utf8');
+      let file; try { file = this.vault.abs(`${this.dirRel}/hafiza/${f}`); } catch { continue; } // a link out of the vault is not read
+      const buf = fs.readFileSync(file), text = buf.toString('utf8');
       const { entity, extra, relations } = parseEntity(text, f.replace(/\.md$/i, ''));
       if (graph.entities.some(x => x.name === entity.name)) continue;
       graph.entities.push(entity); this.extra.set(entity, extra); graph.relations.push(...relations);
@@ -499,18 +510,18 @@ class VaultGraph extends KnowledgeGraphManager {
       const rels = byFrom.get(e.name) || [], m = this.meta(e), was = this.loaded.get(e.name);
       if (was && was.state === JSON.stringify([e, m, rels])) continue;
       const text = renderEntity(e, m, rels);
-      if (was) { let before = ''; try { before = fs.readFileSync(was.file, 'utf8'); } catch {} this.vault.secretsAdded(text, before); updates.push([was, text]); }
+      if (was) { let before = ''; try { before = fs.readFileSync(this.vault.guard(was.file), 'utf8'); } catch {} this.vault.secretsAdded(text, before); updates.push([was, text]); }
       else { this.vault.checkSecrets(text); fresh.push([e.name, text]); }
     }
     for (const [was] of updates) { let now = null; try { now = sha256(fs.readFileSync(was.file)); } catch {} if (now !== was.sha) throw new Error(`Conflict: "${this.vault.relOf(was.file)}" changed on disk since it was read. Try again.`); }
-    for (const [was, text] of updates) { atomicWrite(was.file, text); this.vault.touched(was.file); }
+    for (const [was, text] of updates) { atomicWrite(this.vault.guard(was.file), text); this.vault.touched(was.file); }
     let taken = new Set(); try { taken = new Set(fs.readdirSync(this.dir).map(f => f.toLowerCase())); } catch {}
     for (const [name, text] of fresh) {
       const base = fileName(name).replace(/\.md$/, '');
       for (let i = 1; ; i++) {
         const f = i === 1 ? `${base}.md` : `${base}-${i}.md`;
         if (taken.has(f.toLowerCase())) continue;
-        try { createExclusive(path.join(this.dir, f), text); } catch (e) { if (e.code === 'EEXIST') { taken.add(f.toLowerCase()); continue; } throw e; }
+        try { createExclusive(this.vault.guard(path.join(this.dir, f)), text); } catch (e) { if (e.code === 'EEXIST') { taken.add(f.toLowerCase()); continue; } throw e; }
         taken.add(f.toLowerCase()); this.vault.touched(path.join(this.dir, f)); break;
       }
     }
