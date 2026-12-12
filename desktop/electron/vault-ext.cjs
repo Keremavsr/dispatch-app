@@ -34,7 +34,7 @@ function create({ globalDir, workspaceFor = () => null, bin, notify = () => {}, 
   const needVault = () => { const v = openVault(); if (!v) throw new Error('Vault mode is off. Turn it on in Settings > Memory first.'); return v; };
   const sync = require('./vault-sync.cjs').create({ globalDir: dir(), vaultRoot: () => (vaultOn() ? memSettings().vaultPath : ''), lockFile: () => { const v = openVault(); return v ? v.lockFile : ''; } });
   const capture = require('./vault-capture.cjs');
-  const hooks = require('./vault-hooks.cjs').create({ bin });
+  const hooks = require('./vault-hooks.cjs').create({ bin, stateDir: dir() });
   const projectFor = e => { const ws = workspaceFor(e); return ws ? String(readJson(path.join(ws, '.dispatch', 'memory-project.json')).vaultProject || '').trim() : ''; };
 
   // ── inbox: drained on start, when a file lands, and every minute ──

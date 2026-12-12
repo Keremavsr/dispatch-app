@@ -95,3 +95,30 @@ test('inbox: CLI and hook requests are applied, refused ones kept with the reaso
   assert.equal(C.inbox(g).rejected.length, 1);
   assert.throws(() => C.dismiss(g, '../../x.txt'), /Not a request/);
 });
+
+test('inbox: a refused older version never removes a newer one written meanwhile', async () => {
+  const { vault } = openVault(), g = tmp('g'), dir = C.inboxDir(g);
+  const name = 'trace-claude-abc';
+  C.enqueue(g, { id: name, kind: 'trace', session: 's', transcript: 'eski', at: AT });
+  let calls = 0;
+  const apply = async (_v, req) => {
+    calls++;
+    if (req.transcript === 'eski') { C.enqueue(g, { id: name, kind: 'trace', session: 's', transcript: 'yeni', at: AT }); throw new Error('bozuk istek'); }
+    return { status: 'written' };
+  };
+  assert.deepEqual(await C.drain({ globalDir: g, openVault: () => vault, apply }), { done: 0, rejected: 1, waiting: 0 });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, name + '.json'), 'utf8')).transcript, 'yeni', 'the newer version is still waiting');
+  const box = C.inbox(g);
+  assert.equal(box.waiting, 1); assert.equal(box.rejected.length, 1);
+  assert.deepEqual(await C.drain({ globalDir: g, openVault: () => vault, apply }), { done: 1, rejected: 0, waiting: 0 });
+  assert.equal(calls, 2);
+  assert.deepEqual(fs.readdirSync(dir).filter(f => !fs.statSync(path.join(dir, f)).isDirectory()), []);
+  // a passing failure puts the version back, unless a newer one arrived
+  C.enqueue(g, { id: 'q', kind: 'capture', text: 'x', at: AT });
+  await C.drain({ globalDir: g, openVault: () => vault, apply: async () => { throw new Error('Timed out after 60000 ms waiting for the memory file lock'); } });
+  assert.ok(fs.existsSync(path.join(dir, 'q.json')));
+  C.enqueue(g, { id: name, kind: 'trace', session: 's', transcript: 'v1', at: AT });
+  await C.drain({ globalDir: g, openVault: () => vault, apply: async (_v, req) => { if (req.transcript === 'v1') { C.enqueue(g, { id: name, kind: 'trace', session: 's', transcript: 'v2', at: AT }); throw new Error('EBUSY: lock'); } return {}; } });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, name + '.json'), 'utf8')).transcript, 'v2');
+  assert.equal(fs.readdirSync(dir).filter(f => /\.claimed$/.test(f)).length, 0);
+});

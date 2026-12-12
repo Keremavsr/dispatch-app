@@ -6,14 +6,17 @@
 // One run: commit what changed here -> fetch -> merge -> push. Rules:
 //  - The remote is the user's own setting (vault-sync.json in the Dispatch folder); Dispatch adds it as the git
 //    remote "dispatch" and never touches other remotes.
-//  - Before anything is committed or pushed, every added line is checked with the vault's secret filter
-//    (findSecret). A hit stops the run; nothing with a secret is committed or sent. A line the user has looked at
-//    and allowed (allowSecrets, by line hash) passes.
+//  - Before anything is committed (local changes and merge results) and before the push, the content is checked
+//    with the vault's secret filter (findSecret): the staged blobs, and every blob a push of one fixed commit would
+//    send. Content that is not UTF-8 text stops the run too. A line or a blob the user has looked at and allowed
+//    (allowSecrets, by hash) passes.
 //  - A conflict keeps both versions: this computer's version stays at the path, the other one is written next to
 //    it as "<name>.cakisma-<date>-<time>.<ext>" and committed, so both computers see both. Nothing is overwritten
 //    without a copy; a file deleted on one side and changed on the other keeps the changed content.
 //  - Folder links inside the vault (junctions, symlinks) are not synced: git would follow a Windows junction into
-//    another folder (a project's own git repo). They are listed in .git/info/exclude and in the status.
+//    another folder (a project's own git repo). They are listed in .git/info/exclude and in the status, and HEAD,
+//    the index, the incoming tree and the commit to send are checked: a path under a link, a link or a submodule
+//    stops the run (a folder tracked before it became a link would otherwise be copied or deleted).
 //  - Line endings are kept byte for byte (core.autocrlf false), so a Windows note stays CRLF on the Mac.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -82,41 +85,96 @@ function managedBlock(file, lines) {
   if (next !== cur) { fs.mkdirSync(path.dirname(file), { recursive: true }); atomicWrite(file, next); return true; }
   return false;
 }
-// Folder and file links inside the vault (Windows junctions count as links). Not followed.
+// Folder and file links inside the vault (Windows junctions count as links). Not followed, so the walk ends
+// without a depth limit; only .git is skipped.
 function linksIn(root) {
   const out = [];
-  const visit = (dir, rel, depth) => {
-    if (depth > 12) return;
+  const visit = (dir, rel) => {
     let entries = []; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
-      if (e.name === '.git' || e.name === '.dispatch' || e.name === 'node_modules') continue;
+      if (!rel && e.name === '.git') continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isSymbolicLink()) out.push(r);
-      else if (e.isDirectory()) visit(path.join(dir, e.name), r, depth + 1);
+      else if (e.isDirectory()) visit(path.join(dir, e.name), r);
     }
   };
-  visit(root, '', 0);
+  visit(root, '');
   return out.sort();
 }
 const escapeIgnore = rel => `/${rel.replace(/([\\*?[\]!# ])/g, '\\$1')}`;
+const foldPath = p => (process.platform === 'linux' ? p : p.toLowerCase());
 
-// Lines a diff adds, with the file and the line number in the new version ("git diff -U0" or "git log -p -U0").
-function addedLines(diff) {
-  const out = []; let file = null, n = 0;
-  for (const l of String(diff).split('\n')) {
-    if (l.startsWith('+++ ')) { const p = l.slice(4).replace(/\t$/, ''); file = p === '/dev/null' ? null : p.replace(/^"?b\//, '').replace(/"$/, ''); continue; }
-    if (l.startsWith('--- ') || l.startsWith('diff --git') || l.startsWith('index ')) continue;
-    const h = l.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/); if (h) { n = Number(h[1]); continue; }
-    if (file && l.startsWith('+')) { out.push({ file, line: n, text: l.slice(1).replace(/\r$/, '') }); n++; }
-  }
+// ── Content checks ────────────────────────────────────────────────────────
+// Everything that would be committed or sent is checked as content (git blobs), not as diff lines: the first
+// commit, merge results (automatic and conflict copies), merge commits and hand-made commits alike. A line that
+// is already in the published version of the same file (or in a merge parent) does not count again. Content that
+// cannot be read as UTF-8 text (binary, too large, missing) stops the run, unless the user allowed that exact
+// content (its blob hash) after looking at it.
+const MAX_SCAN = 32 * 1024 * 1024;
+const UNREADABLE = 'content that cannot be checked (not UTF-8 text)';
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+const asText = buf => { if (!buf || buf.includes(0)) return null; try { return utf8.decode(buf); } catch { return null; } };
+// Reads objects by name ("<sha>" or "<rev>:<path>") in one git cat-file --batch call; unknown or oversize -> null.
+async function readObjects(r, names) {
+  const out = new Map(); names = [...new Set(names)].filter(n => !/[\r\n]/.test(n)); if (!names.length) return out;
+  const meta = (await git(r, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { input: names.join('\n') + '\n' })).stdout.split('\n');
+  const want = [];
+  names.forEach((n, i) => { const m = String(meta[i] || '').match(/^([0-9a-f]+) (\w+) (\d+)$/); out.set(n, null); if (m && m[2] === 'blob' && Number(m[3]) <= MAX_SCAN) want.push([n, m[1], Number(m[3])]); });
+  if (!want.length) return out;
+  const buf = (await git(r, ['cat-file', '--batch'], { input: want.map(w => w[1]).join('\n') + '\n', encoding: 'buffer' })).stdout;
+  let pos = 0;
+  for (const [n, , size] of want) { const nl = buf.indexOf(10, pos); pos = nl + 1; out.set(n, buf.subarray(pos, pos + size)); pos += size + 1; }
   return out;
 }
-// Secret-looking added lines the user has not allowed. Text is never returned, only where and what kind.
-function secretHits(diff, allow) {
+// items: [{ path, sha }]; bases: revisions whose version of the same path counts as already known.
+async function scanBlobs(r, items, bases, allow) {
   const ok = new Set(allow || []), hits = [];
-  for (const a of addedLines(diff)) { const label = findSecret(a.text); if (label && !ok.has(lineHash(a.file, a.text))) hits.push({ path: a.file, line: a.line, kind: label, hash: lineHash(a.file, a.text) }); }
+  const seen = new Set(); items = items.filter(i => { const k = `${i.sha}\0${i.path}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  const blobs = await readObjects(r, items.map(i => i.sha));
+  const known = await readObjects(r, items.flatMap(i => bases.map(b => `${b}:${i.path}`)));
+  for (const { path: rel, sha } of items) {
+    const text = asText(blobs.get(sha));
+    if (text == null) { if (!ok.has(sha.slice(0, 16))) hits.push({ path: rel, line: null, kind: UNREADABLE, hash: sha.slice(0, 16) }); continue; }
+    const have = new Set(bases.flatMap(b => (asText(known.get(`${b}:${rel}`)) || '').split(/\r?\n/)));
+    text.split(/\r?\n/).forEach((l, i) => { if (have.has(l)) return; const label = findSecret(l); if (label && !ok.has(lineHash(rel, l))) hits.push({ path: rel, line: i + 1, kind: label, hash: lineHash(rel, l) }); });
+  }
   return hits;
 }
+// Blobs the index would add or change (against HEAD; all of it on an unborn branch).
+async function indexBlobs(r) {
+  const parts = z((await git(r, ['diff', '--cached', '--raw', '-z', '--no-renames', '--no-abbrev'])).stdout), out = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) { const m = parts[i].match(/^:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) ([AMT])/); if (m && m[1] !== '160000') out.push({ path: parts[i + 1], sha: m[2] }); }
+  return out;
+}
+// Blobs a push of <sha> would send: every object reachable from it that the remote branch does not have.
+async function outgoingBlobs(r, sha, theirs) {
+  const named = (await git(r, ['rev-list', '--objects', sha, ...(theirs ? ['--not', theirs] : [])])).stdout.split('\n').filter(Boolean).map(l => { const i = l.indexOf(' '); return i < 0 ? { sha: l, path: '' } : { sha: l.slice(0, i), path: l.slice(i + 1) }; });
+  if (!named.length) return [];
+  const types = (await git(r, ['cat-file', '--batch-check=%(objecttype)'], { input: named.map(o => o.sha).join('\n') + '\n' })).stdout.split('\n');
+  return named.filter((o, i) => types[i] === 'blob').map(o => ({ sha: o.sha, path: o.path || `(object ${o.sha.slice(0, 12)})` }));
+}
+// Paths a tree (or the index) holds that git must not carry: links, other repositories (gitlinks), and anything
+// under a folder that is a link on this computer (a project in its own repo, reached through a junction).
+// With base, a path under a folder link counts only when rev added or changed it since base (an unchanged one
+// merges as a plain delete when this computer stopped tracking it, and nothing is written through the link).
+async function boundary(r, rev, base) {
+  const links = linksIn(r).map(foldPath), bad = [];
+  const tree = async t => z((await git(r, ['ls-tree', '-r', '-z', '--full-tree', t])).stdout).map(x => { const m = x.match(/^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s); return m && [m[1], m[3], m[2]]; });
+  const was = base ? new Map((await tree(base)).filter(Boolean).map(([, p, sha]) => [p, sha])) : null;
+  const records = rev ? await tree(rev)
+    : z((await git(r, ['ls-files', '-s', '-z'])).stdout).map(x => { const m = x.match(/^(\d+) [0-9a-f]+ \d\t(.*)$/s); return m && [m[1], m[2]]; });
+  for (const rec of records) {
+    if (!rec) continue; const [mode, rel, sha] = rec, f = foldPath(rel);
+    const link = links.find(l => f === l || f.startsWith(l + '/'));
+    if (link && was && was.get(rel) === sha && mode !== '160000' && mode !== '120000') continue;
+    if (mode === '160000') bad.push({ path: rel, reason: 'another git repository (submodule)' });
+    else if (mode === '120000') bad.push({ path: rel, reason: 'a link' });
+    else if (link) bad.push({ path: rel, reason: `inside the folder link ${linksIn(r).find(l => foldPath(l) === link)}` });
+    if (bad.length >= 50) break;
+  }
+  return bad;
+}
+const boundaryMessage = (bad, where) => `Nothing was sent: ${where} holds ${bad.length} path(s) git must not carry (a folder link, a link, or another repository), first ${bad[0].path}. Stop tracking them in the vault folder, e.g. git rm -r --cached "${bad[0].path.split('/').slice(0, 2).join('/')}", then sync again.`;
 const conflictName = (rel, when, n) => { const ext = path.posix.extname(rel), base = ext ? rel.slice(0, -ext.length) : rel; return `${base}.cakisma-${when}${n > 1 ? `-${n}` : ''}${ext}`; };
 const pad = n => String(n).padStart(2, '0');
 const stampNow = (d = new Date()) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
@@ -154,22 +212,35 @@ function create({ globalDir, vaultRoot, lockFile, host = os.hostname(), now = ()
     else if (url.stdout.trim() !== s.remote) await git(r, ['remote', 'set-url', REMOTE, s.remote]);
     return links;
   }
-  // Stage everything, check the added lines for secrets, commit. On a hit nothing is committed and the index is left as it was.
+  // Undo a staging step: the index goes back to HEAD (or empty on an unborn branch); the files are not touched.
+  const unstage = async r => { if (await head(r)) await git(r, ['reset', '-q']); else await git(r, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '.']); };
+  // Stage everything, then check the commit before it exists: nothing in it may cross a folder link (HEAD included:
+  // a folder tracked before it became a link would otherwise be deleted or copied), and its content must pass the
+  // secret check. On a stop nothing is committed and the index is left as it was.
   async function commitLocal(r, s, id) {
+    const cur = await head(r);
+    const before = cur ? await boundary(r, cur) : [];
+    if (before.length) return { boundary: before, where: 'the last commit' };
     await git(r, ['add', '-A']);
-    const diff = (await git(r, ['diff', '--cached', '-U0', '--no-color', '--no-ext-diff', '--no-renames'])).stdout;
-    const hits = secretHits(diff, s.allowSecrets);
-    if (hits.length) { if (await head(r)) await git(r, ['reset', '-q']); else await git(r, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '.']); return { hits }; }
-    const staged = (await git(r, ['diff', '--cached', '--name-only', '-z'])).stdout;
-    if (!z(staged).length) return { committed: 0 };
+    const bad = await boundary(r, null);
+    if (bad.length) { await unstage(r); return { boundary: bad, where: 'the changes on this computer' }; }
+    const items = await indexBlobs(r);
+    const hits = await scanBlobs(r, items, cur ? ['HEAD'] : [], s.allowSecrets);
+    if (hits.length) { await unstage(r); return { hits }; }
+    const staged = z((await git(r, ['diff', '--cached', '--name-only', '-z'])).stdout);
+    if (!staged.length) return { committed: 0 };
     await git(r, [...id, 'commit', '-q', '--no-verify', '-m', `Vault: changes on ${host}`]);
-    return { committed: z(staged).length };
+    return { committed: staged.length };
   }
-  // Merge the fetched branch. Conflicts keep both versions (see the header).
+  // Merge the fetched branch without committing, keep both versions of every conflict (see the header), check the
+  // result like a local commit (both parents count as known), then commit it. A stop aborts the merge.
   async function merge(r, s, id) {
     const theirs = `refs/remotes/${REMOTE}/${s.branch}`, before = await head(r);
+    const base = before ? (await git(r, ['merge-base', before, theirs], { allowFail: true })).stdout.trim() : '';
+    const incoming = await boundary(r, theirs, base || undefined);
+    if (incoming.length) return { boundary: incoming, where: 'the other computer\'s version' };
     if (!before) { await git(r, ['checkout', '-q', '-B', s.branch, theirs]); return { pulled: z((await git(r, ['ls-files', '-z'])).stdout).length, conflicts: [] }; }
-    const m = await git(r, [...id, 'merge', '-q', '--no-edit', '--allow-unrelated-histories', '-m', `Vault: merge from ${REMOTE}/${s.branch} on ${host}`, theirs], { allowFail: true });
+    const m = await git(r, [...id, 'merge', '-q', '--no-commit', '--no-edit', '--allow-unrelated-histories', theirs], { allowFail: true });
     const conflicts = [];
     if (m.code) {
       const stages = new Map();
@@ -192,7 +263,12 @@ function create({ globalDir, vaultRoot, lockFile, host = os.hostname(), now = ()
           conflicts.push({ path: rel, copy: rel, kept: ours ? 'this computer (deleted on the other)' : 'the other computer (deleted here)', at: now().toISOString() });
         }
       }
-      await git(r, [...id, 'commit', '-q', '--no-verify', '-m', `Vault: merge from ${REMOTE}/${s.branch} on ${host}, ${conflicts.length} conflict(s) kept as copies`]);
+    }
+    if (exists(path.join(r, '.git', 'MERGE_HEAD'))) {
+      const bad = await boundary(r, null);
+      const hits = bad.length ? [] : await scanBlobs(r, await indexBlobs(r), ['HEAD', theirs], s.allowSecrets);
+      if (bad.length || hits.length) { await git(r, ['merge', '--abort'], { allowFail: true }); return bad.length ? { boundary: bad, where: 'the merge result' } : { hits }; }
+      await git(r, [...id, 'commit', '-q', '--no-verify', '-m', `Vault: merge from ${REMOTE}/${s.branch} on ${host}${conflicts.length ? `, ${conflicts.length} conflict(s) kept as copies` : ''}`]);
     }
     const after = await head(r);
     const pulled = before && after && before !== after ? z((await git(r, ['diff', '--name-only', '-z', before, after])).stdout).length : 0;
@@ -209,28 +285,29 @@ function create({ globalDir, vaultRoot, lockFile, host = os.hostname(), now = ()
     const out = { ok: true, state: 'ok', committed: 0, pulled: 0, pushed: false, conflicts: [], secretHits: [], excluded: [] };
     const id = await identity(r);
     const locked = fn => withFileLock(lock(), fn, { timeoutMs: 60000 });
+    const stop = (x, msg) => x.boundary ? { ...out, ok: false, state: 'boundary', boundary: x.boundary, message: boundaryMessage(x.boundary, x.where) } : { ...out, ok: false, state: 'secret', secretHits: x.hits, message: msg };
     for (let attempt = 1; attempt <= 3; attempt++) {
       const local = await locked(async () => { out.excluded = await prepare(r, s); return commitLocal(r, s, id); });
-      if (local.hits) return { ...out, ok: false, state: 'secret', secretHits: local.hits, message: `Nothing was sent: ${local.hits.length} line(s) look like a password, token or key. Remove them, or allow a line you checked.` };
+      if (local.hits || local.boundary) return stop(local, `Nothing was sent: ${(local.hits || []).length} item(s) look like a password, token or key, or cannot be checked. Remove them, or allow one you checked.`);
       out.committed += local.committed || 0;
       const fetched = await git(r, ['fetch', '-q', '--no-tags', REMOTE, `+refs/heads/${s.branch}:refs/remotes/${REMOTE}/${s.branch}`], { allowFail: true });
       if (fetched.code && !/couldn't find remote ref|could not find remote ref/i.test(fetched.stderr)) throw new Error(`git fetch: ${fetched.stderr.trim().split('\n').slice(-2).join(' ')}`);
       const theirs = fetched.code ? null : await remoteHead(r, s.branch);
       if (theirs) {
-        const merged = await locked(async () => { const pre = await commitLocal(r, s, id); if (pre.hits) return pre; return merge(r, s, id); });
-        if (merged.hits) return { ...out, ok: false, state: 'secret', secretHits: merged.hits, message: 'Nothing was sent: a line that looks like a secret was added during the sync.' };
+        const merged = await locked(async () => { const pre = await commitLocal(r, s, id); if (pre.hits || pre.boundary) return pre; return merge(r, s, id); });
+        if (merged.hits || merged.boundary) return stop(merged, 'Nothing was sent: the merge result holds something that looks like a secret or cannot be checked.');
         out.pulled += merged.pulled; out.conflicts.push(...merged.conflicts);
       }
-      const mine = await head(r);
-      if (!mine) { out.message = 'The vault is empty and so is the remote.'; break; }
-      // every commit that would leave this computer, merges aside (their content is checked in their parents)
-      const range = theirs ? [`${REMOTE}/${s.branch}..HEAD`] : ['HEAD'];
-      const outgoing = (await git(r, ['log', '-p', '-U0', '--no-merges', '--no-color', '--no-ext-diff', '--no-renames', '--format=', ...range])).stdout;
-      const hits = secretHits(outgoing, s.allowSecrets);
-      if (hits.length) return { ...out, ok: false, state: 'secret', secretHits: hits, message: `Nothing was sent: commits waiting to go hold ${hits.length} line(s) that look like a secret. Remove them from those commits, or allow a line you checked.` };
-      if (theirs && (await git(r, ['merge-base', '--is-ancestor', 'HEAD', `${REMOTE}/${s.branch}`], { allowFail: true })).code === 0) break; // nothing to send
-      const pushed = await git(r, ['push', '-q', REMOTE, `HEAD:refs/heads/${s.branch}`], { allowFail: true });
-      if (!pushed.code) { out.pushed = true; break; }
+      // One fixed commit is checked and exactly that commit is sent, whatever HEAD does in the meantime.
+      const sha = await head(r);
+      if (!sha) { out.message = 'The vault is empty and so is the remote.'; break; }
+      if (theirs && (await git(r, ['merge-base', '--is-ancestor', sha, theirs], { allowFail: true })).code === 0) break; // nothing to send
+      const bad = await boundary(r, sha);
+      if (bad.length) return stop({ boundary: bad, where: 'the commit to send' });
+      const hits = await scanBlobs(r, await outgoingBlobs(r, sha, theirs), theirs ? [theirs] : [], s.allowSecrets);
+      if (hits.length) return stop({ hits }, `Nothing was sent: commits waiting to go hold ${hits.length} item(s) that look like a secret or cannot be checked. Remove them from those commits, or allow one you checked.`);
+      const pushed = await git(r, ['push', '-q', REMOTE, `${sha}:refs/heads/${s.branch}`], { allowFail: true });
+      if (!pushed.code) { out.pushed = true; out.sent = sha; break; }
       if (!/rejected|non-fast-forward|fetch first|stale info/i.test(pushed.stderr) || attempt === 3) throw new Error(`git push: ${pushed.stderr.trim().split('\n').slice(-2).join(' ')}`);
       // someone pushed in between: fetch, merge and try again
     }
@@ -255,4 +332,4 @@ function create({ globalDir, vaultRoot, lockFile, host = os.hostname(), now = ()
   return { status, run, allow, settings: () => settings(globalDir), saveSettings: p => saveSettings(globalDir, p) };
 }
 
-module.exports = { create, settings, saveSettings, checkRemote, addedLines, secretHits, lineHash, linksIn, conflictName, managedBlock, REMOTE, DEFAULTS };
+module.exports = { create, settings, saveSettings, checkRemote, scanBlobs, boundary, asText, lineHash, linksIn, conflictName, managedBlock, REMOTE, DEFAULTS };

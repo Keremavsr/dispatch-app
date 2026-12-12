@@ -41,22 +41,25 @@ function readConfig(file) {
   if (data.hooks != null && (typeof data.hooks !== 'object' || Array.isArray(data.hooks))) throw new Error(`"hooks" in ${file} is not an object; it was left as it is.`);
   return { text, data };
 }
-// The settings without any entry of ours; groups and events left empty by that are dropped, everything else stays.
-function without(data) {
+// The settings without any entry of ours. A group or event is dropped only when removing our entries emptied it;
+// what the user had (an empty event list included) stays as it was. keep: events (and the hooks object) the file
+// had before the install, kept even when they end up empty.
+function without(data, keep) {
   const out = { ...data };
   if (!out.hooks) return out;
   const hooks = {};
   for (const [event, groups] of Object.entries(out.hooks)) {
     if (!Array.isArray(groups)) { hooks[event] = groups; continue; }
+    if (!groups.some(g => g && Array.isArray(g.hooks) && g.hooks.some(h => h && typeof h.command === 'string' && OURS.test(h.command)))) { hooks[event] = groups; continue; }
     const kept = [];
     for (const g of groups) {
       if (!g || typeof g !== 'object' || !Array.isArray(g.hooks)) { kept.push(g); continue; }
       const inner = g.hooks.filter(h => !(h && typeof h.command === 'string' && OURS.test(h.command)));
       if (inner.length === g.hooks.length) kept.push(g); else if (inner.length) kept.push({ ...g, hooks: inner });
     }
-    if (kept.length) hooks[event] = kept;
+    if (kept.length || (keep && keep.events.includes(event))) hooks[event] = kept;
   }
-  if (Object.keys(hooks).length) out.hooks = hooks; else delete out.hooks;
+  if (Object.keys(hooks).length || !Object.keys(out.hooks).length || (keep && keep.hooks)) out.hooks = hooks; else delete out.hooks;
   return out;
 }
 function withOurs(data, client, bin) {
@@ -78,8 +81,12 @@ function codexFeature(file) {
   return false;
 }
 
-function create({ home, env, bin, now = () => new Date() } = {}) {
+function create({ home, env, bin, stateDir, now = () => new Date() } = {}) {
   const files = () => paths({ home, env });
+  // What each install found and wrote, so an uninstall can give back exactly the file that was there before.
+  const stateFile = () => path.join(stateDir || path.join(home || os.homedir(), '.dispatch'), 'vault-hooks-state.json');
+  const readState = () => { try { const v = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
+  const saveState = st => { fs.mkdirSync(path.dirname(stateFile()), { recursive: true }); atomicWrite(stateFile(), JSON.stringify(st, null, 2)); };
   const binPath = () => (typeof bin === 'function' ? bin() : bin);
   function status() {
     const f = files(), out = {};
@@ -92,35 +99,58 @@ function create({ home, env, bin, now = () => new Date() } = {}) {
     out.codex.config = f.codexConfig;
     return out;
   }
-  // Writes the new settings, keeping a copy of the old file first; a symlinked settings file is written at its target.
-  function write(file, before, data) {
-    let target = file; try { target = fs.realpathSync(file); } catch {}
-    let backup = null;
-    if (before != null) { backup = `${target}.dispatch-yedek-${stampNow(now())}`; let n = 2; while (fs.existsSync(backup)) backup = `${target}.dispatch-yedek-${stampNow(now())}-${n++}`; fs.writeFileSync(backup, before, { mode: 0o600 }); }
-    const eol = before && before.includes('\r\n') ? '\r\n' : '\n';
-    atomicWrite(target, JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol);
-    return backup;
-  }
-  function apply(clients, change) {
-    const f = files(), done = {};
+  const targetOf = file => { try { return fs.realpathSync(file); } catch { return file; } };
+  const backupOf = (target, text) => { let b = `${target}.dispatch-yedek-${stampNow(now())}`, n = 2; while (fs.existsSync(b)) b = `${target}.dispatch-yedek-${stampNow(now())}-${n++}`; fs.writeFileSync(b, text, { mode: 0o600 }); return b; };
+  const render = (data, like) => { const eol = like && like.includes('\r\n') ? '\r\n' : '\n'; return JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol; };
+  const hasOurs = data => installedEvents(data).length > 0;
+  // Every file is read and checked before any is written.
+  const load = clients => {
     const list = [].concat(clients || ['claude', 'codex']).filter(c => EVENTS[c]);
     if (!list.length) throw new Error('Choose claude, codex or both.');
-    // read and check every file before writing any
-    const loaded = list.map(c => [c, readConfig(f[c])]);
-    for (const [c, { text, data }] of loaded) {
-      const next = change(data, c);
-      if (JSON.stringify(next) === JSON.stringify(data) && text != null) { done[c] = { file: f[c], changed: false }; continue; }
-      if (text == null && !Object.keys(next).length) { done[c] = { file: f[c], changed: false }; continue; }
-      done[c] = { file: f[c], changed: true, backup: write(f[c], text, next) };
-    }
-    return { ...done, status: status() };
-  }
+    const f = files();
+    return list.map(c => ({ c, file: f[c], ...readConfig(f[c]) }));
+  };
   function install(clients) {
     const b = binPath();
     if (!b || !path.isAbsolute(b) || !fs.existsSync(b)) throw new Error('The Dispatch command line tool (dispatch) was not found next to the app, so the hooks would not run.');
-    return apply(clients, (data, c) => withOurs(data, c, b));
+    const state = readState(), done = {};
+    for (const { c, file, text, data } of load(clients)) {
+      const next = render(withOurs(data, c, b), text);
+      if (text === next) { done[c] = { file, changed: false }; continue; }
+      const rec = state[c];
+      // the file as it was without us: kept from the first install while nobody touched the file since; otherwise
+      // the current file (without any older entries of ours) becomes the new starting point
+      const base = rec && rec.file === file && text === rec.after ? { existed: rec.existed, before: rec.before }
+        : hasOurs(data) ? { existed: true, before: render(without(data), text) } : { existed: text != null, before: text };
+      const target = targetOf(file), backup = text != null ? backupOf(target, text) : null;
+      atomicWrite(target, next);
+      state[c] = { file, ...base, after: next };
+      done[c] = { file, changed: true, backup };
+    }
+    saveState(state);
+    return { ...done, status: status() };
   }
-  const uninstall = clients => apply(clients, data => without(data));
+  // Untouched since the install: the old bytes come back, or the file goes away if the install created it.
+  // Edited since: only our entries are taken out, the user's edits stay (a copy of the file is kept first).
+  function uninstall(clients) {
+    const state = readState(), done = {};
+    for (const { c, file, text, data } of load(clients)) {
+      const rec = state[c] && state[c].file === file ? state[c] : null, target = targetOf(file);
+      if (rec && text != null && text === rec.after) {
+        if (rec.existed) atomicWrite(target, rec.before); else fs.unlinkSync(target);
+        done[c] = { file, changed: true, backup: null, restored: rec.existed ? 'previous file' : 'no file' };
+      } else if (text != null && hasOurs(data)) {
+        let was = null; try { was = rec && rec.before ? JSON.parse(rec.before.replace(/^\uFEFF/, '')) : null; } catch {}
+        const keep = was && typeof was === 'object' ? { hooks: !!was.hooks, events: Object.keys(was.hooks || {}) } : null;
+        const backup = backupOf(target, text);
+        atomicWrite(target, render(without(data, keep), text));
+        done[c] = { file, changed: true, backup, restored: 'our entries removed' };
+      } else done[c] = { file, changed: false };
+      delete state[c];
+    }
+    saveState(state);
+    return { ...done, status: status() };
+  }
   return { status, install, uninstall, paths: files };
 }
 

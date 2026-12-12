@@ -174,37 +174,54 @@ function writeJson(file, value) {
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2)); fs.renameSync(tmp, file);
 }
 // Applies every waiting request to the vault. openVault() returns the open vault, or null when vault mode is off
-// (requests then wait). A request that fails for good (secret, empty text) moves to rejected/ with its reason;
-// one that fails for a passing reason (the lock is busy) stays for the next run. Writes <id>.result.json for a
-// request that asked to wait for its answer (the CLI shows it), and removes stale results.
-async function drain({ globalDir, openVault }) {
+// (requests then wait). Each request version is claimed first: "<name>.json" is renamed to "<name>.<claim>.claimed",
+// so a hook that writes a newer version of the same request meanwhile creates a new file that this run never
+// touches. Only the claimed version is finished: removed when applied, moved to rejected/ (under its own claim
+// name, never over another) when it fails for good (secret, empty text), put back when it fails for a passing reason
+// (the lock is busy) unless a newer version arrived. A claim left by a run that stopped halfway is taken again
+// after two minutes. Writes <id>.result.json for a request that asked to wait for its answer (the CLI shows it).
+const STALE_CLAIM_MS = 2 * 60000;
+const newClaim = () => `${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
+async function applyRequest(vault, req, id) {
+  if (req.kind === 'capture') return capture(vault, { text: req.text, project: req.project, source: req.source || 'cli', at: req.at, id });
+  if (req.kind === 'trace') return trace(vault, { client: req.client, session: req.session, transcript: req.transcript, cwd: req.cwd, project: req.project, at: req.at });
+  throw new Error(`Unknown request kind "${req.kind}".`);
+}
+async function drain({ globalDir, openVault, apply = applyRequest }) {
   const dir = inboxDir(globalDir);
-  let names = []; try { names = fs.readdirSync(dir).filter(f => /\.json$/.test(f) && !/\.result\.json$/.test(f)).sort(); } catch { return { done: 0, rejected: 0, waiting: 0 }; }
-  for (const f of (() => { try { return fs.readdirSync(dir); } catch { return []; } })()) {
-    if (/\.result\.json$/.test(f) || /\.tmp$/.test(f)) { try { if (Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 10 * 60000) fs.unlinkSync(path.join(dir, f)); } catch {} }
-  }
-  if (!names.length) return { done: 0, rejected: 0, waiting: 0 };
+  let all = []; try { all = fs.readdirSync(dir); } catch { return { done: 0, rejected: 0, waiting: 0 }; }
+  for (const f of all) if (/\.result\.json$/.test(f) || /\.tmp$/.test(f)) { try { if (Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 10 * 60000) fs.unlinkSync(path.join(dir, f)); } catch {} }
+  const fresh = all.filter(f => /\.json$/.test(f) && !/\.result\.json$/.test(f) && !f.startsWith('.')).sort();
+  const stale = all.filter(f => /\.claimed$/.test(f) && (() => { try { return Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > STALE_CLAIM_MS; } catch { return false; } })()).sort();
+  if (!fresh.length && !stale.length) return { done: 0, rejected: 0, waiting: 0 };
   const vault = openVault();
-  if (!vault) return { done: 0, rejected: 0, waiting: names.length };
+  if (!vault) return { done: 0, rejected: 0, waiting: fresh.length + stale.length };
+  // claim: older leftover claims first (they hold older versions), then the new requests in name order
+  const claimed = [];
+  for (const f of [...stale, ...fresh]) {
+    const name = /\.claimed$/.test(f) ? f.replace(/\.[0-9a-z]+\.claimed$/, '.json') : f;
+    const mine = path.join(dir, `${name.replace(/\.json$/, '')}.${newClaim()}.claimed`);
+    try { fs.renameSync(path.join(dir, f), mine); claimed.push({ name, file: mine }); } catch {}
+  }
   let done = 0, rejected = 0, waiting = 0;
-  for (const name of names) {
-    const file = path.join(dir, name);
-    let raw = null, req; try { raw = fs.readFileSync(file, 'utf8'); req = JSON.parse(raw.replace(/^﻿/, '')); } catch (e) { if (e.code === 'ENOENT') continue; req = null; }
+  for (const { name, file } of claimed) {
+    let req; try { req = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { if (e.code === 'ENOENT') continue; req = null; }
     const id = String(req?.id || name.replace(/\.json$/, '')).replace(/[^\w-]/g, '').slice(0, 64);
     const answer = r => { if (req?.wait) try { writeJson(path.join(dir, `${id}.result.json`), r); } catch {} };
     try {
       if (!req || typeof req !== 'object') throw new Error('The request is not valid JSON.');
-      let r;
-      if (req.kind === 'capture') r = await capture(vault, { text: req.text, project: req.project, source: req.source || 'cli', at: req.at, id });
-      else if (req.kind === 'trace') r = await trace(vault, { client: req.client, session: req.session, transcript: req.transcript, cwd: req.cwd, project: req.project, at: req.at });
-      else throw new Error(`Unknown request kind "${req.kind}".`);
-      // a trace request is rewritten by every hook event: remove it only if no newer one replaced it meanwhile
-      try { if (fs.readFileSync(file, 'utf8') === raw) fs.unlinkSync(file); } catch {}
+      const r = await apply(vault, req, id);
+      try { fs.unlinkSync(file); } catch {}
       answer({ ok: true, ...r }); done++;
     } catch (e) {
       const msg = vault.mask(String(e.message || e));
-      if (TRANSIENT.test(msg)) { waiting++; continue; }
-      try { writeJson(path.join(dir, 'rejected', name), { ...(req && typeof req === 'object' ? { ...req, text: req.text != null ? vault.mask(String(req.text)) : undefined } : {}), error: msg, rejectedAt: new Date().toISOString() }); fs.unlinkSync(file); } catch {}
+      if (TRANSIENT.test(msg)) {
+        // back in the queue, unless a newer version of the same request is already waiting
+        const back = path.join(dir, name);
+        try { if (fs.existsSync(back)) fs.unlinkSync(file); else fs.renameSync(file, back); } catch {}
+        waiting++; continue;
+      }
+      try { writeJson(path.join(dir, 'rejected', path.basename(file).replace(/\.claimed$/, '.json')), { ...(req && typeof req === 'object' ? { ...req, text: req.text != null ? vault.mask(String(req.text)) : undefined } : {}), error: msg, rejectedAt: new Date().toISOString() }); fs.unlinkSync(file); } catch {}
       answer({ ok: false, error: msg }); rejected++;
     }
   }
@@ -214,7 +231,8 @@ async function drain({ globalDir, openVault }) {
 function inbox(globalDir) {
   const dir = inboxDir(globalDir), list = sub => { try { return fs.readdirSync(path.join(dir, sub)).filter(f => /\.json$/.test(f) && !/\.result\.json$/.test(f)); } catch { return []; } };
   const rejected = list('rejected').map(f => { try { const r = JSON.parse(fs.readFileSync(path.join(dir, 'rejected', f), 'utf8')); return { file: f, kind: r.kind, text: r.text ? String(r.text).slice(0, 200) : '', project: r.project || '', error: r.error, at: r.rejectedAt }; } catch { return null; } }).filter(Boolean).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  return { waiting: list('').length, rejected };
+  let claims = 0; try { claims = fs.readdirSync(dir).filter(f => /\.claimed$/.test(f)).length; } catch {}
+  return { waiting: list('').length + claims, rejected };
 }
 // Drops a refused request (after the user saw it).
 function dismiss(globalDir, file) {
@@ -230,4 +248,4 @@ function enqueue(globalDir, req) {
   return id;
 }
 
-module.exports = { capture, pending, settle, trace, summarize, drain, inbox, dismiss, enqueue, inboxDir, addToSection, INBOX_HEADING };
+module.exports = { capture, pending, settle, trace, summarize, drain, applyRequest, inbox, dismiss, enqueue, inboxDir, addToSection, INBOX_HEADING };

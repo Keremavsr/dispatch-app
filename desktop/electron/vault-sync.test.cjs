@@ -120,9 +120,78 @@ test('folder links inside the vault are not synced', async () => {
   assert.ok(!git(remote, 'ls-tree', '-r', '--name-only', 'main').includes('Kendi Depo'));
 });
 
-test('added lines carry file and new line number', () => {
-  const diff = 'diff --git a/x.md b/x.md\n--- a/x.md\n+++ b/x.md\n@@ -1,0 +2,2 @@\n+bir\n+iki\n@@ -9 +11 @@\n-eski\n+yeni\n';
-  assert.deepEqual(S.addedLines(diff).map(a => [a.file, a.line, a.text]), [['x.md', 2, 'bir'], ['x.md', 3, 'iki'], ['x.md', 11, 'yeni']]);
+test('content that cannot be checked stops the first commit; an allowed blob passes', async () => {
+  const remote = bare(), a = machine('pc-a', remote);
+  put(a.v, 'Ana/Core.md', '# Core\n');
+  fs.writeFileSync(path.join(a.v, 'Ana', 'resim.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+  const r = await a.sync.run();
+  assert.equal(r.state, 'secret');
+  assert.deepEqual(r.secretHits.map(h => [h.path, h.line, h.kind]), [['Ana/resim.png', null, 'content that cannot be checked (not UTF-8 text)']]);
+  assert.throws(() => git(a.v, 'rev-parse', '--verify', 'HEAD'), 'nothing committed');
+  a.sync.allow(r.secretHits.map(h => h.hash));
+  const r2 = await a.sync.run();
+  assert.equal(r2.ok, true, r2.message); assert.equal(git(remote, 'rev-parse', 'main').trim(), r2.sent, 'exactly the checked commit was sent');
+});
+
+test('a merge commit made by hand with a secret in it is caught before the push', async () => {
+  const remote = bare(), a = machine('pc-a', remote);
+  put(a.v, 'Ana/Core.md', '# Core\n');
+  assert.equal((await a.sync.run()).ok, true);
+  const id = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+  git(a.v, 'checkout', '-q', '-b', 'yan'); put(a.v, 'Ana/yan.md', 'yan dal\n'); git(a.v, 'add', '-A'); git(a.v, ...id, 'commit', '-q', '-m', 'yan');
+  git(a.v, 'checkout', '-q', 'main'); put(a.v, 'Ana/ana.md', 'ana dal\n'); git(a.v, 'add', '-A'); git(a.v, ...id, 'commit', '-q', '-m', 'ana');
+  git(a.v, ...id, 'merge', '-q', '--no-commit', 'yan');
+  put(a.v, 'Ana/Core.md', '# Core\nslack xoxb-1234567890-abcdefghij\n'); git(a.v, 'add', '-A'); git(a.v, ...id, 'commit', '-q', '-m', 'birleşme');
+  const sent = git(remote, 'rev-parse', 'main');
+  const r = await a.sync.run();
+  assert.equal(r.state, 'secret', r.message);
+  assert.deepEqual(r.secretHits.map(h => [h.path, h.line]), [['Ana/Core.md', 2]]);
+  assert.equal(git(remote, 'rev-parse', 'main'), sent);
+});
+
+test('a folder tracked before it became a junction stops the sync; so does an incoming path under a local junction', async () => {
+  const remote = bare(), a = machine('pc-a', remote), b = machine('mac-b', remote), outside = tmp('repo');
+  put(a.v, 'Ana/Core.md', '# Core\n');
+  put(a.v, 'projeler/Ayri/Core.md', '# Ayrı\n');
+  assert.equal((await a.sync.run()).ok, true);
+  const sent = git(remote, 'rev-parse', 'main');
+  // the folder moves into its own repo and a junction takes its place
+  fs.mkdirSync(path.join(outside, 'beyin'), { recursive: true });
+  fs.renameSync(path.join(a.v, 'projeler', 'Ayri', 'Core.md'), path.join(outside, 'beyin', 'Core.md'));
+  fs.rmdirSync(path.join(a.v, 'projeler', 'Ayri'));
+  fs.symlinkSync(path.join(outside, 'beyin'), path.join(a.v, 'projeler', 'Ayri'), 'junction');
+  put(outside, 'beyin/Yeni.md', '# Yeni\n');
+  const r = await a.sync.run();
+  assert.equal(r.state, 'boundary', r.message);
+  assert.deepEqual(r.boundary.map(x => x.path), ['projeler/Ayri/Core.md']);
+  assert.equal(git(remote, 'rev-parse', 'main'), sent, 'nothing sent');
+  // the Mac has a real folder with that name and sends a note in it: this computer must not write through its junction
+  assert.equal((await b.sync.run()).ok, true);
+  put(b.v, 'projeler/Ayri/Mac.md', '# Mac\n');
+  assert.equal((await b.sync.run()).pushed, true);
+  git(a.v, 'rm', '-r', '-q', '--cached', 'projeler/Ayri'); git(a.v, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'ayır');
+  const r2 = await a.sync.run();
+  assert.equal(r2.state, 'boundary', r2.message);
+  assert.ok(r2.boundary.some(x => x.path === 'projeler/Ayri/Mac.md'));
+  assert.ok(!fs.existsSync(path.join(outside, 'beyin', 'Mac.md')), 'nothing written into the other repo');
+  assert.deepEqual(fs.readdirSync(path.join(outside, 'beyin')).sort(), ['Core.md', 'Yeni.md']);
+  assert.deepEqual(r2.boundary.map(x => x.path), ['projeler/Ayri/Mac.md'], 'paths the other side did not change do not block');
+  // once the other computer stops sending that folder, the sync goes on and the folder leaves the vault repo
+  git(b.v, 'rm', '-r', '-q', '--cached', 'projeler/Ayri'); git(b.v, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'ayır');
+  fs.rmSync(path.join(b.v, 'projeler', 'Ayri'), { recursive: true });
+  assert.equal((await b.sync.run()).pushed, true);
+  const r3 = await a.sync.run();
+  assert.equal(r3.ok, true, r3.message); assert.equal(r3.pushed, true);
+  assert.ok(!git(remote, 'ls-tree', '-r', '--name-only', 'main').includes('Ayri'));
+  assert.deepEqual(fs.readdirSync(path.join(outside, 'beyin')).sort(), ['Core.md', 'Yeni.md'], 'the other repo is untouched');
+});
+
+test('links are found at any depth', () => {
+  const v = tmp('deep'), target = tmp('t');
+  const deep = path.join(v, ...Array.from({ length: 15 }, (_, i) => `d${i}`));
+  fs.mkdirSync(deep, { recursive: true });
+  fs.symlinkSync(target, path.join(deep, 'bag'), 'junction');
+  assert.deepEqual(S.linksIn(v), [`${Array.from({ length: 15 }, (_, i) => `d${i}`).join('/')}/bag`]);
   assert.equal(S.conflictName('a/b.md', '20261212-101010', 1), 'a/b.cakisma-20261212-101010.md');
   assert.equal(S.conflictName('a/resim', '20261212-101010', 2), 'a/resim.cakisma-20261212-101010-2');
 });
