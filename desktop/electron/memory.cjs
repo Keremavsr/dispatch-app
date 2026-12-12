@@ -98,9 +98,10 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
   const vaultWritable = () => { if (!settings().bossCanWrite) throw new Error('Memory is read-only: the user turned off "Boss can write" in Dispatch settings.'); };
   // c: the suggestion being approved (its session and the file state it was made against), absent for direct writes
   const apply = (tool, args, c) => {
-    if (VAULT_WRITES[tool] && c) {
-      const now = pin();
-      if (!c.pin || c.pin.vault !== now.vault || c.pin.project !== now.project) throw new Error('The vault folder or this workspace\'s vault project changed after this suggestion; nothing was written. Skip it.');
+    // every approved suggestion, vault tool or entity tool, writes only where it was suggested
+    if (c && (vault || c.pin)) {
+      const now = vault ? pin() : null;
+      if (!c.pin || !now || c.pin.vault !== now.vault || c.pin.project !== now.project) throw new Error('The vault folder or this workspace\'s vault project changed after this suggestion; nothing was written. Skip it.');
       if (tool === 'memory_compact' && !c.pre) throw new Error('This compaction suggestion does not say which file it was made for; nothing was moved. Skip it.');
     }
     if (VAULT_WRITES[tool]) { vaultWritable(); return VAULT_WRITES[tool](args, c); }

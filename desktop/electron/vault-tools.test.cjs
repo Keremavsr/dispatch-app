@@ -258,3 +258,36 @@ test('a compaction suggested for one project is refused after the workspace is m
     await assert.rejects(w.store().resolve(c.id, true), /does not say which file it was made for/);
   } finally { w.done(); }
 });
+
+// Review 3: the entity tools' suggestions are bound to their target as well (create, add, relate and every delete).
+test('every entity write suggested for one project is refused after the workspace is mapped to another', async () => {
+  const w = vaultWorld();
+  try {
+    const map = name => put(w.ws, 'memory-project.json', JSON.stringify({ vaultProject: name }));
+    const steps = [
+      ['create_entities', { scope: 'project', entities: [{ name: 'ornek-a', entityType: 'note', observations: ['uydurma bir'] }, { name: 'ornek-b', entityType: 'note', observations: ['uydurma iki'] }] }],
+      ['add_observations', { scope: 'project', observations: [{ entityName: 'ornek-a', contents: ['uydurma üç'] }] }],
+      ['create_relations', { scope: 'project', relations: [{ from: 'ornek-a', to: 'ornek-b', relationType: 'uses' }] }],
+      ['delete_relations', { scope: 'project', relations: [{ from: 'ornek-a', to: 'ornek-b', relationType: 'uses' }] }],
+      ['delete_observations', { scope: 'project', deletions: [{ entityName: 'ornek-a', observations: ['uydurma üç'] }] }],
+      ['delete_entities', { scope: 'project', entityNames: ['ornek-b'] }],
+    ];
+    for (const [tool, args] of steps) {
+      map('first');
+      const c = await w.store().propose({ tool, args, note: `Uydurma ${tool}.` });
+      assert.equal(c.pin.project, 'first');
+      map('second');
+      await assert.rejects(w.store().resolve(c.id, true), /vault project changed after this suggestion/, tool);
+      assert.equal(fs.existsSync(path.join(w.vault, 'projeler', 'second')), false, `${tool} wrote into the other project`);
+      map('first');
+      await w.store().resolve(c.id, true); // in its own project it goes through
+    }
+    const g = await w.store().graph('project');
+    assert.deepEqual(g.entities.map(e => [e.name, e.observations]), [['ornek-a', ['uydurma bir']]]);
+    // a suggestion made before vault mode (no pin) is refused in vault mode
+    const items = JSON.parse(fs.readFileSync(path.join(w.ws, 'memory-candidates.json'), 'utf8'));
+    items.items.push({ id: 'eski1', t: new Date().toISOString(), by: 'boss', tool: 'create_entities', scope: 'project', note: 'eski', args: { scope: 'project', entities: [{ name: 'eski', entityType: 'note', observations: ['x'] }] }, status: 'pending' });
+    fs.writeFileSync(path.join(w.ws, 'memory-candidates.json'), JSON.stringify(items));
+    await assert.rejects(w.store().resolve('eski1', true), /changed after this suggestion/);
+  } finally { w.done(); }
+});
