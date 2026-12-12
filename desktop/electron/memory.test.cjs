@@ -145,3 +145,27 @@ test('vault off: the boss prompt is byte for byte what the engine built before v
     }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// Review L2: the vault-off output is pinned to what the code before vault mode (d300b07) produced for fixed
+// made-up data: the whole memory part of the boss prompt, and the server's full tools/list (schemas included).
+test('vault off: prompt text and tools/list equal the golden output of the code before vault mode', async () => {
+  const golden = require('./fixtures/memory-off.json'), DATA = require('./fixtures/memory-off-data.cjs');
+  const root = tmp();
+  try {
+    for (const { patch, text } of golden.prompts) {
+      const m = create(DATA.write(root, patch));
+      assert.equal(m.vault, null);
+      for (const provider of ['claude', 'codex']) assert.equal(m.promptText({ provider }), text, `${provider} ${JSON.stringify(patch)}`);
+    }
+    const dirs = DATA.write(root, {});
+    const child = require('node:child_process').spawn(process.execPath, [path.join(__dirname, 'mcp-memory.cjs')], { env: { ...process.env, DISPATCH_MEMORY_GLOBAL_DIR: dirs.globalDir, DISPATCH_MEMORY_PROJECT_DIR: dirs.projectDir, DISPATCH_MEMORY_LOG: '' } });
+    let buf = '';
+    const tools = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no tools/list answer')), 10000);
+      child.stdout.on('data', d => { buf += d; const l = buf.split('\n').find(x => x.includes('"id":1')); if (l) { clearTimeout(timer); resolve(JSON.parse(l).result.tools); } });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
+    });
+    child.kill();
+    assert.deepEqual(tools, golden.tools);
+  } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});

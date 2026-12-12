@@ -1,0 +1,455 @@
+{
+  "$comment": "Made from the memory code of d300b07 (before vault mode) with the made-up data in memory-off-data.cjs. With the vault off, the boss prompt and the memory server must match this byte for byte.",
+  "prompts": [
+    {
+      "patch": {},
+      "text": "\n## Dispatch memory\n- deploy [convention] (pinned): Deploy from main\n  - Tags release\n  - Main only\n- tests [fact]: E2E uses playwright\n- user [user, global]: Turkish\n\nDispatch memory is on (project + global). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about."
+    },
+    {
+      "patch": {
+        "askBeforeSave": false
+      },
+      "text": "\n## Dispatch memory\n- deploy [convention] (pinned): Deploy from main\n  - Tags release\n  - Main only\n- tests [fact]: E2E uses playwright\n- user [user, global]: Turkish\n\nDispatch memory is on (project + global). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files."
+    },
+    {
+      "patch": {
+        "bossCanWrite": false,
+        "includeGlobal": false
+      },
+      "text": "\n## Dispatch memory\n- deploy [convention] (pinned): Deploy from main\n  - Tags release\n  - Main only\n- tests [fact]: E2E uses playwright\n\nDispatch memory is on (project, read-only). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about."
+    },
+    {
+      "patch": {
+        "autoInject": false
+      },
+      "text": "\nDispatch memory is on (project + global). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about."
+    },
+    {
+      "patch": {
+        "budgetTokens": 20
+      },
+      "text": "\n## Dispatch memory\n- deploy [convention] (pinned): Deploy from main\n  - Tags release\n  - Main only\n2 more entries not listed; memory_search finds them.\n\nDispatch memory is on (project + global). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about."
+    },
+    {
+      "patch": {
+        "projectEnabled": false
+      },
+      "text": "\n## Dispatch memory\n- user [user, global]: Turkish\n\nDispatch memory is on (global). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about."
+    }
+  ],
+  "tools": [
+    {
+      "name": "memory_search",
+      "description": "Search Dispatch memory before planning. Returns ranked entities with their one-line summary and only the observations that match (cheap). Use memory_open for everything about an entity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Keywords"
+          },
+          "scope": {
+            "type": "string",
+            "description": "project, global, or omit for both (only scopes the user enabled).",
+            "enum": [
+              "project",
+              "global",
+              "all"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "fresh": {
+            "type": "boolean",
+            "description": "true returns facts again even if this session already got them (e.g. after your context was compacted)."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_open",
+      "description": "Read entities in full: every observation and the relations that touch them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Entity names"
+          },
+          "scope": {
+            "type": "string",
+            "description": "project, global, or omit for both (only scopes the user enabled).",
+            "enum": [
+              "project",
+              "global",
+              "all"
+            ]
+          },
+          "fresh": {
+            "type": "boolean",
+            "description": "true returns facts again even if this session already got them (e.g. after your context was compacted)."
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_overview",
+      "description": "The index you received at start (names and one-line summaries), refreshed. Use after many changes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_entities",
+      "description": "Create new entities. Existing names are skipped; use add_observations or update_entity for those.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Stable, short identifier, e.g. \"build-system\" or \"user\". Reuse existing names; search first."
+                },
+                "entityType": {
+                  "type": "string",
+                  "description": "Kind of thing: user, preference, decision, convention, component, gotcha, person, tool..."
+                },
+                "summary": {
+                  "type": "string",
+                  "description": "One line (under 120 chars) shown in the boss index. Say the most useful thing."
+                },
+                "observations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Atomic facts, one per string. Include the reason for decisions."
+                },
+                "pinned": {
+                  "type": "boolean",
+                  "description": "Pinned entities are shown in full at every boss start. Use rarely."
+                }
+              },
+              "required": [
+                "name",
+                "entityType",
+                "summary",
+                "observations"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "scope": {
+            "type": "string",
+            "description": "project (default): facts about this workspace. global: facts true in every workspace, such as user preferences.",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "A preview for the user: one or two short, plain sentences in the user's language (the language they write to you in) saying what will be remembered or forgotten and why it helps later. No ids, dates, paths or code. The user sees it in a popup and approves or skips the change."
+          }
+        },
+        "required": [
+          "entities"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "add_observations",
+      "description": "Add facts to existing entities. Duplicates are ignored.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "observations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entityName": {
+                  "type": "string",
+                  "description": "Entity name"
+                },
+                "contents": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "New facts"
+                }
+              },
+              "required": [
+                "entityName",
+                "contents"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "scope": {
+            "type": "string",
+            "description": "project (default): facts about this workspace. global: facts true in every workspace, such as user preferences.",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "A preview for the user: one or two short, plain sentences in the user's language (the language they write to you in) saying what will be remembered or forgotten and why it helps later. No ids, dates, paths or code. The user sees it in a popup and approves or skips the change."
+          }
+        },
+        "required": [
+          "observations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_entity",
+      "description": "Change an entity's summary, type or pinned flag. To replace a wrong fact, delete_observations then add_observations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Entity name"
+          },
+          "summary": {
+            "type": "string",
+            "description": "New one-line summary"
+          },
+          "entityType": {
+            "type": "string",
+            "description": "New type"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string",
+            "description": "project (default): facts about this workspace. global: facts true in every workspace, such as user preferences.",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "A preview for the user: one or two short, plain sentences in the user's language (the language they write to you in) saying what will be remembered or forgotten and why it helps later. No ids, dates, paths or code. The user sees it in a popup and approves or skips the change."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_relations",
+      "description": "Connect entities. Both entities must exist in the same scope.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "description": "Entity name"
+                },
+                "to": {
+                  "type": "string",
+                  "description": "Entity name"
+                },
+                "relationType": {
+                  "type": "string",
+                  "description": "Active voice, e.g. \"depends on\", \"owned by\", \"replaces\""
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "relationType"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "scope": {
+            "type": "string",
+            "description": "project (default): facts about this workspace. global: facts true in every workspace, such as user preferences.",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "A preview for the user: one or two short, plain sentences in the user's language (the language they write to you in) saying what will be remembered or forgotten and why it helps later. No ids, dates, paths or code. The user sees it in a popup and approves or skips the change."
+          }
+        },
+        "required": [
+          "relations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_observations",
+      "description": "Remove outdated or wrong facts (exact text).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deletions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entityName": {
+                  "type": "string",
+                  "description": "Entity name"
+                },
+                "observations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Exact facts to remove"
+                }
+              },
+              "required": [
+                "entityName",
+                "observations"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "scope": {
+            "type": "string",
+            "description": "project (default): facts about this workspace. global: facts true in every workspace, such as user preferences.",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "A preview for the user: one or two short, plain sentences in the user's language (the language they write to you in) saying what will be remembered or forgotten and why it helps later. No ids, dates, paths or code. The user sees it in a popup and approves or skips the change."
+          }
+        },
+        "required": [
+          "deletions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_entities",
+      "description": "Delete entities and their relations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entityNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Entity names"
+          },
+          "scope": {
+            "type": "string",
+            "description": "project (default): facts about this workspace. global: facts true in every workspace, such as user preferences.",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "A preview for the user: one or two short, plain sentences in the user's language (the language they write to you in) saying what will be remembered or forgotten and why it helps later. No ids, dates, paths or code. The user sees it in a popup and approves or skips the change."
+          }
+        },
+        "required": [
+          "entityNames"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "delete_relations",
+      "description": "Delete relations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "description": "Entity name"
+                },
+                "to": {
+                  "type": "string",
+                  "description": "Entity name"
+                },
+                "relationType": {
+                  "type": "string",
+                  "description": "Active voice, e.g. \"depends on\", \"owned by\", \"replaces\""
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "relationType"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "scope": {
+            "type": "string",
+            "description": "project (default): facts about this workspace. global: facts true in every workspace, such as user preferences.",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "A preview for the user: one or two short, plain sentences in the user's language (the language they write to you in) saying what will be remembered or forgotten and why it helps later. No ids, dates, paths or code. The user sees it in a popup and approves or skips the change."
+          }
+        },
+        "required": [
+          "relations"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
