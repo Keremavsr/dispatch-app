@@ -9,17 +9,20 @@ const rm = d => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, ret
 
 test('managed block: added at the end, refreshed in place, removed byte for byte; CRLF kept', () => {
   const ws = tmp();
+  // A drive path only means a folder on Windows; elsewhere the same check runs with a POSIX vault path.
+  const win = process.platform === 'win32', R1 = win ? 'C:\\Beyin' : '/Users/ornek/Beyin', R2 = win ? 'D:\\Kasa' : '/Volumes/Kasa';
+  const E1 = win ? 'C:/Beyin' : '/Users/ornek/Beyin', E2 = win ? 'D:/Kasa' : '/Volumes/Kasa', esc = x => x.replace(/[/.]/g, m => '\\' + m);
   try {
     const file = path.join(ws, 'CLAUDE.md'), mine = '# Proje\r\n\r\n@beyin/Core.md\r\nKendi satırım.\r\n';
     fs.writeFileSync(file, mine);
-    assert.equal(I.writeBlock(file, I.block({ root: 'C:\\Beyin', project: 'demo' })), true);
+    assert.equal(I.writeBlock(file, I.block({ root: R1, project: 'demo' })), true);
     const text = fs.readFileSync(file, 'utf8');
     assert.ok(text.startsWith(mine.replace(/\r\n$/, '') + '\r\n\r\n<!-- dispatch-vault:start -->\r\n'));
-    assert.match(text, /C:\/Beyin\/projeler\/demo\/ \(Core\.md/); assert.doesNotMatch(text.replace(/\r\n/g, ''), /\n/, 'all line ends stay CRLF');
-    assert.equal(I.writeBlock(file, I.block({ root: 'C:\\Beyin', project: 'demo' })), false, 'same block: no write');
+    assert.match(text, new RegExp(esc(E1) + '\\/projeler\\/demo\\/ \\(Core\\.md')); assert.doesNotMatch(text.replace(/\r\n/g, ''), /\n/, 'all line ends stay CRLF');
+    assert.equal(I.writeBlock(file, I.block({ root: R1, project: 'demo' })), false, 'same block: no write');
     fs.appendFileSync(file, 'Blokdan sonra yazdım.\r\n');
-    I.writeBlock(file, I.block({ root: 'D:\\Kasa', project: 'demo' }));
-    assert.match(fs.readFileSync(file, 'utf8'), /D:\/Kasa\/Ana\/Core\.md[\s\S]*<!-- dispatch-vault:end -->\r\nBlokdan sonra yazdım\.\r\n$/);
+    I.writeBlock(file, I.block({ root: R2, project: 'demo' }));
+    assert.match(fs.readFileSync(file, 'utf8'), new RegExp(esc(E2) + '\\/Ana\\/Core\\.md[\\s\\S]*<!-- dispatch-vault:end -->\\r\\nBlokdan sonra yazdım\\.\\r\\n$'));
     I.removeBlock(file);
     assert.equal(fs.readFileSync(file, 'utf8'), mine + 'Blokdan sonra yazdım.\r\n');
     const agents = path.join(ws, 'AGENTS.md');

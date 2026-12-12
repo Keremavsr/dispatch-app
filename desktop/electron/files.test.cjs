@@ -14,7 +14,9 @@ test('files: refuses path traversal and paths outside allowed root', async () =>
   fs.writeFileSync(outside, 'secret', 'utf8');
 
   try {
-    for (const bad of ['../secret.txt', '..\\secret.txt', 'sub/../../secret.txt', 'sub\\..\\..\\secret.txt', outside]) {
+    // a backslash separates folders only on Windows; elsewhere '..\\secret.txt' is one ordinary file name inside the workspace
+    const bads = ['../secret.txt', 'sub/../../secret.txt', outside, ...(process.platform === 'win32' ? ['..\\secret.txt', 'sub\\..\\..\\secret.txt'] : [])];
+    for (const bad of bads) {
       assert.throws(() => files.resolve(ws, bad), /outside the workspace/i);
       assert.throws(() => files.read(ws, bad), /outside the workspace/i);
       assert.throws(() => files.write(ws, bad, 'x'), /outside the workspace/i);

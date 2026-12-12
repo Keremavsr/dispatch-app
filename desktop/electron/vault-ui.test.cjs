@@ -205,7 +205,8 @@ test('folder bounds: compared component by component, with the case rule given o
 function caseSensitiveDir() {
   const dir = tmp();
   if (process.platform === 'win32') { try { require('node:child_process').execFileSync('fsutil.exe', ['file', 'setCaseSensitiveInfo', dir, 'enable'], { stdio: 'ignore' }); } catch { rm(dir); return null; } }
-  fs.mkdirSync(path.join(dir, 'Vault')); fs.mkdirSync(path.join(dir, 'vault'));
+  // a case-insensitive folder (macOS default APFS, Windows without fsutil) refuses the second name: skip there
+  try { fs.mkdirSync(path.join(dir, 'Vault')); fs.mkdirSync(path.join(dir, 'vault')); } catch { rm(dir); return null; }
   if (fs.readdirSync(dir).length !== 2) { rm(dir); return null; }
   return dir;
 }
