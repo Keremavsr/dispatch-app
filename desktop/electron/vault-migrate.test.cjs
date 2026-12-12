@@ -181,25 +181,67 @@ test('a file changed after a cut-off write is archived before the old content co
 });
 
 // Review 2, M2: every restore checks the backup; a missing or broken one is reported by name.
-test('restores are checked against their backup and problems are reported, never a silent success', () => {
+// Review 2 and 3, M2: every restore is checked against its backup; a step that could not be finished stays open,
+// is reported on every call and is finished by a later call once its backup is repaired.
+test('an undo step whose backup is broken stays open until a later undo finishes it', () => {
+  const w = world();
+  try {
+    const original = read(path.join(w.gdir, 'memory-global.json'));
+    const r = M.apply(planOf(w), { backupDir: path.join(w.root, 'yedek') });
+    const j = JSON.parse(read(r.journal));
+    // review 3 repro: the moved Core.md deleted in the vault, its backup damaged
+    const move = j.steps.find(s => s.type === 'move' && s.from === path.join(w.sosyal, 'beyin'));
+    fs.rmSync(path.join(w.vault, 'projeler', 'Sosyal', 'Core.md'));
+    const good = read(path.join(move.backup, 'Core.md'));
+    fs.writeFileSync(path.join(move.backup, 'Core.md'), 'bozuk');
+    const core = path.join(w.sosyal, 'beyin', 'Core.md');
+    for (const round of [1, 2]) {
+      const back = M.rollback(r.journal);
+      assert.equal(back.ok, false, `round ${round}`); assert.equal(back.already, false);
+      assert.ok(back.problems.some(p => p.includes(core)), back.problems.join('\n'));
+      assert.equal(fs.existsSync(core), false);
+      // the settings that lead the app to this journal are undone last, so Undo stays reachable
+      assert.equal(JSON.parse(read(path.join(w.gdir, 'memory-global.json'))).vaultLastManifest, r.journal, `round ${round}`);
+    }
+    fs.writeFileSync(path.join(move.backup, 'Core.md'), good);
+    const fixed = M.rollback(r.journal);
+    assert.equal(fixed.ok, true, fixed.problems.join('\n'));
+    assert.equal(read(core), '# Sosyal\n\nÖrnek proje.\n');
+    assert.equal(read(path.join(w.gdir, 'memory-global.json')), original);
+    assert.equal(M.rollback(r.journal).already, true);
+  } finally { rm(w.root); }
+});
+
+test('both places of a moved folder gone: rebuilt from the backup, a broken backup file named and left open', () => {
   const w = world();
   try {
     const r = M.apply(planOf(w), { backupDir: path.join(w.root, 'yedek') });
     const j = JSON.parse(read(r.journal));
-    // both places of the Sosyal folder gone, and one backup file damaged
     const move = j.steps.find(s => s.type === 'move' && s.from === path.join(w.sosyal, 'beyin'));
     fs.rmSync(path.join(w.vault, 'projeler', 'Sosyal'), { recursive: true });
     fs.writeFileSync(path.join(move.backup, 'Kurallar.md'), 'bozuk');
-    // the global settings file's backup damaged too
-    const setting = j.steps.find(s => s.type === 'file' && s.path === path.join(w.gdir, 'memory-global.json'));
-    fs.writeFileSync(setting.before.backup, 'bozuk');
     const back = M.rollback(r.journal);
     assert.equal(back.ok, false);
     assert.equal(read(path.join(w.sosyal, 'beyin', 'Core.md')), '# Sosyal\n\nÖrnek proje.\n', 'the good file came back from the backup');
     assert.equal(fs.existsSync(path.join(w.sosyal, 'beyin', 'Kurallar.md')), false, 'the damaged one is not restored');
     assert.ok(back.problems.some(p => p.includes(path.join(w.sosyal, 'beyin', 'Kurallar.md'))), back.problems.join('\n'));
+    assert.match(read(path.join(w.gdir, 'memory-global.json')), /vaultLastManifest/);
+  } finally { rm(w.root); }
+});
+
+test('a broken backup of the settings file itself: named, the settings left as they are', () => {
+  const w = world();
+  try {
+    const r = M.apply(planOf(w), { backupDir: path.join(w.root, 'yedek') });
+    const setting = JSON.parse(read(r.journal)).steps.find(s => s.marker);
+    assert.equal(setting.path, path.join(w.gdir, 'memory-global.json'));
+    fs.writeFileSync(setting.before.backup, 'bozuk');
+    const back = M.rollback(r.journal);
+    assert.equal(back.ok, false);
     assert.ok(back.problems.some(p => p.includes('memory-global.json')), back.problems.join('\n'));
-    assert.match(read(path.join(w.gdir, 'memory-global.json')), /vaultEnabled/, 'a file whose backup is broken is left as it is');
+    assert.equal(JSON.parse(read(path.join(w.gdir, 'memory-global.json'))).vaultLastManifest, r.journal);
+    assert.ok(!isLink(path.join(w.sosyal, 'beyin')), 'everything else is undone');
+    assert.equal(M.rollback(r.journal).ok, false, 'and it is reported again');
   } finally { rm(w.root); }
 });
 
@@ -209,8 +251,14 @@ test('rollback refuses a journal of another version or format, with nothing chan
     const r = M.apply(planOf(w), { backupDir: path.join(w.root, 'yedek') });
     const j = JSON.parse(read(r.journal)), before = snapshot(w.top);
     fs.writeFileSync(r.journal, JSON.stringify({ ...j, version: 2 }));
-    assert.throws(() => M.rollback(r.journal), /Unknown vault migration journal version "2".*version 3 only\. Nothing was changed\./);
-    fs.writeFileSync(r.journal, JSON.stringify({ version: 1, ops: [] }));
+    assert.throws(() => M.rollback(r.journal), /Unknown vault migration journal version "2".*version 3 only; this journal belongs to an earlier development build.*Nothing was changed\./);
+    fs.writeFileSync(r.journal, JSON.stringify({ ...j, version: 4 }));
+    assert.throws(() => M.rollback(r.journal), /version "4".*version 3 only\. Nothing was changed\./);
+    for (const version of [1, 2]) {
+      fs.writeFileSync(r.journal, JSON.stringify({ version, vault: w.vault, ops: [] }));
+      assert.throws(() => M.rollback(r.journal), new RegExp(`Not a vault migration journal.*manifest \\(version ${version}\\) of an earlier development build.*Nothing was changed\\.`));
+    }
+    fs.writeFileSync(r.journal, '{}');
     assert.throws(() => M.rollback(r.journal), /Not a vault migration journal/);
     assert.deepEqual(snapshot(w.top), before);
   } finally { rm(w.root); }

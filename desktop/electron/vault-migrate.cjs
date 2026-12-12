@@ -162,10 +162,10 @@ function apply(p, { backupDir, noLinks = false, forceCopy = false, afterStep } =
   const copyOut = (src, label) => { const dest = path.join(backupDir, 'files', `${String(++n).padStart(3, '0')}-${label.replace(/[^\w.-]+/g, '_')}`); fs.cpSync(src, dest, { recursive: true }); return dest; };
   // journal first, then the change
   const step = (s, fn) => { s.n = j.steps.length + 1; j.steps.push(s); save(); afterStep?.(s, 'logged'); fn(s); afterStep?.(s, 'applied'); s.applied = true; save(); return s; };
-  const write = (file, text) => {
+  const write = (file, text, extra = {}) => {
     const before = exists(file) ? { exists: true, sha: fileSha(file) } : { exists: false };
     if (before.exists) { before.backup = copyOut(file, `${path.basename(path.dirname(file))}-${path.basename(file)}`); if (fileSha(before.backup) !== before.sha) throw new Error(`The backup of ${file} does not match it; stopped.`); }
-    step({ type: 'file', path: file, before, after: { sha: sha256(Buffer.from(text)) } }, s => { const tmp = `${file}.${j.id}.tmp`; fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); });
+    step({ type: 'file', path: file, before, after: { sha: sha256(Buffer.from(text)) }, ...extra }, s => { const tmp = `${file}.${j.id}.tmp`; fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); });
   };
   const mkdir = dir => { if (!exists(dir)) step({ type: 'mkdir', path: dir }, () => fs.mkdirSync(dir)); };
   const mkdirs = dir => { const missing = []; for (let d = path.resolve(dir); !exists(d); d = path.dirname(d)) missing.unshift(d); missing.forEach(mkdir); };
@@ -221,7 +221,7 @@ function apply(p, { backupDir, noLinks = false, forceCopy = false, afterStep } =
       } else if (s.type === 'setting') {
         mkdirs(path.dirname(s.file));
         // the app finds the undo record through vaultLastManifest, so that write is a journal step too
-        write(s.file, JSON.stringify({ ...(readJson(s.file) || {}), ...s.patch, ...(s.patch.vaultEnabled ? { vaultLastManifest: journalFile } : {}) }, null, 2));
+        write(s.file, JSON.stringify({ ...(readJson(s.file) || {}), ...s.patch, ...(s.patch.vaultEnabled ? { vaultLastManifest: journalFile } : {}) }, null, 2), s.patch.vaultEnabled ? { marker: true } : {});
       }
     }
   } catch (e) { j.failed = String(e.message || e); save(); e.message = `${e.message} (journal: ${journalFile}; roll back with it)`; throw e; }
@@ -232,61 +232,83 @@ function apply(p, { backupDir, noLinks = false, forceCopy = false, afterStep } =
 // ── Rollback ─────────────────────────────────────────────────────────────
 function rollback(journalFile) {
   const j = readJson(journalFile);
-  if (!j || j.format !== FORMAT || !Array.isArray(j.steps)) throw new Error(`Not a vault migration journal: ${journalFile}`);
-  if (j.version !== VERSION) throw new Error(`Unknown vault migration journal version "${j.version}" in ${journalFile}: this Dispatch undoes version ${VERSION} only. Nothing was changed.`);
+  const old = j && !j.format && Array.isArray(j.ops) ? ` It is the manifest (version ${j.version}) of an earlier development build of the vault migration, which this Dispatch does not undo; undo it with the build that made it. Nothing was changed.` : '';
+  if (!j || j.format !== FORMAT || !Array.isArray(j.steps)) throw new Error(`Not a vault migration journal: ${journalFile}.${old}`);
+  if (j.version !== VERSION) throw new Error(`Unknown vault migration journal version "${j.version}" in ${journalFile}: this Dispatch undoes version ${VERSION} only${j.version < VERSION ? '; this journal belongs to an earlier development build of the vault migration, undo it with the build that made it' : ''}. Nothing was changed.`);
+  // A step counts as undone only when everything it has to bring back is back and checked against its SHA; a
+  // step that could not be finished stays open, so every later call retries it and reports it again.
   const report = { restored: [], fromBackup: [], archived: [], problems: [], already: j.steps.every(s => s.undone) };
   const save = () => { const tmp = `${journalFile}.tmp`; fs.writeFileSync(tmp, JSON.stringify(j, null, 2)); fs.renameSync(tmp, journalFile); };
   let keepDir = null;
-  // a copy into the vault archive that never replaces anything
-  const archive = (file, why) => {
+  // a copy into the vault archive that never replaces anything; the same content is archived once per step
+  const archive = (s, file, why) => {
+    const sha = fileSha(file); s.archived = s.archived || []; if (s.archived.includes(sha)) return; s.archived.push(sha);
     if (!keepDir) { const base = path.join(j.vault, 'Arsiv', `geri-alma-${new Date().toISOString().slice(0, 10)}-${j.id}`); keepDir = base; for (let i = 2; exists(keepDir); i++) keepDir = `${base}-${i}`; fs.mkdirSync(keepDir, { recursive: true }); }
     let dest; for (let i = report.archived.length + 1; ; i++) { dest = path.join(keepDir, `${i}-${path.basename(file)}`); if (!exists(dest)) break; }
     fs.copyFileSync(file, dest, fs.constants.COPYFILE_EXCL); report.archived.push({ file, copy: dest, why });
   };
+  // restore one file from its backup; true only when the result is checked to be the recorded content
   const fromBackup = (src, dest, sha) => {
-    if (fileSha(src) !== sha) { report.problems.push(`${dest}: its backup ${src} is missing or does not match; not restored.`); return false; }
-    fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(src, dest); return true;
+    if (fileSha(src) !== sha) { report.problems.push(`${dest}: its backup ${src} is missing or does not match; not restored. Repair the backup and undo again.`); return false; }
+    fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(src, dest);
+    if (fileSha(dest) !== sha) { report.problems.push(`${dest}: restored but does not match its backup; undo again.`); return false; }
+    return true;
   };
   const moveDir = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); try { fs.renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; fs.cpSync(from, to, { recursive: true }); fs.rmSync(from, { recursive: true }); } };
+  // each returns 'done', 'open' (try again later, the rest can go on) or 'blocked' (stop here)
   const undo = {
     file(s) {
       const tmp = `${s.path}.${j.id}.tmp`; if (exists(tmp)) fs.rmSync(tmp);
       const now = fileSha(s.path), was = s.before.exists ? s.before.sha : null;
-      if (now === was) return; // never written, or already back
-      if (now !== s.after.sha && now !== null) archive(s.path, 'changed after the migration wrote it');
-      if (s.before.exists) { if (fromBackup(s.before.backup, s.path, s.before.sha)) report.restored.push(s.path); }
-      else if (now !== null) { fs.rmSync(s.path); report.restored.push(s.path); }
+      if (now === was) return 'done'; // never written, or already back
+      if (now !== s.after.sha && now !== null) archive(s, s.path, 'changed after the migration wrote it');
+      if (!s.before.exists) { fs.rmSync(s.path); report.restored.push(s.path); return 'done'; }
+      if (!fromBackup(s.before.backup, s.path, s.before.sha)) return 'open';
+      report.restored.push(s.path); return 'done';
     },
-    mkdir(s) { try { if (isDir(s.path) && !isLink(s.path) && !fs.readdirSync(s.path).length) fs.rmdirSync(s.path); } catch {} },
+    mkdir(s) { try { if (isDir(s.path) && !isLink(s.path) && !fs.readdirSync(s.path).length) fs.rmdirSync(s.path); } catch {} return 'done'; },
     link(s) {
-      if (!isLink(s.path)) return;
-      const r = realOr(s.path); if (r && lower(r) !== lower(realOr(s.target) || s.target)) { report.problems.push(`${s.path} is a link to ${r} now, not the one the migration made; left as it is.`); return; }
-      try { fs.unlinkSync(s.path); } catch { fs.rmdirSync(s.path); } report.restored.push(s.path);
+      if (!isLink(s.path)) return 'done';
+      const r = realOr(s.path); if (r && lower(r) !== lower(realOr(s.target) || s.target)) { report.problems.push(`${s.path} is a link to ${r} now, not the one the migration made; left as it is.`); return 'open'; }
+      try { fs.unlinkSync(s.path); } catch { fs.rmdirSync(s.path); } report.restored.push(s.path); return 'done';
     },
     move(s) {
       if (exists(s.part)) fs.rmSync(s.part, { recursive: true }); // an unfinished copy beside the target
-      if (isLink(s.from)) { report.problems.push(`${s.from} is still a link; remove it and run rollback again.`); return false; }
+      if (isLink(s.from)) { report.problems.push(`${s.from} is still a link; remove it and undo again.`); return 'blocked'; }
       const atFrom = exists(s.from), atTo = exists(s.to) && !isLink(s.to);
       if (atTo && atFrom) {
         // cut off between placing the checked copy and removing the source: the target is whole; any file on the
         // source side that is not exactly as recorded is archived before the source goes
-        for (const f of listFiles(s.from)) if (s.files[f] !== fileSha(at(s.from, f)) && fileSha(at(s.from, f)) !== fileSha(at(s.to, f))) archive(at(s.from, f), 'changed on the source side of a cut-off move');
+        for (const f of listFiles(s.from)) if (s.files[f] !== fileSha(at(s.from, f)) && fileSha(at(s.from, f)) !== fileSha(at(s.to, f))) archive(s, at(s.from, f), 'changed on the source side of a cut-off move');
         fs.rmSync(s.from, { recursive: true });
       }
       if (atTo) moveDir(s.to, s.from);
       else if (!atFrom) fs.mkdirSync(s.from, { recursive: true }); // both gone: rebuilt from the backup below
-      for (const [f, sha] of Object.entries(s.files)) if (!exists(at(s.from, f)) && fromBackup(at(s.backup, f), at(s.from, f), sha)) report.fromBackup.push(at(s.from, f));
+      let whole = true;
+      for (const [f, sha] of Object.entries(s.files)) if (!exists(at(s.from, f))) { if (fromBackup(at(s.backup, f), at(s.from, f), sha)) report.fromBackup.push(at(s.from, f)); else whole = false; }
       if (s.toExisted && !exists(s.to)) fs.mkdirSync(s.to);
       report.restored.push(s.from);
+      return whole ? 'done' : 'open';
     },
   };
-  for (const s of [...j.steps].reverse()) {
+  // backwards, except the settings write that points the app at this journal: it is undone last, and only when
+  // everything else is undone, so an unfinished undo can always be found and run again from the app
+  const order = [...j.steps].reverse(), marker = order.filter(s => s.marker);
+  for (const s of [...order.filter(s => !s.marker), ...marker]) {
     if (s.undone) continue;
-    const before = report.problems.length;
-    if (undo[s.type](s) === false) break; // a blocker: stop here, rerun continues from this step
-    s.undone = true; if (report.problems.length > before) s.problems = report.problems.slice(before); save();
+    if (s.marker && j.steps.some(x => !x.marker && !x.undone)) continue;
+    const before = report.problems.length, r = undo[s.type](s);
+    if (r === 'done' && report.problems.length === before) { s.undone = true; delete s.open; } else s.open = report.problems.slice(before);
+    save();
+    if (r === 'blocked') break;
   }
-  if (!j.rolledBack && j.steps.every(s => s.undone)) { j.rolledBack = new Date().toISOString(); save(); }
+  const left = j.steps.filter(s => !s.undone);
+  if (left.length) {
+    // what is still open is reported on every call, also when this call made no new attempt at it
+    for (const s of left) if (!s.marker && !s.open?.some(p => report.problems.includes(p))) report.problems.push(...(s.open?.length ? s.open : [`step ${s.n} (${s.type} ${s.path || s.from}) is not undone yet`]));
+    report.problems.push(`${left.length} of ${j.steps.length} steps are not undone; the settings still point at ${journalFile}, so Undo can run again.`);
+  } else if (!j.rolledBack) { j.rolledBack = new Date().toISOString(); save(); }
+  report.already = report.already && !left.length;
   report.ok = !report.problems.length;
   return report;
 }
