@@ -237,3 +237,24 @@ test('a private or rejected companion note never reaches the opening prompt', ()
     m.vault.close();
   } finally { w.done(); }
 });
+
+// Review 2, M5: a suggestion is bound to the vault and project it was made in.
+test('a compaction suggested for one project is refused after the workspace is mapped to another', async () => {
+  const w = vaultWorld();
+  try {
+    const long = n => `# Last-Session\n\n${Array.from({ length: 12 }, (_, i) => `## 2026-12-${String(20 - i).padStart(2, '0')} 10:00 · ${n} ${i} · s${i}\n${'Uydurma ayrıntı. '.repeat(20)}\n`).join('\n')}`;
+    put(w.vault, 'projeler/demo/Last-Session.md', long('demo'));
+    put(w.vault, 'projeler/diger/Last-Session.md', long('diger'));
+    const c = await w.store('s').propose({ tool: 'memory_compact', args: { file: 'Last-Session', dry_run: false }, note: 'Eski kartlar arşive.' });
+    assert.deepEqual(c.pin.project, 'demo');
+    put(w.ws, 'memory-project.json', JSON.stringify({ vaultProject: 'diger' }));
+    await assert.rejects(w.store().resolve(c.id, true), /vault project changed after this suggestion/);
+    assert.equal(read(w.vault, 'projeler/diger/Last-Session.md'), long('diger'));
+    assert.equal(fs.existsSync(path.join(w.vault, 'projeler', 'diger', 'Arsiv')), false);
+    // and a compaction approved without the file it was made for is refused too
+    put(w.ws, 'memory-project.json', JSON.stringify({ vaultProject: 'demo' }));
+    const items = JSON.parse(fs.readFileSync(path.join(w.ws, 'memory-candidates.json'), 'utf8'));
+    delete items.items[0].pre; fs.writeFileSync(path.join(w.ws, 'memory-candidates.json'), JSON.stringify(items));
+    await assert.rejects(w.store().resolve(c.id, true), /does not say which file it was made for/);
+  } finally { w.done(); }
+});

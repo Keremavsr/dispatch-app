@@ -92,7 +92,7 @@ function VaultSettings({ data, set, load, setError }: { data: Snapshot; set: (pa
       <h2 className="label">Vault</h2>
       <p className="setting-note">One folder of Markdown notes holds the memory of every project, and you can open it in Obsidian. Off keeps memory as it is.</p>
       <label className="setting-row">
-        <div><b>Use one vault for every project</b><p>{data.vault ? `${data.vault.notes} notes, ${data.vault.projects.length} projects. This workspace is "${data.vault.project}".` : "The boss reads and writes the vault instead of this workspace's memory file."}</p></div>
+        <div><b>Use one vault for every project</b><p>{data.vault ? `${data.vault.notes} notes, ${data.vault.projects.length} projects. ${data.vault.project ? `This workspace is "${data.vault.project}".` : "This workspace is not mapped to a vault project yet."}` : "The boss reads and writes the vault instead of this workspace's memory file."}</p></div>
         <input type="checkbox" aria-label="Use one vault for every project" checked={!!s.vaultEnabled} disabled={!s.vaultPath} onChange={e => void set({ vaultEnabled: e.target.checked })} />
       </label>
       <label className="setting-row">
@@ -100,8 +100,8 @@ function VaultSettings({ data, set, load, setError }: { data: Snapshot; set: (pa
         <input className="mem-path" aria-label="Vault folder" value={path} placeholder="C:\\Users\\you\\Beyin" onChange={e => setPath(e.target.value)} onBlur={() => void set({ vaultPath: path })} />
       </label>
       <label className="setting-row">
-        <div><b>This workspace in the vault</b><p>Folder name under projeler/. Empty uses the workspace folder name.</p></div>
-        <input aria-label="Vault project" defaultValue={s.vaultProject} placeholder={data.vault?.project || "project"} onBlur={e => void set({ vaultProject: e.target.value })} />
+        <div><b>This workspace in the vault</b><p>Folder name under projeler/. Empty leaves the workspace unmapped: the boss sees only the main notes and other projects.</p></div>
+        <input aria-label="Vault project" defaultValue={s.vaultProject} placeholder="not mapped" onBlur={e => void set({ vaultProject: e.target.value })} />
       </label>
       <label className="setting-row">
         <div><b>Opening budget</b><p>Most tokens of main and project notes the boss starts with. A cut part names its file.</p></div>

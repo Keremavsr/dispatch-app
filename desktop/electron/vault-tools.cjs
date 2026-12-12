@@ -12,7 +12,7 @@ const pad = n => String(n).padStart(2, '0');
 const stamp = (d = new Date()) => ({ day: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` });
 const slug = s => fold(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'not';
 const req = (v, what) => { if (!String(v ?? '').trim()) throw new Error(`${what} is required.`); return String(v).trim(); };
-const folderFor = (vault, where, project) => where === 'global' ? vault.companionDir : vault.projectDir(project);
+const folderFor = (vault, where, project) => { if (where === 'global') return vault.companionDir; if (!String(project || '').trim()) throw new Error('This workspace is not mapped to a vault project yet; use where: global, or map it in Settings > Vault.'); return vault.projectDir(project); };
 const daysAgo = n => stamp(new Date(Date.now() - n * 86400000)).day;
 const dateIn = s => (String(s || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || '';
 
@@ -182,7 +182,8 @@ async function compact(vault, a, ctx) {
   if (a.dry_run !== false) { const cur = vault.read(rel); if (!cur.exists) throw new Error(`${rel} does not exist.`); return publicPlan(compactPlan(cur, rel, name, dir)); }
   return vault.transaction(({ read, edit }) => {
     const cur = read(rel); if (!cur.exists) throw new Error(`${rel} does not exist.`);
-    if (ctx.expect && rel in ctx.expect && ctx.expect[rel] !== cur.sha256) throw new Error(`Conflict: ${rel} changed after this compaction was suggested; nothing was moved. Skip it and let the boss suggest it again.`);
+    if (ctx.expect && !(rel in ctx.expect)) throw new Error(`Conflict: this compaction was suggested for ${Object.keys(ctx.expect).join(', ')}, not ${rel}; nothing was moved. Skip it.`);
+    if (ctx.expect && ctx.expect[rel] !== cur.sha256) throw new Error(`Conflict: ${rel} changed after this compaction was suggested; nothing was moved. Skip it and let the boss suggest it again.`);
     const plan = compactPlan(cur, rel, name, dir);
     if (plan.status !== 'plan' || !plan.movedText.length) return publicPlan(plan);
     const pointer = `Arşivlenen metin: \`${plan.archive}\``;

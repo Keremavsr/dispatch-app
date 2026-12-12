@@ -18,7 +18,7 @@ test('vault: settings, boss index from the vault, migration plan and move', asyn
     const page = await app.firstWindow();
     await page.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByLabel('Use one vault for every project')).toBeChecked();
-    await expect(page.getByText(/This workspace is "Ornek"/)).toBeVisible();
+    await expect(page.getByText(/This workspace is not mapped to a vault project yet/)).toBeVisible();
     await page.getByRole('button', { name: 'Show plan' }).click();
     await expect(page.locator('.mem-plan pre')).toContainText('Ornek');
     await expect(page.locator('.mem-plan pre')).toContainText('beyin/ moves into the vault, junction left behind');

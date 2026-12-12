@@ -28,8 +28,12 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
   // Vault mode is read once per store; the boss's memory server lives for one session.
   const here = path.dirname(projectDir), first = settings();
   const vault = first.vaultEnabled && first.vaultPath ? require('./vault.cjs').open({ root: first.vaultPath, stateDir: globalDir, companionDir: first.vaultCompanionDir || 'Ana', secretFilter: first.secretFilter !== false, watch: watchVault }) : null;
-  const vaultProject = () => String(settings().vaultProject || '').trim() || path.basename(here);
-  const graphs = vault ? { global: vault.graph(vault.companionDir), project: vault.graph(vault.projectDir(vaultProject())) } : { global: new KnowledgeGraphManager(files.global), project: new KnowledgeGraphManager(files.project) };
+  // A workspace uses a vault project only when it is mapped to one (Settings > Vault, or the migration). An unmapped
+  // workspace has no project memory: nothing falls back to a folder of the same name that may belong to someone else.
+  const vaultProject = () => String(settings().vaultProject || '').trim();
+  const unmapped = () => new Error('This workspace is not mapped to a vault project yet. Map it in Dispatch: Settings > Vault > This workspace in the vault.');
+  const projectGraph = () => { if (!vaultProject()) throw unmapped(); return vault.graph(vault.projectDir(vaultProject())); };
+  const graphs = vault ? { global: vault.graph(vault.companionDir), get project() { return projectGraph(); } } : { global: new KnowledgeGraphManager(files.global), project: new KnowledgeGraphManager(files.project) };
   function saveSettings(patch) {
     const next = { ...settings(), ...patch };
     for (const k of ['budgetTokens', 'vaultBudgetTokens', 'sharedBudgetTokens']) next[k] = clampTokens(next[k]);
@@ -41,11 +45,12 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
     }
     return next;
   }
-  const enabled = scope => { const s = settings(); return scope === 'project' ? !!s.projectEnabled : !!(s.globalEnabled && s.includeGlobal); };
+  const enabled = scope => { const s = settings(); return scope === 'project' ? !!s.projectEnabled && (!vault || !!vaultProject()) : !!(s.globalEnabled && s.includeGlobal); };
   const active = () => SCOPES.filter(enabled);
   function scopesFor(scope) {
     if (scope === undefined || scope === null || scope === '' || scope === 'all') return active();
     if (!SCOPES.includes(scope)) throw new Error(`Unknown memory scope "${scope}". Use project or global.`);
+    if (scope === 'project' && vault && !vaultProject()) throw unmapped();
     if (!enabled(scope)) throw new Error(`${scope} memory is turned off in Dispatch settings.`);
     return [scope];
   }
@@ -93,9 +98,16 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
   const vaultWritable = () => { if (!settings().bossCanWrite) throw new Error('Memory is read-only: the user turned off "Boss can write" in Dispatch settings.'); };
   // c: the suggestion being approved (its session and the file state it was made against), absent for direct writes
   const apply = (tool, args, c) => {
+    if (VAULT_WRITES[tool] && c) {
+      const now = pin();
+      if (!c.pin || c.pin.vault !== now.vault || c.pin.project !== now.project) throw new Error('The vault folder or this workspace\'s vault project changed after this suggestion; nothing was written. Skip it.');
+      if (tool === 'memory_compact' && !c.pre) throw new Error('This compaction suggestion does not say which file it was made for; nothing was moved. Skip it.');
+    }
     if (VAULT_WRITES[tool]) { vaultWritable(); return VAULT_WRITES[tool](args, c); }
     if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`); return WRITES[tool](writable(args.scope), args);
   };
+  // Which vault and project a suggestion was made in; approving it anywhere else is refused.
+  const pin = () => ({ vault: vault.realRoot().toLowerCase(), project: vaultProject() });
   // What a suggestion was made against: compaction must archive exactly the text the user was shown.
   const preconditions = (tool, args) => tool === 'memory_compact' ? (p => ({ [p.path]: p.sha256 }))(vault.read(VT.compactTarget(vault, args, ctx()))) : undefined;
   async function propose({ tool, args, note, by = 'boss' }) {
@@ -112,7 +124,7 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
       if (items.some(c => c.status === 'rejected' && JSON.stringify([c.tool, c.args]) === key)) throw new Error('The user already skipped this exact suggestion. Do not propose it again.');
       const waiting = items.filter(c => c.status === 'pending').length;
       if (waiting >= 3) throw new Error(`${waiting} memory suggestions already wait for the user. Do not add more until they decide; fold anything important into one later write.`);
-      const c = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), by, tool, scope: clean.scope || 'project', note: String(note || '').trim().slice(0, 300), args: clean, status: 'pending', ...(vault ? { session, pre: preconditions(tool, clean) } : {}) };
+      const c = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, t: new Date().toISOString(), by, tool, scope: clean.scope || 'project', note: String(note || '').trim().slice(0, 300), args: clean, status: 'pending', ...(vault ? { session, pin: pin(), pre: preconditions(tool, clean) } : {}) };
       items.push(c);
       // Keep the file small: every pending one, and the last 50 decided.
       const decided = items.filter(x => x.status !== 'pending');
@@ -134,7 +146,8 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
     });
   }
 
-  async function graph(scope) { return graphs[scope].readGraph(); }
+  // an unmapped workspace in vault mode simply has no project entries to show
+  async function graph(scope) { if (scope === 'project' && vault && !vaultProject()) return { entities: [], relations: [] }; return graphs[scope].readGraph(); }
   // Synchronous read for the boss prompt (startAgent is synchronous). Same JSONL format.
   function entitiesSync(scope) {
     let data = ''; try { data = fs.readFileSync(files[scope], 'utf8'); } catch { return []; }
@@ -146,7 +159,7 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
 
   // L0: pinned entities with all observations, then one line per entity, newest first.
   function overview(budget = settings().budgetTokens, opts = {}) {
-    if (vault) { const s = settings(), o = require('./vault-context.cjs').build(vault, { project: vaultProject(), budgetTokens: s.vaultBudgetTokens, sharedBudgetTokens: s.sharedBudgetTokens, alreadyLoaded: opts.alreadyLoaded }); return { text: o.text, shown: o.files.length, total: o.files.length + o.loaded.length, tokens: o.tokens, shared: o.shared, loaded: o.loaded }; }
+    if (vault) { const s = settings(), o = require('./vault-context.cjs').build(vault, { project: vaultProject() || undefined, budgetTokens: s.vaultBudgetTokens, sharedBudgetTokens: s.sharedBudgetTokens, alreadyLoaded: opts.alreadyLoaded }); return { text: o.text, shown: o.files.length, total: o.files.length + o.loaded.length, tokens: o.tokens, shared: o.shared, loaded: o.loaded }; }
     const items = all();
     if (!items.length) return { text: '', shown: 0, total: 0, tokens: 0 };
     const line = e => `- ${e.name} [${e.entityType}${e.scope === 'global' ? ', global' : ''}]: ${e.summary || e.observations[0] || ''}${e.observations.length > 1 ? ` (${e.observations.length} facts)` : ''}\n`;
@@ -215,7 +228,7 @@ function create({ globalDir, projectDir, log, watchVault = false, session: sessi
     const s = settings();
     if (!vault) return (s.autoInject ? overview().text : '') + `\nDispatch memory is on (${active().join(' + ')}${s.bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.${s.askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
     const alreadyLoaded = provider === 'claude' ? require('./vault-context.cjs').claudeImports([path.join(home, '.claude', 'CLAUDE.md'), path.join(here, 'CLAUDE.md'), path.join(here, 'CLAUDE.local.md')], home) : new Set();
-    return (s.autoInject ? overview(undefined, { alreadyLoaded }).text : '') + `\nDispatch memory is on: one Markdown vault for every project (${vault.root}; this workspace is project "${vaultProject()}"${s.bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. memory_search searches the whole vault (scope project for this project only), memory_open reads notes by path with their sha256, memory_note_edit changes a note against that sha256. Rules for one project go in that project's Kurallar.md, tagged [kapsam: <project>] if they sit in ${vault.companionDir}/Kurallar.md. Record a lesson learned or a setup worth reusing with memory_learn: every other project sees it. At the end of meaningful work, update your Last-Session card with memory_session_card, then record the outcome with memory_receipt. Never write passwords, tokens or keys into memory.${s.askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
+    return (s.autoInject ? overview(undefined, { alreadyLoaded }).text : '') + `\nDispatch memory is on: one Markdown vault for every project (${vault.root}; ${vaultProject() ? `this workspace is project "${vaultProject()}"` : 'this workspace is not mapped to a vault project, so only the main notes and other projects apply'}${s.bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. memory_search searches the whole vault (scope project for this project only), memory_open reads notes by path with their sha256, memory_note_edit changes a note against that sha256. Rules for one project go in that project's Kurallar.md, tagged [kapsam: <project>] if they sit in ${vault.companionDir}/Kurallar.md. Record a lesson learned or a setup worth reusing with memory_learn: every other project sees it. At the end of meaningful work, update your Last-Session card with memory_session_card, then record the outcome with memory_receipt. Never write passwords, tokens or keys into memory.${s.askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
   }
 
   return { vault, vaultProject, session, vaultTools: VT, promptText, dirs, files, settingsFiles, candidatesFile, candidates, propose, resolve, apply, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
