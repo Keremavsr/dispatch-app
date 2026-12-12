@@ -5,10 +5,10 @@ import {
 } from "@heroicons/react/16/solid";
 import { Button } from "../components/common";
 import { ask } from "../components/ask";
-import { Markdown } from "../components/Markdown";
+import { Markdown, WikiLinks } from "../components/Markdown";
 import {
   bounds, buildGraph, emptyFilter, filterNotes, groupColor, groupOf, isLesson, kindsOf, layout, nodeAt, tick,
-  type BrainEdge, type BrainList, type BrainNote, type Filter, type Graph,
+  resolveLink, type BrainEdge, type BrainList, type BrainNote, type Filter, type Graph,
 } from "../lib/brainGraph";
 import { InboxTab, SyncTab, useSyncLine } from "./SecondBrainExtras";
 import "./second-brain.css";
@@ -82,7 +82,7 @@ function useActions(reload: () => Promise<unknown> | void) {
     if (!paths.length) return null;
     if (action === "trash" && !await ask.confirm("Move to the trash?", { description: "The notes go to the system trash, not deleted for good. You can put them back from there.", action: "Move to trash", danger: true })) return null;
     try {
-      const r: Result = action === "trash" ? await api().trash({ paths }).then((x: { done: string[]; failed: Result["failed"] }) => ({ done: x.done.map(p => ({ path: p, status: "trashed" })), failed: x.failed })) : await api().bulk({ action, paths, sha });
+      const r: Result = action === "trash" ? await api().trash({ paths, sha }).then((x: { done: string[]; failed: Result["failed"] }) => ({ done: x.done.map(p => ({ path: p, status: "trashed" })), failed: x.failed })) : await api().bulk({ action, paths, sha });
       setResult({ text: DONE[action], failed: r.failed });
       await reload();
       return r;
@@ -120,7 +120,7 @@ function NotesTab({ data, open, setOpen, reload }: { data: BrainList; open: stri
   useEffect(() => { setSelected(s => { const live = new Set(notes.map(n => n.path)); const next = new Set([...s].filter(p => live.has(p))); return next.size === s.size ? s : next; }); }, [notes]);
   const toggle = (p: string) => setSelected(s => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
   const all = rows.length > 0 && rows.every(r => selected.has(r.path));
-  const bulk = async (action: Action | "trash") => { const r = await run(action, [...selected]); if (r) { setSelected(new Set(r.failed.map(x => x.path))); if (open && r.done.some(d => d.from === open || (action === "trash" && d.path === open))) setOpen(r.done.find(d => d.from === open)?.path || null); } };
+  const bulk = async (action: Action | "trash") => { const r = await run(action, [...selected], Object.fromEntries(notes.filter(n => selected.has(n.path) && n.sha256).map(n => [n.path, n.sha256 as string]))); if (r) { setSelected(new Set(r.failed.map(x => x.path))); if (open && r.done.some(d => d.from === open || (action === "trash" && d.path === open))) setOpen(r.done.find(d => d.from === open)?.path || null); } };
   const sel = notes.filter(n => selected.has(n.path));
 
   return (
@@ -167,7 +167,7 @@ function NotesTab({ data, open, setOpen, reload }: { data: BrainList; open: stri
         {!rows.length && <p className="mem-empty">{f.query ? "No notes match." : "No notes here."}</p>}
       </div>
 
-      {open ? <NoteView key={open} path={open} kinds={kinds.map(k => k[0]).filter(k => k !== "-")} onClose={() => setOpen(null)} onMoved={p => setOpen(p)} reload={reload} />
+      {open ? <NoteView key={open} path={open} kinds={kinds.map(k => k[0]).filter(k => k !== "-")} notes={notes} onClose={() => setOpen(null)} onMoved={p => setOpen(p)} reload={reload} />
         : <div className="mem-editor mem-empty">Choose a note to read it, change its properties or decide whether it stays.</div>}
     </div>
   );
@@ -192,7 +192,7 @@ type Draft = { kind: string; summary: string; pinned: boolean; visibility: strin
 const draftOf = (r: Read): Draft => ({ kind: String(r.meta.kind ?? ""), summary: String(r.meta.summary ?? ""), pinned: r.meta.pinned === true || r.meta.pinned === "true", visibility: String(r.meta.visibility ?? ""), validity: String(r.meta.validity ?? ""), review_at: (String(r.meta.review_at ?? "").match(/\d{4}-\d{2}-\d{2}/) || [""])[0], body: r.body });
 
 /** One note: preview or edit, its properties as a form (saved against the sha256 it was read with), keep / retire actions. */
-function NoteView({ path, kinds, onClose, onMoved, reload }: { path: string; kinds: string[]; onClose: () => void; onMoved: (p: string | null) => void; reload: () => Promise<unknown> }) {
+function NoteView({ path, kinds, notes = [], onClose, onMoved, reload }: { path: string; kinds: string[]; notes?: BrainNote[]; onClose: () => void; onMoved: (p: string | null) => void; reload: () => Promise<unknown> }) {
   const [note, setNote] = useState<Read | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [mode, setMode] = useState<"preview" | "edit">("preview");
@@ -223,6 +223,8 @@ function NoteView({ path, kinds, onClose, onMoved, reload }: { path: string; kin
     if (a === "trash") onMoved(null); else if (r.done[0]?.path && r.done[0].path !== path) onMoved(r.done[0].path); else void fetchNote();
   };
   const lesson = isLesson({ kind: draft.kind, path });
+  // [[wikilinks]] in the preview open the note they name; one that names no note says so instead of doing nothing.
+  const openLink = (target: string) => { const to = resolveLink(notes, target, path); if (to) onMoved(to); else setResult({ text: `No note in the vault is called "${target}".`, failed: [] }); };
   return (
     <section className="mem-editor brn-note" aria-label={`Note ${note.path}`}>
       <header className="brn-note-head">
@@ -263,7 +265,7 @@ function NoteView({ path, kinds, onClose, onMoved, reload }: { path: string; kin
           <button role="tab" aria-selected={mode === "edit"} onClick={() => setMode("edit")}>Edit</button>
         </div>
       </div>
-      {mode === "preview" ? <div className="brn-preview"><Markdown text={draft.body || ""} /></div>
+      {mode === "preview" ? <div className="brn-preview"><WikiLinks.Provider value={openLink}><Markdown text={draft.body || ""} /></WikiLinks.Provider></div>
         : <textarea className="mem-facts brn-text" aria-label="Note text" value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} spellCheck={false} />}
 
       {error && <div className="brn-conflict" role="alert"><p>{error}</p>{conflict && <Button className="secondary" onClick={() => void fetchNote()}>Reload the note</Button>}</div>}
@@ -297,7 +299,7 @@ function MapTab({ data, reload }: { data: BrainList; reload: () => Promise<unkno
         <BrainMap notes={notes} edges={data.edges || []} group={group} archived={archived} allGroups={allGroups} selected={open} onOpen={setOpen} onGroup={g => setGroup(g)} />
         <p className="field-hint brn-map-hint">Drag to move, scroll to zoom, click a note to open it, click a group's ring to show only that group. Keys: + and - zoom, arrows move, 0 fits. Bigger dots are pinned, diamonds are lessons.</p>
       </div>
-      {open && <NoteView key={open} path={open} kinds={[]} onClose={() => setOpen(null)} onMoved={p => setOpen(p)} reload={reload} />}
+      {open && <NoteView key={open} path={open} kinds={[]} notes={notes} onClose={() => setOpen(null)} onMoved={p => setOpen(p)} reload={reload} />}
     </div>
   );
 }

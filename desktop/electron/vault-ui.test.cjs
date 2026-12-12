@@ -174,7 +174,7 @@ test('audit: near duplicates, merge, keep (dismiss) and trash', () => withUi(asy
   assert.equal(m.archived, 'Arsiv/knowledge/kaliplar/pnpm-b.md');
   assert.match(read(root, 'knowledge/kaliplar/pnpm-a.md'), /## Pnpm B \(merged from knowledge\/kaliplar\/pnpm-b\.md\)\n\n.*ek\n$/);
   assert.ok(has(root, 'Arsiv/knowledge/kaliplar/pnpm-b.md'));
-  const t = await ui.trash({ paths: ['Arsiv/knowledge/kaliplar/pnpm-b.md', '../outside.md'] });
+  const t = await ui.trash({ paths: ['Arsiv/knowledge/kaliplar/pnpm-b.md', '../outside.md'], sha: { 'Arsiv/knowledge/kaliplar/pnpm-b.md': ui.read('Arsiv/knowledge/kaliplar/pnpm-b.md').sha256, '../outside.md': 'x' } });
   assert.deepEqual(t.done, ['Arsiv/knowledge/kaliplar/pnpm-b.md']);
   assert.equal(trashed.length, 1);
   assert.match(t.failed[0].error, /not a vault path/);
@@ -186,3 +186,127 @@ test('setMeta keeps YAML lines and block lists, adds a block where there was non
   assert.equal(UI.setMeta('---\r\nkind: x\r\n---\r\nb\r\n', { review_at: '2027-01-01' }), '---\r\nkind: x\r\nreview_at: 2027-01-01\r\n---\r\nb\r\n');
   assert.deepEqual(UI.linksIn('[[a|b]] [[c#h]] `projeler/Kerem Sosyal/Y.md` and Ana/Core.md, [x](knowledge/a%20b.md)'), { wiki: ['a', 'c'], paths: ['projeler/Kerem Sosyal/Y.md', 'knowledge/a b.md', 'Ana/Core.md'] });
 });
+
+// ---- Review fixes (Codex review of 0.1.27) ----
+
+test('folder bounds: compared component by component, with the case rule given or probed', () => {
+  const s = path.sep, a = ['', 'x', 'Vault'].join(s), b = ['', 'x', 'vault'].join(s);
+  assert.equal(V.under(`${a}${s}n.md`, b, true), true);
+  assert.equal(V.under(`${a}${s}n.md`, b, false), false, 'a case-sensitive file system keeps Vault and vault apart');
+  assert.equal(V.under(`${a}x${s}n.md`, a, true), false, 'Vaultx is not inside Vault');
+  assert.equal(V.under(a, `${a}${s}`, false), true);
+  assert.equal(V.samePath(a, b, false), false);
+  assert.equal(V.samePath(a, b, true), true);
+  const dir = tmp();
+  try { assert.equal(typeof V.caseInsensitive(dir), 'boolean'); if (process.platform === 'linux') assert.equal(V.caseInsensitive(dir), false); } finally { rm(dir); }
+});
+
+// A folder whose file names are case-sensitive: Windows can turn this on per folder (fsutil), Linux always is.
+function caseSensitiveDir() {
+  const dir = tmp();
+  if (process.platform === 'win32') { try { require('node:child_process').execFileSync('fsutil.exe', ['file', 'setCaseSensitiveInfo', dir, 'enable'], { stdio: 'ignore' }); } catch { rm(dir); return null; } }
+  fs.mkdirSync(path.join(dir, 'Vault')); fs.mkdirSync(path.join(dir, 'vault'));
+  if (fs.readdirSync(dir).length !== 2) { rm(dir); return null; }
+  return dir;
+}
+
+test('case-sensitive file system: a link from Vault to its sibling "vault" is outside the vault', async t => {
+  const base = caseSensitiveDir();
+  if (!base) return t.skip('this file system cannot hold Vault and vault side by side');
+  const root = path.join(base, 'Vault'), state = tmp(); let v;
+  try {
+    put(root, 'Ana/Core.md', '# Core\n');
+    put(path.join(base, 'vault'), 'secret.md', '# Not in the vault\n');
+    fs.symlinkSync(path.join(base, 'vault'), path.join(root, 'sneak'), process.platform === 'win32' ? 'junction' : 'dir');
+    v = V.open({ root, stateDir: state });
+    assert.equal(V.caseInsensitive(root), false);
+    assert.throws(() => v.guard(path.join(root, 'sneak', 'secret.md')), /outside the vault|link/i);
+    const ui = UI.create({ memory: () => ({ vault: v, settings: () => ({}), vaultProject: () => '' }), trash: async () => {} });
+    const paths = ui.list().notes.map(n => n.path);
+    assert.ok(paths.includes('Ana/Core.md'));
+    assert.ok(!paths.some(p => p.startsWith('sneak/')), 'the walk does not follow a link to the sibling folder');
+    assert.throws(() => ui.read('sneak/secret.md'));
+  } finally { v?.close(); rm(base); rm(state); }
+});
+
+test('trash: only the version the panel showed, checked under the vault lock', () => withUi(async ({ ui, root, trashed }) => {
+  put(root, 'notlar/a.md', 'Original');
+  const { sha256 } = ui.read('notlar/a.md');
+  put(root, 'notlar/a.md', 'External edit');
+  let r = await ui.trash({ paths: ['notlar/a.md'], sha: { 'notlar/a.md': sha256 } });
+  assert.deepEqual(r.done, []); assert.match(r.failed[0].error, /changed on disk/);
+  assert.equal(read(root, 'notlar/a.md'), 'External edit');
+  r = await ui.trash({ paths: ['notlar/a.md'] });
+  assert.deepEqual(r.done, [], 'no sha, no trash'); assert.equal(trashed.length, 0);
+  const listed = ui.list().notes.find(n => n.path === 'notlar/a.md');
+  assert.equal(listed.sha256, ui.read('notlar/a.md').sha256, 'the list carries each note\'s sha256 for bulk actions');
+  r = await ui.trash({ paths: ['notlar/a.md'], sha: { 'notlar/a.md': listed.sha256 } });
+  assert.deepEqual(r.done, ['notlar/a.md']); assert.equal(has(root, 'notlar/a.md'), false);
+}));
+
+test('merge: a failed step leaves both notes as they were, and a retry adds the text once', () => withUi(async ({ ui, root }) => {
+  put(root, 'notlar/keep.md', '# Keep\n');
+  put(root, 'notlar/drop.md', '# Drop\n\nText\n');
+  put(root, 'Arsiv/notlar', 'A plain file where the archive folder should be.');
+  await assert.rejects(ui.merge({ keep: 'notlar/keep.md', drop: 'notlar/drop.md' }));
+  assert.equal(read(root, 'notlar/keep.md'), '# Keep\n'); assert.equal(read(root, 'notlar/drop.md'), '# Drop\n\nText\n');
+  fs.rmSync(path.join(root, 'Arsiv', 'notlar'));
+  // The kept note's write fails (the dropped text holds a secret-looking value): the dropped note comes back.
+  const fake = ['sk', 'proj', 'x'.repeat(24)].join('-');
+  put(root, 'notlar/drop.md', `# Drop\n\nkey ${fake}\n`);
+  await assert.rejects(ui.merge({ keep: 'notlar/keep.md', drop: 'notlar/drop.md' }));
+  assert.equal(read(root, 'notlar/keep.md'), '# Keep\n'); assert.ok(has(root, 'notlar/drop.md')); assert.equal(has(root, 'Arsiv/notlar/drop.md'), false);
+  // A retry after an earlier merge that already added the text: the text is not added twice.
+  put(root, 'notlar/drop.md', '# Drop\n\nText\n');
+  put(root, 'notlar/keep.md', '# Keep\n\n## Drop (merged from notlar/drop.md)\n\nText\n');
+  const r = await ui.merge({ keep: 'notlar/keep.md', drop: 'notlar/drop.md' });
+  assert.equal(read(root, 'notlar/keep.md').split('merged from').length, 2);
+  assert.equal(r.archived, 'Arsiv/notlar/drop.md');
+}));
+
+test('merge: two spellings of the same file are one note', () => withUi(async ({ ui, root }) => {
+  put(root, 'notlar/n.md', '# Original\n');
+  await assert.rejects(ui.merge({ keep: 'notlar/n.md', drop: './notlar/n.md' }), /same note/);
+  await assert.rejects(ui.merge({ keep: 'notlar/n.md', drop: 'notlar/../notlar/n.md' }));
+  if (V.caseInsensitive(root)) await assert.rejects(ui.merge({ keep: 'notlar/n.md', drop: 'NOTLAR/N.md' }), /same note/);
+  assert.equal(read(root, 'notlar/n.md'), '# Original\n'); assert.equal(has(root, 'Arsiv/notlar/n.md'), false);
+}));
+
+test('moves never replace a file another program made in between, and stop if the source changed', () => withUi(async ({ ui, root }) => {
+  put(root, 'notlar/m.md', 'Mine');
+  // Another program creates the archive copy right after the check: the move fails, both files stay.
+  const exists = fs.existsSync;
+  fs.existsSync = p => (String(p).endsWith(path.join('Arsiv', 'notlar', 'm.md')) ? (put(root, 'Arsiv/notlar/m.md', 'Theirs'), false) : exists(p));
+  let r; try { r = await ui.bulk({ action: 'archive', paths: ['notlar/m.md'] }); } finally { fs.existsSync = exists; }
+  assert.equal(r.done.length, 0); assert.match(r.failed[0].error, /already exists/);
+  assert.equal(read(root, 'Arsiv/notlar/m.md'), 'Theirs'); assert.equal(read(root, 'notlar/m.md'), 'Mine');
+  fs.rmSync(path.join(root, 'Arsiv', 'notlar', 'm.md'));
+  // An editor saves the note while it is being moved: nothing moves.
+  const link = fs.linkSync;
+  fs.linkSync = (a, b) => { link(a, b); fs.writeFileSync(a + '.tmp', 'Edited'); fs.renameSync(a + '.tmp', a); };
+  try { r = await ui.bulk({ action: 'archive', paths: ['notlar/m.md'] }); } finally { fs.linkSync = link; }
+  assert.equal(r.done.length, 0); assert.match(r.failed[0].error, /changed on disk/);
+  assert.equal(read(root, 'notlar/m.md'), 'Edited'); assert.equal(has(root, 'Arsiv/notlar/m.md'), false);
+}));
+
+test('vault edit: a save by another program between the check and the write is a conflict', () => withUi(async ({ v, root }) => {
+  const f = put(root, 'notlar/e.md', 'One');
+  const { sha256 } = await v.read('notlar/e.md');
+  const readFile = fs.readFileSync; let n = 0;
+  fs.readFileSync = function (p, ...rest) { const out = readFile.call(this, p, ...rest); if (path.resolve(String(p)) === path.resolve(f) && ++n === 1) fs.writeFileSync(f, 'Theirs'); return out; };
+  try { await assert.rejects(v.edit({ path: 'notlar/e.md', expected_sha256: sha256, content: 'Mine' }), /changed on disk while it was being saved/); }
+  finally { fs.readFileSync = readFile; }
+  assert.equal(read(root, 'notlar/e.md'), 'Theirs');
+}));
+
+test('archive record: a note archived under another name goes back to where it came from', () => withUi(async ({ ui, root }) => {
+  put(root, 'Arsiv/notlar/r.md', 'Older archived note');
+  put(root, 'notlar/r.md', 'New note');
+  const a = await ui.bulk({ action: 'archive', paths: ['notlar/r.md'] });
+  const archived = a.done[0].path;
+  assert.match(archived, /^Arsiv\/notlar\/r-[0-9a-f]{6}\.md$/);
+  const back = await ui.bulk({ action: 'restore', paths: [archived] });
+  assert.equal(back.done[0].path, 'notlar/r.md'); assert.equal(read(root, 'notlar/r.md'), 'New note');
+  assert.equal(read(root, 'Arsiv/notlar/r.md'), 'Older archived note');
+  assert.ok(!ui.list().notes.some(n => n.path.endsWith('.dispatch-arsiv.json')));
+}));

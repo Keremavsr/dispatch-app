@@ -4,7 +4,7 @@
 export type BrainNote = {
   path: string; title: string; kind: string; summary: string; project: string; folder: string;
   pinned: boolean; visibility: string; validity: string; review_at: string; updated: string; mtime: number; size: number;
-  archived: boolean; hidden: boolean; scopes: string[];
+  archived: boolean; hidden: boolean; scopes: string[]; sha256?: string; id?: string; name?: string;
 };
 export type BrainEdge = { from: string; to: string; type: "link" | "mention" | "supersedes" };
 export type BrainList = {
@@ -16,6 +16,29 @@ const LESSON_KIND = /^(lesson|pattern|ders|kalip|kalıp)$/i;
 export const isLesson = (n: Pick<BrainNote, "kind" | "path">) => LESSON_KIND.test(n.kind) || /^knowledge\/(dersler|kaliplar)\//i.test(n.path);
 const FOLD: Record<string, string> = { "ı": "i", "İ": "i", "ş": "s", "Ş": "s", "ğ": "g", "Ğ": "g", "ü": "u", "Ü": "u", "ö": "o", "Ö": "o", "ç": "c", "Ç": "c" };
 export const fold = (s: string) => String(s || "").replace(/[ıİşŞğĞüÜöÖçÇ]/g, c => FOLD[c]).toLowerCase();
+
+/** The note a [[wikilink]] or vault path written in `from` points to, by the same rules as the map's links
+ *  (vault-ui.cjs edgesFor): exact path, path relative to the note, a unique path ending, file name, id, name or title. */
+export function resolveLink(notes: Pick<BrainNote, "path" | "title" | "id" | "name">[], raw: string, from = ""): string | null {
+  const t = String(raw).replace(/^\[\[|\]\]$/g, "").split("|")[0].split("#")[0].trim().replace(/\\/g, "/").replace(/^\.?\//, "");
+  if (!t) return null;
+  const low = (x: string) => x.toLowerCase();
+  const byPath = new Map(notes.map(n => [low(n.path), n.path]));
+  const direct = byPath.get(low(t)) || byPath.get(low(`${t}.md`));
+  if (direct) return direct;
+  if (t.includes("/")) {
+    const parts = [...from.split("/").slice(0, -1), ...t.split("/")], rel: string[] = [];
+    for (const s of parts) { if (s === "..") rel.pop(); else if (s && s !== ".") rel.push(s); }
+    const r = rel.join("/"), hit = byPath.get(low(r)) || byPath.get(low(`${r}.md`));
+    if (hit) return hit;
+    const tail = notes.filter(n => low(n.path).endsWith("/" + low(t)) || low(n.path).endsWith("/" + low(t) + ".md"));
+    if (tail.length === 1) return tail[0].path;
+  }
+  const base = fold(t.split("/").pop()!.replace(/\.md$/i, ""));
+  const one = (list: string[]) => (list.length === 1 ? list[0] : null);
+  return one(notes.filter(n => fold(n.path.split("/").pop()!.replace(/\.md$/i, "")) === base).map(n => n.path))
+    || one([...new Set(notes.filter(n => [n.id, n.name, n.title].some(v => v && fold(v) === fold(t))).map(n => n.path))]);
+}
 
 /** The group a note is drawn and filtered in: its project, or its top folder (Ana, knowledge, daily…). */
 export function groupOf(n: Pick<BrainNote, "path" | "project" | "archived">): string {

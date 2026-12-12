@@ -111,3 +111,8 @@ input[type=checkbox].brn-check:hover:not(:disabled):not(:checked) { background: 
 @media (prefers-reduced-motion: reduce) { .brn-bulk, .brn-result, .brn-note { animation: none; } }
 @media (max-width: 1180px) { .brn-notes { grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); } .brn-tree { display: none; } .brn-props { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 860px) { .brn-notes, .brn-map-wrap.with-note { grid-template-columns: 1fr; } }
+
+/* [[wikilinks]] in a note's preview: they open the note they name (Markdown.tsx WikiLinks) */
+.brn-preview .md-wiki { padding: 0; border: 0; background: transparent; font: inherit; color: var(--text); cursor: var(--cursor-pointer); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color var(--dur-fast) var(--ease-out); }
+.brn-preview .md-wiki:hover { text-decoration-color: var(--text-2); }
+.brn-preview .md-wiki:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: var(--radius-sm); }

@@ -172,15 +172,49 @@ const skipDir = name => name.startsWith('.') || /^(arsiv|arşiv|eski|node_module
 const skipFile = name => !/\.md$/i.test(name) || name.startsWith('.') || /-oncesi-/i.test(name) || /\.bak/i.test(name);
 const realOr = p => { try { return fs.realpathSync(p); } catch { return null; } };
 const exists = p => { try { fs.lstatSync(p); return true; } catch { return false; } };
-const under = (p, dir) => { const a = p.toLowerCase(), b = dir.toLowerCase().replace(/[\\/]+$/, ''); return a === b || a.startsWith(b + path.sep); };
+// Folder bounds follow the file system's own case rule: on a case-insensitive one (Windows, macOS by default)
+// "Vault" and "vault" are one folder, on a case-sensitive one (Linux, a case-sensitive APFS volume, an NTFS folder
+// with case sensitivity on) they are two. Probed once per folder: the path with every letter's case flipped is
+// the same entry (same device and inode) only when the file system ignores case.
+const caseCache = new Map();
+function caseInsensitive(dir) {
+  const asked = String(dir || '.');
+  if (caseCache.has(asked)) return caseCache.get(asked);
+  const real = realOr(dir) || path.resolve(asked);
+  if (caseCache.has(real)) { caseCache.set(asked, caseCache.get(real)); return caseCache.get(real); }
+  let ci = process.platform === 'win32' || process.platform === 'darwin';
+  const flip = real.replace(/[a-z]/gi, c => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+  if (flip !== real) {
+    try {
+      const a = fs.statSync(real, { bigint: true });
+      try { const b = fs.statSync(flip, { bigint: true }); if (a.ino) ci = a.ino === b.ino && a.dev === b.dev; }
+      catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') ci = false; }
+    } catch {}
+  }
+  if (realOr(dir)) { caseCache.set(real, ci); caseCache.set(asked, ci); }
+  return ci;
+}
+// p lies in dir (or is dir), compared whole component by whole component; ci: the file system ignores case.
+const under = (p, dir, ci = caseInsensitive(dir)) => { const n = x => (ci ? String(x).toLowerCase() : String(x)); const a = n(p), b = n(dir).replace(/[\\/]+$/, ''); return a === b || a.startsWith(b + path.sep); };
+const samePath = (a, b, ci = caseInsensitive(b)) => (ci ? String(a).toLowerCase() === String(b).toLowerCase() : String(a) === String(b));
+// The real folders a vault may read: the vault and the targets of its trusted folder links that still point there.
+function trustedRoots(root) {
+  const out = [realOr(root) || root];
+  for (const [rel, target] of Object.entries(readLinks(root))) {
+    const at = realOr(path.join(root, ...String(rel).split('/'))), to = realOr(target);
+    if (at && to && samePath(at, to)) out.push(to);
+  }
+  return out;
+}
 // Walks the vault. A directory link (junction, symlink) is followed once, and only when allow(realPath) says
 // its real target may be read: by default only targets inside the vault itself.
 function walk(root, allow) {
   const out = [], seen = new Set(), base = realOr(root) || root;
-  allow = allow || (real => under(real, base));
+  const ci = caseInsensitive(base), key = p => (ci ? p.toLowerCase() : p);
+  allow = allow || (real => under(real, base, ci));
   const visit = (dir, rel, depth) => {
     const real = realOr(dir); if (!real || !allow(real)) return;
-    if (seen.has(real.toLowerCase()) || depth > 12) return; seen.add(real.toLowerCase());
+    if (seen.has(key(real)) || depth > 12) return; seen.add(key(real));
     let entries = []; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       const abs = path.join(dir, e.name), r = rel ? `${rel}/${e.name}` : e.name;
@@ -213,7 +247,7 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
   root = path.resolve(root);
   // Keyed by the vault's real path, so two mappings of the same folder share the index and the lock.
   const realRoot = () => realOr(root) || root;
-  const key = sha256(realRoot().toLowerCase()).slice(0, 12);
+  const key = sha256(caseInsensitive(root) ? realRoot().toLowerCase() : realRoot()).slice(0, 12);
   const state = path.join(stateDir, 'vault', key);
   let store;
   if (storeKind !== 'memory') { try { store = sqliteStore(path.join(state, 'index.sqlite')); } catch { store = null; } }
@@ -224,14 +258,7 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
   const checkSecrets = (...texts) => { if (!secretFilter) return; const hit = findSecret(...texts); if (hit) throw new Error(`Refused: the text looks like it contains a ${hit}. Never write passwords, tokens or keys into memory.`); };
 
   // Real folders a vault path may lead to: the vault, and the targets of trusted links that still point there.
-  function allowedRoots() {
-    const out = [realRoot()];
-    for (const [rel, target] of Object.entries(readLinks(root))) {
-      const at = realOr(path.join(root, ...String(rel).split('/'))), to = realOr(target);
-      if (at && to && at.toLowerCase() === to.toLowerCase()) out.push(to);
-    }
-    return out;
-  }
+  const allowedRoots = () => trustedRoots(root);
   const allowed = real => allowedRoots().some(r => under(real, r));
   // Paths: notes are addressed by vault-relative POSIX paths. The text is checked first (no absolute paths,
   // no ..), then the real target: the deepest existing folder on the way is resolved through any links and
@@ -250,8 +277,8 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
     p = path.resolve(p);
     if (!under(p, root)) throw new Error(`Path "${shown}" is outside the vault.`);
     let probe = p; const tail = [];
-    while (!exists(probe) && probe.toLowerCase() !== root.toLowerCase()) { tail.unshift(path.basename(probe)); probe = path.dirname(probe); }
-    const real = realOr(probe) || (probe.toLowerCase() === root.toLowerCase() ? root : null);
+    while (!exists(probe) && !samePath(probe, root) && path.dirname(probe) !== probe) { tail.unshift(path.basename(probe)); probe = path.dirname(probe); }
+    const real = realOr(probe) || (samePath(probe, root) ? root : null);
     if (!real || !allowed(path.join(real, ...tail))) throw new Error(`Path "${shown}" leads outside the vault through a folder link the vault does not trust.`);
     return p;
   }
@@ -424,6 +451,9 @@ function openVault({ root, stateDir, companionDir = 'Ana', secretFilter = true, 
     }
     if (text === before) return { status: 'unchanged', path: relOf(file), sha256: sha256(old) };
     secretsAdded(text, before);
+    // read once more right before the write: another program (Obsidian, an editor) may have saved since the check
+    let again = null; try { again = fs.readFileSync(file); } catch {}
+    if (!again || !again.equals(old)) throw new Error(`Conflict: "${relOf(file)}" changed on disk while it was being saved. Read it again with memory_open and retry.`);
     backup(file, old); atomicWrite(file, text); touched(file);
     return { status: 'written', path: relOf(file), sha256: sha256(Buffer.from(text)) };
   }
@@ -530,4 +560,4 @@ class VaultGraph extends KnowledgeGraphManager {
   }
 }
 
-module.exports = { open, openVault, readLinks, LINKS_FILE, hiddenMeta, secretCount, maskSecrets, createExclusive, fold, stem, terms, parseNote, parseYaml, sections, findSecret, frontmatter, atomicWrite, walk, parseEntity, renderEntity, sha256, COMPANION_FILES, PROJECT_FILES };
+module.exports = { open, openVault, readLinks, under, samePath, caseInsensitive, trustedRoots, LINKS_FILE, hiddenMeta, secretCount, maskSecrets, createExclusive, fold, stem, terms, parseNote, parseYaml, sections, findSecret, frontmatter, atomicWrite, walk, parseEntity, renderEntity, sha256, COMPANION_FILES, PROJECT_FILES };

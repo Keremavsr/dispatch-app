@@ -67,6 +67,12 @@ test('second brain: notes, note view, archive, map, session start, audit', async
     await settle(page);
     await page.screenshot({ path: path.join(SHOTS, '1-notlar.png') });
 
+    // A [[wikilink]] in the preview opens the note it names
+    await page.getByRole('region', { name: /Note projeler\/demo\/demo-karar-5\.md/ }).getByRole('button', { name: 'demo-karar-4', exact: true }).click();
+    await expect(page.getByRole('region', { name: /Note projeler\/demo\/demo-karar-4\.md/ })).toBeVisible();
+    await page.getByRole('button', { name: /^demo decision 5 / }).click();
+    await expect(page.getByRole('region', { name: /Note projeler\/demo\/demo-karar-5\.md/ })).toBeVisible();
+
     // Pin through the form, saved against the sha256
     await page.getByLabel('Summary').fill('demo decision five, kept');
     await page.getByRole('button', { name: 'Save', exact: true }).click();

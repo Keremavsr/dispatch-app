@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
 
 // Small, safe Markdown for chat: paragraphs, headings, lists, code fences, quotes, **bold**, *em*, `code`, links.
@@ -25,8 +25,17 @@ function FileLink({ target, children }: { target: string; children: ReactNode })
   return <button type="button" className="md-file" title={missing ? `Not found: ${target}` : target} onClick={() => void open()}>{children}</button>;
 }
 
+/** Where [[wikilinks]] lead. Without a provider (chat) they stay plain text; the second brain opens the note. */
+export const WikiLinks = createContext<((target: string) => void) | null>(null);
+function WikiLink({ raw }: { raw: string }) {
+  const open = useContext(WikiLinks);
+  const inner = raw.slice(2, -2), target = inner.split("|")[0].split("#")[0].trim(), label = (inner.split("|")[1] || inner.split("|")[0]).trim();
+  if (!open || !target) return <>{raw}</>;
+  return <button type="button" className="md-wiki" title={target} onClick={() => open(target)}>{label}</button>;
+}
+
 // A link's target may hold balanced parentheses ("src/(app)/page.tsx") and, in < >, spaces.
-const INLINE = /(`[^`\n]+`)|(\*\*(?:[^*\n]|\*(?!\*))+\*\*)|(\*[^*\n\s](?:[^*\n]*[^*\n\s])?\*(?![\w*]))|\[([^\]\n]+)\]\((<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/[^\s)\]]+)/g;
+const INLINE = /(`[^`\n]+`)|(\*\*(?:[^*\n]|\*(?!\*))+\*\*)|(\*[^*\n\s](?:[^*\n]*[^*\n\s])?\*(?![\w*]))|\[([^\]\n]+)\]\((<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/[^\s)\]]+)|(\[\[[^\]\n]+\]\])/g;
 function inline(text: string, key = ""): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0, m: RegExpExecArray | null, i = 0;
@@ -43,6 +52,7 @@ function inline(text: string, key = ""): ReactNode[] {
       else if (local) out.push(<FileLink key={k} target={local}>{label}</FileLink>);
       else out.push(<Fragment key={k}>{label}</Fragment>);
     }
+    else if (m[7]) out.push(<WikiLink key={k} raw={m[7]} />);
     else if (m[6]) { const url = m[6].replace(/[.,;:!?]+$/, ""); out.push(<a key={k} href={url} target="_blank" rel="noreferrer">{url}</a>); if (url.length < m[6].length) out.push(m[6].slice(url.length)); }
     last = m.index + m[0].length;
   }

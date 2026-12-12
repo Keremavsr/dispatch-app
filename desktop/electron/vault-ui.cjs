@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { parseNote, readLinks, hiddenMeta, fold, sha256 } = require('./vault.cjs');
+const { parseNote, hiddenMeta, fold, sha256, under, samePath, caseInsensitive, trustedRoots, atomicWrite } = require('./vault.cjs');
 
 const ARCHIVE = 'Arsiv';
 const ARCHIVE_DIR = /^(arsiv|arşiv|eski)$/i;
@@ -13,7 +13,6 @@ const FOLDERS = ['Ana', 'projeler', 'knowledge', 'daily', 'gorevler', 'kisiler',
 const MAX_FILES = 20000;
 const META_KEYS = ['kind', 'summary', 'pinned', 'visibility', 'validity', 'review_at'];
 const posix = p => p.split(path.sep).join('/');
-const under = (p, dir) => { const a = p.toLowerCase(), b = dir.toLowerCase().replace(/[\\/]+$/, ''); return a === b || a.startsWith(b + path.sep); };
 const realOr = p => { try { return fs.realpathSync(p); } catch { return null; } };
 const dateOf = v => (String(v || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || '';
 const isArchived = rel => rel.split('/').slice(0, -1).some(s => ARCHIVE_DIR.test(s));
@@ -75,22 +74,15 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
   const readState = () => { try { return JSON.parse(fs.readFileSync(dismissedFile(), 'utf8')); } catch { return {}; } };
   const writeState = s => { fs.mkdirSync(path.dirname(dismissedFile()), { recursive: true }); fs.writeFileSync(dismissedFile(), JSON.stringify(s, null, 2)); };
 
-  // Real folders the vault may read: the vault and its trusted folder links (same rule as vault.cjs).
-  function allowedRoots(root) {
-    const out = [realOr(root) || root];
-    for (const [rel, target] of Object.entries(readLinks(root))) {
-      const at = realOr(path.join(root, ...String(rel).split('/'))), to = realOr(target);
-      if (at && to && at.toLowerCase() === to.toLowerCase()) out.push(to);
-    }
-    return out;
-  }
-  // Every Markdown note, archived ones too (the vault's own walk leaves Arsiv/ out).
+  // Every Markdown note, archived ones too (the vault's own walk leaves Arsiv/ out). Real folders are checked
+  // against the vault and its trusted links with the file system's own case rule (vault.cjs under).
   function walkAll(root) {
-    const roots = allowedRoots(root), out = [], seen = new Set();
-    const ok = real => roots.some(r => under(real, r));
+    const roots = trustedRoots(root).map(r => [r, caseInsensitive(r)]), out = [], seen = new Set();
+    const ok = real => roots.some(([r, ci]) => under(real, r, ci));
+    const key = real => (caseInsensitive(root) ? real.toLowerCase() : real);
     const visit = (dir, rel, depth) => {
-      const real = realOr(dir); if (!real || !ok(real) || seen.has(real.toLowerCase()) || depth > 12 || out.length >= MAX_FILES) return;
-      seen.add(real.toLowerCase());
+      const real = realOr(dir); if (!real || !ok(real) || seen.has(key(real)) || depth > 12 || out.length >= MAX_FILES) return;
+      seen.add(key(real));
       let entries = []; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of entries) {
         if (e.name.startsWith('.') || e.name === 'node_modules') continue;
@@ -107,16 +99,17 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
   function entryFor(vault, rel) {
     const file = path.join(vault.root, ...rel.split('/'));
     let st; try { st = fs.statSync(file); } catch { return null; }
-    const sig = `${st.size}:${st.mtimeMs}`, hit = cache.get(rel);
+    const sig = `${st.size}:${st.mtimeMs}:${st.ctimeMs}`, hit = cache.get(rel);
     if (hit && hit.sig === sig) return hit.entry;
-    let text; try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+    let buf; try { buf = fs.readFileSync(file); } catch { return null; }
+    const text = buf.toString('utf8');
     const { meta, body } = parseNote(text);
     const title = String(meta.name || meta.title || (body.match(/^#\s+(.+)$/m) || [])[1] || path.posix.basename(rel, '.md')).trim();
     const firstLine = (body.split(/\r?\n/).find(l => l.trim() && !/^#/.test(l) && !/^[-*]\s*$/.test(l)) || '').replace(/^[-*>]\s+/, '').trim();
     const segs = rel.split('/'), archived = isArchived(rel);
     const project = (rel.match(/^(?:Arsiv\/)?projeler\/([^/]+)\//i) || [])[1] || String(meta.project || '');
     const entry = {
-      path: rel, title, kind: String(meta.kind || meta.type || ''), summary: String(meta.summary || '').trim() || firstLine.slice(0, 200), project,
+      path: rel, sha256: sha256(buf), title, kind: String(meta.kind || meta.type || ''), summary: String(meta.summary || '').trim() || firstLine.slice(0, 200), project,
       folder: segs.length > 1 ? segs[0] : '', pinned: meta.pinned === true || meta.pinned === 'true', visibility: String(meta.visibility || ''), validity: String(meta.validity || ''),
       review_at: dateOf(meta.review_at), updated: dateOf(meta.updated_at || meta.updated || meta.modified || meta.created || meta.date) || new Date(st.mtimeMs).toISOString().slice(0, 10),
       mtime: st.mtimeMs, size: st.size, archived, hidden: hiddenMeta(meta), id: meta.id != null ? String(meta.id) : '', name: meta.name ? String(meta.name) : '',
@@ -192,31 +185,63 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
     });
   }
 
-  // Moves a note inside the vault without replacing anything; across drives it copies and removes the old file.
-  function moveNow(vault, from, to) {
+  // Moves a note inside the vault and never replaces anything, even against another program writing at the
+  // same time: the new name is made as a hard link (or an exclusive copy where links are not possible), which
+  // fails if the name exists; then the source is checked once more against the sha256 it was read with, and
+  // only then is the old name removed. If the source changed in between, the new name is taken back.
+  function moveNow(vault, from, to, expected) {
     const src = vault.abs(from), dest = vault.guard(vault.abs(to));
-    if (fs.existsSync(dest)) throw new Error(`"${to}" already exists in the vault; nothing was moved.`);
+    const taken = () => new Error(`"${to}" already exists in the vault; nothing was moved.`);
+    if (fs.existsSync(dest)) throw taken();
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     vault.guard(dest);
-    try { fs.renameSync(src, dest); }
-    catch (e) { if (e.code !== 'EXDEV') throw e; fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL); fs.unlinkSync(src); }
+    let copied = false;
+    try { fs.linkSync(src, dest); }
+    catch (e) {
+      if (e.code === 'EEXIST') throw taken();
+      if (!['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK'].includes(e.code)) throw e;
+      try { fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL); copied = true; } catch (c) { if (c.code === 'EEXIST') throw taken(); throw c; }
+    }
+    if (expected) {
+      let now = null, there = null; try { now = sha256(fs.readFileSync(src)); there = copied ? sha256(fs.readFileSync(dest)) : now; } catch {}
+      if (now !== expected || there !== expected) { try { fs.unlinkSync(dest); } catch {} throw new Error(`Conflict: "${from}" changed on disk while it was being moved; nothing was moved.`); }
+    }
+    fs.unlinkSync(src);
     vault.touched(src); vault.touched(dest);
     return to;
   }
+
+  // Archive record: Arsiv/.dispatch-arsiv.json maps each archived note to the path it came from, so a restore
+  // goes back there even when the archive name had to differ (a note of the same name was archived before).
+  const RECORD = `${ARCHIVE}/.dispatch-arsiv.json`;
+  const readRecord = vault => { try { const v = JSON.parse(fs.readFileSync(vault.abs(RECORD), 'utf8')); return v && typeof v.entries === 'object' && v.entries ? v : { version: 1, entries: {} }; } catch { return { version: 1, entries: {} }; } };
+  const writeRecord = (vault, rec) => { try { atomicWrite(vault.guard(vault.abs(RECORD)), JSON.stringify(rec, null, 2) + '\n'); } catch {} };
   const archiveTarget = (vault, rel) => {
     let to = `${ARCHIVE}/${rel}`;
     if (fs.existsSync(vault.abs(to))) to = to.replace(/\.md$/i, `-${crypto.randomBytes(3).toString('hex')}.md`);
     return to;
   };
-  // Where an archived note goes back to: its path without the archive folder (Arsiv/silinen/<day>-x.md from
-  // older retirements goes to geri-alinan/x.md).
-  const restoreTarget = rel => {
+  // Where an archived note goes back to: the path the archive record kept; without one, its path without the
+  // archive folder (Arsiv/silinen/<day>-x.md from older retirements goes to geri-alinan/x.md).
+  const restoreTarget = (vault, rel) => {
+    const kept = readRecord(vault).entries[rel];
+    if (kept && !isArchived(kept)) return kept;
     const segs = rel.split('/'), i = segs.findIndex((s, k) => k < segs.length - 1 && ARCHIVE_DIR.test(s));
     if (i < 0) throw new Error(`"${rel}" is not in an archive folder.`);
     const rest = segs.slice(i + 1);
     if (rest.length === 2 && /^silinen$/i.test(rest[0])) return `geri-alinan/${rest[1].replace(/^\d{4}-\d{2}-\d{2}-/, '')}`;
     return [...segs.slice(0, i), ...rest].join('/');
   };
+  function archiveNow(vault, rel, expected) {
+    const to = moveNow(vault, rel, archiveTarget(vault, rel), expected);
+    const rec = readRecord(vault); rec.entries[to] = rel; writeRecord(vault, rec);
+    return to;
+  }
+  function restoreNow(vault, rel, expected) {
+    const to = moveNow(vault, rel, restoreTarget(vault, rel), expected);
+    const rec = readRecord(vault); if (rel in rec.entries) { delete rec.entries[rel]; writeRecord(vault, rec); }
+    return to;
+  }
   // One action on one note, checked against the sha256 the panel showed when it has one.
   function actNow(vault, tx, action, rel, expected) {
     const cur = tx.read(rel);
@@ -228,8 +253,8 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
       const r = tx.edit({ path: rel, expected_sha256: cur.sha256, content: setMeta(cur.content, patchOf) });
       return { path: rel, status: r.status };
     }
-    if (action === 'archive') { if (isArchived(rel)) return { path: rel, status: 'unchanged' }; return { path: moveNow(vault, rel, archiveTarget(vault, rel)), from: rel, status: 'archived' }; }
-    if (action === 'restore') return { path: moveNow(vault, rel, restoreTarget(rel)), from: rel, status: 'restored' };
+    if (action === 'archive') { if (isArchived(rel)) return { path: rel, status: 'unchanged' }; return { path: archiveNow(vault, rel, cur.sha256), from: rel, status: 'archived' }; }
+    if (action === 'restore') return { path: restoreNow(vault, rel, cur.sha256), from: rel, status: 'restored' };
     throw new Error(`Unknown action "${action}".`);
   }
   // Several notes, one lock: each note succeeds or fails on its own, and the result says which.
@@ -239,35 +264,54 @@ function create({ memory, trash, workspace = '', home = '', stateFile } = {}) {
     if (!list.length) return { done: [], failed: [] };
     return m.vault.transaction(tx => {
       const done = [], failed = [];
-      for (const rel of list) { try { done.push(actNow(m.vault, tx, action, rel, sha[rel])); } catch (e) { failed.push({ path: rel, error: String(e.message || e) }); } }
+      for (const rel of list) { try { done.push(actNow(m.vault, tx, action, rel, sha && sha[rel])); } catch (e) { failed.push({ path: rel, error: String(e.message || e) }); } }
       return { done, failed };
     });
   }
-  // The system trash, after the user confirmed it in the panel; never a permanent delete.
-  async function trashNotes({ paths = [] } = {}) {
-    const m = vaultOf(); const done = [], failed = [];
-    for (const rel of [...new Set([].concat(paths).map(String))]) {
-      try { const file = m.vault.guard(m.vault.notePath(rel)); if (!fs.existsSync(file)) throw new Error('not found'); await trash(file); m.vault.touched(file); done.push(rel); }
-      catch (e) { failed.push({ path: rel, error: String(e.message || e) }); }
-    }
-    return { done, failed };
+  // The system trash, after the user confirmed it in the panel; never a permanent delete. Each note goes only if
+  // it is still the version the panel showed (sha256 from the list or the open note), checked under the vault lock.
+  async function trashNotes({ paths = [], sha = {} } = {}) {
+    const m = vaultOf(), list = [...new Set([].concat(paths).map(String))];
+    return m.vault.locked(async () => {
+      const done = [], failed = [];
+      for (const rel of list) {
+        try {
+          const file = m.vault.guard(m.vault.notePath(rel));
+          if (!fs.existsSync(file)) throw new Error('It is not in the vault any more.');
+          const want = sha && sha[rel];
+          if (!want) throw new Error('Open or list the note first: nothing goes to the trash without the version you saw.');
+          if (sha256(fs.readFileSync(file)) !== want) throw new Error(`Conflict: "${rel}" changed on disk since the panel read it; it was not moved to the trash.`);
+          await trash(file); m.vault.touched(file); done.push(rel);
+        } catch (e) { failed.push({ path: rel, error: String(e.message || e) }); }
+      }
+      return { done, failed };
+    });
   }
-  // Merge: the second note's text is added to the first under its own heading, then the second goes to the archive.
+  // Merge: the second note goes to the archive first, then its text is added to the first note under its own
+  // heading. If adding fails, the second note comes back; if it was merged before (a retry), it is not added twice.
   async function merge({ keep, drop, keepSha, dropSha } = {}) {
-    const m = vaultOf();
-    if (!keep || !drop || keep === drop) throw new Error('Choose two different notes to merge.');
-    return m.vault.transaction(tx => {
+    const m = vaultOf(), vault = m.vault;
+    if (!keep || !drop) throw new Error('Choose two different notes to merge.');
+    return vault.transaction(tx => {
+      const ka = realOr(vault.notePath(keep)), kb = realOr(vault.notePath(drop));
+      if (!ka || !kb) throw new Error('One of the notes is not in the vault any more.');
+      let same = samePath(ka, kb, caseInsensitive(path.dirname(ka)));
+      try { const x = fs.statSync(ka, { bigint: true }), y = fs.statSync(kb, { bigint: true }); if (x.ino && x.ino === y.ino && x.dev === y.dev) same = true; } catch {}
+      if (same) throw new Error('These are the same note; choose two different notes to merge.');
       const a = tx.read(keep), b = tx.read(drop);
       if (!a.exists || !b.exists) throw new Error('One of the notes is not in the vault any more.');
       if ((keepSha && a.sha256 !== keepSha) || (dropSha && b.sha256 !== dropSha)) throw new Error('Conflict: a note changed on disk since the panel read it. Reload and try again.');
       const { meta, body } = parseNote(b.content);
       const title = String(meta.name || meta.title || (body.match(/^#\s+(.+)$/m) || [])[1] || path.posix.basename(drop, '.md')).trim();
-      const eol = a.content.includes('\r\n') ? '\r\n' : '\n';
+      const eol = a.content.includes('\r\n') ? '\r\n' : '\n', mark = `(merged from ${b.path})`;
       const text = body.replace(/^\s*#\s+.+\r?\n/, '').trim();
-      const next = `${a.content.replace(/\s*$/, '')}${eol}${eol}## ${title} (merged from ${drop})${eol}${eol}${text.replace(/\r?\n/g, eol)}${eol}`;
-      tx.edit({ path: keep, expected_sha256: a.sha256, content: next });
-      const archived = moveNow(m.vault, drop, archiveTarget(m.vault, drop));
-      return { status: 'merged', keep, archived };
+      const next = a.content.includes(mark) ? null : `${a.content.replace(/\s*$/, '')}${eol}${eol}## ${title} ${mark}${eol}${eol}${text.replace(/\r?\n/g, eol)}${eol}`;
+      const archived = archiveNow(vault, b.path, b.sha256); // fails before anything changed
+      if (next != null) {
+        try { tx.edit({ path: a.path, expected_sha256: a.sha256, content: next }); }
+        catch (e) { try { moveNow(vault, archived, b.path, b.sha256); const rec = readRecord(vault); delete rec.entries[archived]; writeRecord(vault, rec); } catch {} throw e; }
+      }
+      return { status: 'merged', keep: a.path, archived };
     });
   }
 

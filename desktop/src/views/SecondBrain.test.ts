@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Flags, StartFiles, STATUS, type StartFile } from "./SecondBrain";
-import { bounds, buildGraph, emptyFilter, filterNotes, groupColor, groupOf, kindsOf, layout, nodeAt, type BrainNote } from "../lib/brainGraph";
+import { bounds, buildGraph, emptyFilter, filterNotes, groupColor, groupOf, kindsOf, layout, nodeAt, resolveLink, type BrainNote } from "../lib/brainGraph";
+import { Markdown, WikiLinks } from "../components/Markdown";
 
 const note = (path: string, extra: Partial<BrainNote> = {}): BrainNote => ({
   path, title: path.split("/").pop()!.replace(/\.md$/, ""), kind: "", summary: "", project: (path.match(/^projeler\/([^/]+)\//) || [])[1] || "", folder: path.split("/")[0],
@@ -84,5 +85,28 @@ describe("second brain: components", () => {
   it("flags name pinned, lesson, private and archived notes, without colour-only meaning", () => {
     const html = renderToStaticMarkup(createElement(Flags, { n: { pinned: true, archived: true, hidden: true, visibility: "private", kind: "lesson", path: "x.md" } }));
     expect(html).toBe('<em class="mem-pin">Pinned</em><em class="mem-pin">Lesson</em><em class="mem-pin">Private</em><em class="mem-pin">Archived</em>');
+  });
+});
+
+describe("wikilinks in the note preview", () => {
+  const vault = [note("projeler/demo/Core.md"), note("projeler/demo/karar-a.md", { id: "k-a", title: "Karar A" }), note("knowledge/dersler/Önbellek.md"), note("projeler/oteki/Core.md")];
+  it("resolves a link the way the map does", () => {
+    expect(resolveLink(vault, "[[karar-a]]", "projeler/demo/Core.md")).toBe("projeler/demo/karar-a.md");
+    expect(resolveLink(vault, "karar-a|the first decision", "x.md")).toBe("projeler/demo/karar-a.md");
+    expect(resolveLink(vault, "k-a")).toBe("projeler/demo/karar-a.md");
+    expect(resolveLink(vault, "Karar A#Why")).toBe("projeler/demo/karar-a.md");
+    expect(resolveLink(vault, "onbellek")).toBe("knowledge/dersler/Önbellek.md");
+    expect(resolveLink(vault, "../oteki/Core", "projeler/demo/Core.md")).toBe("projeler/oteki/Core.md");
+    expect(resolveLink(vault, "Core")).toBeNull(); // two notes are called Core: no guess
+    expect(resolveLink(vault, "missing")).toBeNull();
+  });
+  it("renders links as buttons only where a provider opens them", () => {
+    const text = "See [[karar-a|the decision]] and [[Core]].";
+    const plain = renderToStaticMarkup(createElement(Markdown, { text }));
+    expect(plain).toContain("[[karar-a|the decision]]");
+    expect(plain).not.toContain("<button");
+    const linked = renderToStaticMarkup(createElement(WikiLinks.Provider, { value: () => {} }, createElement(Markdown, { text })));
+    expect(linked).toContain('<button type="button" class="md-wiki" title="karar-a">the decision</button>');
+    expect(linked).toContain('title="Core">Core</button>');
   });
 });
