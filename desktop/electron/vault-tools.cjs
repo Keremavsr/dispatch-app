@@ -125,7 +125,8 @@ async function observation(vault, a) {
   return vault.create(`gozlemler/${id}.md`, { meta: { kind: 'inference', observation: type, validity: 'current', approved_at: new Date().toISOString(), visibility: 'internal' }, body: `# ${text}\n\n${quote ? `> ${quote.replace(/\n/g, '\n> ')}\n` : ''}` });
 }
 
-// Triage (read-only): notes due for review, stale tasks and threads, companion files over their limits.
+// Triage (read-only): notes due for review, stale tasks and threads, companion files over their limits, and the
+// quick notes still waiting in the inbox (unticked "Gelen kutusu" lines in daily/, vault-capture.cjs).
 function triage(vault, a = {}, ctx = {}) {
   const staleDays = Math.max(1, Number(a.stale_days) || 14), today = stamp().day, cutoff = daysAgo(staleDays), notes = vault.notes();
   const review = notes.filter(n => dateIn(n.meta.review_at) && dateIn(n.meta.review_at) <= today).sort((x, y) => dateIn(x.meta.review_at).localeCompare(dateIn(y.meta.review_at))).slice(0, 20).map(n => ({ path: n.path, review_at: dateIn(n.meta.review_at) }));
@@ -140,7 +141,9 @@ function triage(vault, a = {}, ctx = {}) {
       if (!last || last < cutoff) threads.push({ path: `${dir}/Threads.md`, topic: topic.split('\n')[0].replace(/^###\s+/, ''), last: last || null });
     }
   }
-  return { staleDays, review, staleTasks: tasks, staleThreads: threads.slice(0, 20), oversize, note: 'Read-only. Dates come from the notes, never from file times.' };
+  const waiting = require('./vault-capture.cjs').pending(vault, { days: Math.max(1, Math.min(366, Number(a.inbox_days) || 30)), limit: 500 });
+  const inbox = waiting.slice(0, 20).map(x => ({ path: x.path, line: x.line, day: x.day, time: x.time, ...(x.project ? { project: x.project } : {}), text: x.text.length > 200 ? x.text.slice(0, 200) + '…' : x.text, id: x.id }));
+  return { staleDays, review, staleTasks: tasks, staleThreads: threads.slice(0, 20), oversize, inbox, inboxTotal: waiting.length, note: 'Read-only. Dates come from the notes, never from file times. Inbox items are quick notes to sort: move what matters into a note, then tick the line ("- [ ]" to "- [x]") with memory_note_edit.' };
 }
 // Audit (read-only): pairs of notes that say much the same thing (containment overlap of their word stems).
 function audit(vault, a = {}) {

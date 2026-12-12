@@ -160,8 +160,8 @@ if (memory.vault) {
       write: true, alwaysAsk: true, run: a => memory.apply('memory_observation', a),
     },
     memory_triage: {
-      description: 'Read-only report: notes due for review (review_at), stale tasks and threads, Last-Session or Threads files over their size limit.',
-      schema: obj({ stale_days: num('Days without a dated update that count as stale (default 14)', { minimum: 1 }) }),
+      description: 'Read-only report: notes due for review (review_at), stale tasks and threads, Last-Session or Threads files over their size limit, and quick notes still waiting in the inbox (unticked lines under "Gelen kutusu" in daily/).',
+      schema: obj({ stale_days: num('Days without a dated update that count as stale (default 14)', { minimum: 1 }), inbox_days: num('How many days back to look for unsorted quick notes (default 30)', { minimum: 1 }) }),
       run: a => vt.triage(memory.vault, a, ctx()),
     },
     memory_audit: {

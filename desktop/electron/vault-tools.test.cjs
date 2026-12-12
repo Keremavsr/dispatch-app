@@ -76,6 +76,17 @@ test('lessons, observations, triage, audit and compaction', () => withVault(asyn
   assert.deepEqual(tr.staleTasks.map(x => x.path), ['gorevler/eski.md']);
   assert.deepEqual(tr.staleThreads.map(x => x.topic), ['Durgun konu']);
   assert.deepEqual(tr.oversize.map(x => x.path), ['Ana/Threads.md']);
+  assert.deepEqual([tr.inbox, tr.inboxTotal], [[], 0]);
+  // quick notes: unticked lines are listed for sorting, ticked ones are not
+  const C = require('./vault-capture.cjs');
+  await C.capture(v, { text: 'Mac sertifikasını sor', project: 'demo', id: 'q1' });
+  await C.capture(v, { text: 'bitti bile', id: 'q2' });
+  const day = await C.capture(v, { text: 'x'.repeat(300), id: 'q3' });
+  await C.settle(v, { path: day.path, id: 'q2' });
+  const tr2 = T.triage(v, {}, ctx);
+  assert.equal(tr2.inboxTotal, 2);
+  assert.deepEqual(tr2.inbox.map(x => [x.id, x.project || '', x.text.length]), [['q1', 'demo', 21], ['q3', '', 201]]);
+  assert.equal(tr2.inbox[0].path, day.path);
   // audit: a migrated memory entity that repeats a brain file is listed, unrelated notes are not
   put(root, 'projeler/demo/Kararlar.md', '# Kararlar\n\nPaketleme için pnpm kullanılır, npm kilit dosyasını bozdu, CI pnpm ile test koşar ve sürüm etiketle çıkar.\n');
   put(root, 'projeler/demo/hafiza/build-system.md', '---\n{"name": "build-system", "kind": "decision"}\n---\n# build-system\n\n- Paketleme için pnpm kullanılır\n- npm kilit dosyasını bozdu\n- CI pnpm ile test koşar\n');
