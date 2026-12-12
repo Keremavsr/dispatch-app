@@ -78,10 +78,22 @@ function create({ globalDir, projectDir, log }) {
     delete_entities: (g, a) => g.deleteEntities(a.entityNames || []),
     delete_relations: (g, a) => g.deleteRelations(a.relations || []),
   };
-  const apply = (tool, args) => { if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`); return WRITES[tool](writable(args.scope), args); };
+  // Vault writes (vault-tools.cjs): notes, the session card, receipts, tasks, lessons, observations, compaction.
+  const session = process.env.DISPATCH_MEMORY_SESSION || require('node:crypto').randomBytes(4).toString('hex');
+  const VT = vault ? require('./vault-tools.cjs') : null, ctx = () => ({ project: vaultProject(), session });
+  const VAULT_WRITES = vault ? {
+    memory_note_create: a => VT.noteCreate(vault, a), memory_note_edit: a => VT.noteEdit(vault, a), memory_session_card: a => VT.sessionCard(vault, a, ctx()),
+    memory_receipt: a => VT.receipt(vault, a, ctx()), memory_task: a => VT.task(vault, a, ctx()), memory_learn: a => VT.learn(vault, a, ctx()),
+    memory_observation: a => VT.observation(vault, a), memory_compact: a => VT.compact(vault, { ...a, dry_run: false }, ctx()),
+  } : {};
+  const vaultWritable = () => { if (!settings().bossCanWrite) throw new Error('Memory is read-only: the user turned off "Boss can write" in Dispatch settings.'); };
+  const apply = (tool, args) => {
+    if (VAULT_WRITES[tool]) { vaultWritable(); return VAULT_WRITES[tool](args); }
+    if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`); return WRITES[tool](writable(args.scope), args);
+  };
   function propose({ tool, args, note, by = 'boss' }) {
-    if (!WRITES[tool]) throw new Error(`Unknown memory write ${tool}`);
-    writable(args.scope); // same checks as a direct write: scope on, boss may write
+    if (!WRITES[tool] && !VAULT_WRITES[tool]) throw new Error(`Unknown memory write ${tool}`);
+    if (VAULT_WRITES[tool]) { vaultWritable(); vault.checkSecrets(args); } else writable(args.scope); // same checks as a direct write: scope on, boss may write
     const { note: _n, ...clean } = args;
     const key = JSON.stringify([tool, clean]);
     return withCandidates(items => {
@@ -198,7 +210,7 @@ function create({ globalDir, projectDir, log }) {
     return (s.autoInject ? overview(undefined, { alreadyLoaded }).text : '') + `\nDispatch memory is on: one Markdown vault for every project (${vault.root}; this workspace is project "${vaultProject()}"${s.bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. memory_search searches the whole vault (scope project for this project only), memory_open reads notes by path with their sha256, memory_note_edit changes a note against that sha256. Rules for one project go in that project's Kurallar.md, tagged [kapsam: <project>] if they sit in ${vault.companionDir}/Kurallar.md. Record a lesson learned or a setup worth reusing with memory_learn: every other project sees it. At the end of meaningful work, update your Last-Session card with memory_session_card, then record the outcome with memory_receipt. Never write passwords, tokens or keys into memory.${s.askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
   }
 
-  return { vault, vaultProject, promptText, dirs, files, settingsFiles, candidatesFile, candidates, propose, resolve, apply, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
+  return { vault, vaultProject, session, vaultTools: VT, promptText, dirs, files, settingsFiles, candidatesFile, candidates, propose, resolve, apply, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
 }
 
 module.exports = { create, SCOPES, tokens };

@@ -191,11 +191,8 @@ function open({ root, stateDir, companionDir = 'Ana', secretFilter = true, store
     const title = (text.match(/^#\s+(.+)$/m) || [])[1] || path.posix.basename(rel, '.md');
     return { path: rel, title: String(meta.name || title).trim(), project: projectOf(rel, meta), kind: String(meta.kind || meta.type || ''), meta, updated: String(meta.updated_at || meta.updated || meta.modified || meta.created || '') };
   }
-  let lastSync = 0;
   // Stat signature per file; changed files are read again, missing ones dropped.
-  function sync({ force = false } = {}) {
-    if (!force && Date.now() - lastSync < 500) return { changed: 0 };
-    lastSync = Date.now();
+  function sync() {
     if (!fs.existsSync(root)) return { changed: 0, missing: true };
     const old = store.sigs(), now = new Set(), puts = [];
     for (const rel of walk(root)) {
@@ -261,7 +258,7 @@ function open({ root, stateDir, companionDir = 'Ana', secretFilter = true, store
     const file = abs(rel);
     return locked(() => {
       if (fs.existsSync(file)) throw new Error(`"${relOf(file)}" already exists. Read it with memory_open and change it with memory_note_edit.`);
-      atomicWrite(file, text); lastSync = 0;
+      atomicWrite(file, text);
       return { status: 'created', path: relOf(file), sha256: sha256(Buffer.from(text)) };
     });
   }
@@ -275,7 +272,7 @@ function open({ root, stateDir, companionDir = 'Ana', secretFilter = true, store
       if (old === null) {
         if (expected_sha256) throw new Error(`Conflict: "${relOf(file)}" does not exist any more.`);
         if (content == null) throw new Error('The note does not exist: give content to create it.');
-        atomicWrite(file, String(content)); lastSync = 0;
+        atomicWrite(file, String(content));
         return { status: 'created', path: relOf(file), sha256: sha256(Buffer.from(String(content))) };
       }
       if (expected_sha256 !== sha256(old)) throw new Error(`Conflict: "${relOf(file)}" changed since you read it. Read it again with memory_open and retry.`);
@@ -293,7 +290,7 @@ function open({ root, stateDir, companionDir = 'Ana', secretFilter = true, store
         }
       }
       if (text === old.toString('utf8')) return { status: 'unchanged', path: relOf(file), sha256: sha256(old) };
-      backup(file, old); atomicWrite(file, text); lastSync = 0;
+      backup(file, old); atomicWrite(file, text);
       return { status: 'written', path: relOf(file), sha256: sha256(Buffer.from(text)) };
     });
   }
@@ -302,12 +299,12 @@ function open({ root, stateDir, companionDir = 'Ana', secretFilter = true, store
     const file = abs(rel), day = new Date().toISOString().slice(0, 10);
     const dest = path.join(root, 'Arsiv', 'silinen', `${day}-${path.basename(file)}`);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.renameSync(file, fs.existsSync(dest) ? dest.replace(/\.md$/i, `-${crypto.randomBytes(3).toString('hex')}.md`) : dest); lastSync = 0;
+    fs.renameSync(file, fs.existsSync(dest) ? dest.replace(/\.md$/i, `-${crypto.randomBytes(3).toString('hex')}.md`) : dest);
   }
   const projects = () => { try { return fs.readdirSync(path.join(root, 'projeler'), { withFileTypes: true }).filter(e => e.isDirectory() || e.isSymbolicLink()).map(e => e.name).sort(); } catch { return []; } };
   const projectDir = name => `projeler/${String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').trim()}`;
 
-  const vault = { root, state, companionDir, store: store.kind, abs, relOf, sync, search, notes, read, create, edit, retire, projects, projectDir, checkSecrets, locked, touch: () => { lastSync = 0; }, close: () => store.close() };
+  const vault = { root, state, companionDir, store: store.kind, abs, relOf, sync, search, notes, read, create, edit, retire, projects, projectDir, checkSecrets, locked, touch: () => { }, close: () => store.close() };
   const graphs = new Map();
   vault.graph = dirRel => { if (!graphs.has(dirRel)) graphs.set(dirRel, new VaultGraph(vault, dirRel)); return graphs.get(dirRel); };
   return vault;

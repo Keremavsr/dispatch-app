@@ -51,10 +51,10 @@ for (const store of ['sqlite', 'memory']) test(`search (${store}): sections, lin
     assert.deepEqual(v.search('indeks', { kind: 'lesson' }).map(h => h.path), ['knowledge/yeni-plan.md']);
     // edits are picked up on the next search
     fs.writeFileSync(path.join(root, 'projeler', 'billsieve', 'Kararlar.md'), '# Kararlar\n\nPostgres seçildi.\n');
-    v.sync({ force: true });
+    v.sync({});
     assert.equal(v.search('kurulum').length, 0);
     fs.rmSync(path.join(root, 'knowledge', 'yeni-plan.md'));
-    v.sync({ force: true });
+    v.sync({});
     assert.ok(!v.search('indeks').some(h => h.path === 'knowledge/yeni-plan.md'), 'deleted note leaves the index');
     v.close();
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); fs.rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }

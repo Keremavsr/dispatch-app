@@ -31,10 +31,12 @@ const seen = new Set();
 const factKey = (scope, name, o) => `${scope}\u0000${name}\u0000${o}`;
 function unseenSearch(results, fresh) {
   return results.map(r => {
-    const fresh_ = fresh ? r.observations : r.observations.filter(o => !seen.has(factKey(r.scope, r.name, o)));
-    fresh_.forEach(o => seen.add(factKey(r.scope, r.name, o)));
-    const skipped = r.observations.length - fresh_.length;
-    return skipped ? { ...r, observations: fresh_, alreadyGiven: skipped } : r;
+    // vault results carry matching lines of a note section, entity results their matching facts
+    const field = r.lines ? 'lines' : 'observations', where = r.path || r.scope, name = r.lines ? r.heading : r.name;
+    const fresh_ = fresh ? r[field] : r[field].filter(o => !seen.has(factKey(where, name, o)));
+    fresh_.forEach(o => seen.add(factKey(where, name, o)));
+    const skipped = r[field].length - fresh_.length;
+    return skipped ? { ...r, [field]: fresh_, alreadyGiven: skipped } : r;
   });
 }
 function unseenOpen(out, fresh) {
@@ -99,8 +101,87 @@ const TOOLS = {
   },
 };
 
+// Vault mode: the same tool names read and write the Markdown vault, plus the vault-only tools.
+if (memory.vault) {
+  const num = (description, extra = {}) => ({ type: 'integer', description, ...extra });
+  const WHERE = str('project (default): this workspace\'s project folder. global: the main companion folder.', { enum: ['project', 'global'] });
+  const vt = memory.vaultTools, ctx = () => ({ project: memory.vaultProject(), session: memory.session });
+  Object.assign(TOOLS, {
+    memory_search: {
+      description: 'Search the vault (every project and the main notes) before planning. Returns note sections: path, heading and the matching lines with line numbers. Use memory_open with a path to read a note.',
+      schema: obj({ query: str('Keywords'), scope: str('all (default): the whole vault. project: this project only. global: notes outside projects. projects: other projects only.', { enum: ['all', 'project', 'global', 'projects'] }), project: str('Only this project (folder name under projeler/).'), kind: str('Only notes of this kind, e.g. lesson, pattern, decision, task.'), limit: { type: 'integer', minimum: 1, maximum: 25 }, fresh: FRESH }, ['query']),
+      run: async a => unseenSearch(await memory.search(a.query, { scope: a.scope, limit: a.limit, project: a.project, kind: a.kind }), a.fresh),
+    },
+    memory_open: {
+      description: 'Read notes by vault path (returns content and sha256, which memory_note_edit needs), or memory entities by name with their facts and relations.',
+      schema: obj({ names: strs('Vault paths such as projeler/x/Kurallar.md, or entity names'), scope: SCOPE_READ, fresh: FRESH }, ['names']),
+      run: async a => unseenOpen(await memory.open(a.names || [], a.scope), a.fresh),
+    },
+    memory_note_create: {
+      description: 'Create a new Markdown note in the vault. Never overwrites; for an existing note use memory_note_edit.',
+      schema: obj({ path: str('Vault-relative path ending in .md, e.g. projeler/<project>/Olgular.md or knowledge/kavramlar/<topic>.md'), content: str('The whole note text, or use meta + body'), meta: { type: 'object', description: 'Frontmatter fields, e.g. {"kind": "decision", "summary": "..."}' }, body: str('Markdown body when meta is given'), note: NOTE }, ['path']),
+      write: true, run: a => memory.apply('memory_note_create', a),
+    },
+    memory_note_edit: {
+      description: 'Change a note: read it with memory_open first and pass its sha256. Each edit replaces text that must occur exactly once; content replaces the whole note. Fails if the note changed meanwhile.',
+      schema: obj({ path: str('Vault-relative path'), expected_sha256: { type: ['string', 'null'], description: 'sha256 from memory_open; null only to create a missing note with content' }, edits: { type: 'array', items: obj({ old: str('Exact current text, unique in the note'), new: str('Replacement') }, ['old', 'new']) }, content: str('Whole new text instead of edits'), note: NOTE }, ['path', 'expected_sha256']),
+      write: true, run: a => memory.apply('memory_note_edit', a),
+    },
+    memory_session_card: {
+      description: 'Write or rewrite your card at the top of Last-Session.md (this project by default). One card per session; other cards stay untouched. Use **Karar:** and **Açık:** lines for decisions and open items.',
+      schema: obj({ label: str('Short topic label'), body: str('The card text, a few lines'), where: WHERE, note: NOTE }, ['label', 'body']),
+      write: true, run: a => memory.apply('memory_session_card', a),
+    },
+    memory_receipt: {
+      description: 'Record the outcome of a finished piece of work in today\'s daily note (daily/YYYY-MM-DD.md). Retrying with the same event_id and text does nothing.',
+      schema: obj({ summary: str('What was done and the result, plainly. Optionally a last line "Öğrenilen: <one sentence>".'), refs: strs('Vault notes this outcome relates to (paths)'), event_id: str('A stable id for this outcome, so a retry is not recorded twice'), project: str('Project name; default this project'), note: NOTE }, ['summary']),
+      write: true, run: a => memory.apply('memory_receipt', a),
+    },
+    memory_recap: {
+      description: 'What was done lately: recorded outcomes of the last days (newest first) and open tasks. Use it for "what did we do last week".',
+      schema: obj({ days: num('Days back including today (default 7)', { minimum: 1, maximum: 366 }), project: str('Only this project'), limit: num('Most outcomes (default 20)', { minimum: 1, maximum: 100 }) }),
+      run: a => vt.recap(memory.vault, a),
+    },
+    memory_task: {
+      description: 'Create a task (gorevler/<id>.md) or update one. An update names the revision it read and fails if the task changed since.',
+      schema: obj({ action: str('create or update', { enum: ['create', 'update'] }), title: str('Task title (create)'), status: str('inbox, active, waiting, blocked, done, cancelled', { enum: ['inbox', 'active', 'waiting', 'blocked', 'done', 'cancelled'] }), due_at: str('YYYY-MM-DD'), project: str('Project name'), body: str('Details (create)'), id: str('Task id (update)'), expected_revision: { type: 'integer', description: 'Revision you read (update)' }, changes: { type: 'object', description: 'Fields to change (update): title, status, due_at, project, owner, next_action, review_at' }, note: NOTE }, ['action']),
+      write: true, run: a => memory.apply('memory_task', a),
+    },
+    memory_learn: {
+      description: 'Save a lesson learned (kind lesson) or a setup worth reusing (kind pattern) to knowledge/. Every other project starts with a line about it.',
+      schema: obj({ title: str('Short title'), kind: str('lesson or pattern', { enum: ['lesson', 'pattern'] }), summary: str('One line (under 200 characters) other projects see at start'), body: str('The details: what, why, when it applies'), project: str('Project it came from; default this one'), note: NOTE }, ['title', 'summary']),
+      write: true, run: a => memory.apply('memory_learn', a),
+    },
+    memory_observation: {
+      description: 'Suggest an observation about the user (a tendency, a reaction or a correction) with their exact words. Always waits for the user to approve; never write such readings elsewhere.',
+      schema: obj({ type: str('tendency, reaction or correction', { enum: ['tendency', 'reaction', 'correction'] }), text: str('The observation in one sentence (under 300 characters)'), quote: str("The user's exact words it rests on"), note: NOTE }, ['text', 'quote']),
+      write: true, alwaysAsk: true, run: a => memory.apply('memory_observation', a),
+    },
+    memory_triage: {
+      description: 'Read-only report: notes due for review (review_at), stale tasks and threads, Last-Session or Threads files over their size limit.',
+      schema: obj({ stale_days: num('Days without a dated update that count as stale (default 14)', { minimum: 1 }) }),
+      run: a => vt.triage(memory.vault, a, ctx()),
+    },
+    memory_audit: {
+      description: 'Read-only report: pairs of notes that say much the same thing (near duplicates), for merging or retiring.',
+      schema: obj({ threshold: { type: 'number', description: 'Overlap from 0.3 to 1 (default 0.6)' }, limit: num('Most pairs (default 20)', { minimum: 1, maximum: 100 }) }),
+      run: a => vt.audit(memory.vault, a),
+    },
+    memory_compact: {
+      description: 'Move old Last-Session cards or closed Threads topics verbatim to the folder\'s Arsiv/ until the file fits its limit (3000 / 8000 characters). dry_run (default true) only shows the plan.',
+      schema: obj({ file: str('Last-Session or Threads', { enum: ['Last-Session', 'Threads'] }), where: WHERE, dry_run: { type: 'boolean', description: 'false applies the plan' }, note: NOTE }, ['file']),
+      write: a => a.dry_run === false, run: a => a.dry_run === false ? memory.apply('memory_compact', a) : vt.compact(memory.vault, a, ctx()),
+    },
+  });
+}
+
 function detail(name, a) {
   if (name === 'memory_search') return a.query;
+  if (name === 'memory_receipt' || name === 'memory_learn') return a.title || a.summary;
+  if (name === 'memory_task') return a.title || a.id;
+  if (name === 'memory_observation') return a.text;
+  if (name === 'memory_session_card') return a.label;
+  if (name.startsWith('memory_note_') || name === 'memory_compact') return a.path || a.file;
   if (name === 'memory_open') return (a.names || []).join(', ');
   if (name === 'create_entities') return (a.entities || []).map(e => e.name).join(', ');
   if (name === 'add_observations') return (a.observations || []).map(o => `${o.entityName}: ${(o.contents || []).join(' | ')}`).join('; ');
@@ -117,11 +198,12 @@ async function handle(m) {
   if (m.method === 'tools/list') return send({ id: m.id, result: { tools: Object.entries(TOOLS).map(([name, t]) => ({ name, description: t.description, inputSchema: t.schema })) } });
   if (m.method === 'tools/call') {
     const name = m.params?.name, a = m.params?.arguments || {}, tool = TOOLS[name];
-    const base = { by: AGENT, tool: name, scope: a.scope || (tool?.write ? 'project' : 'all'), detail: String(detail(name, a) || '').slice(0, 400) };
+    const writes = typeof tool?.write === 'function' ? tool.write(a) : !!tool?.write;
+    const base = { by: AGENT, tool: name, scope: a.scope || (writes ? 'project' : 'all'), detail: String(detail(name, a) || '').slice(0, 400) };
     try {
       if (!tool) throw new Error(`Unknown tool ${name}`);
       let result;
-      if (tool.write && memory.settings().askBeforeSave) {
+      if (writes && (memory.settings().askBeforeSave || tool.alwaysAsk)) {
         const c = await memory.propose({ tool: name, args: a, note: a.note || detail(name, a), by: AGENT });
         memory.record({ ...base, tool: 'proposed', detail: c.note.slice(0, 400), ok: true });
         const text = c.duplicate ? 'The same change is already waiting for the user; do not propose it again.' : 'Not saved yet: the user sees this as a suggestion and decides. Do not repeat it or tell them to approve; carry on with your task.';
