@@ -26,7 +26,7 @@ import (
 func usage() {
 	fmt.Println(`dispatch - agent orchestration terminal
 
-Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | kill | template | schedule | telegram | tool | outputs
+Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | kill | template | schedule | telegram | tool | outputs | beyin
 Run dispatch COMMAND --help for command flags.`)
 }
 func fatal(e error) {
@@ -69,6 +69,12 @@ func main() {
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
 		usage()
 		return
+	}
+	if len(args) > 0 && args[0] == "beyin" {
+		// before any state migration: hooks run this from any folder and must never fail a session
+		cwd, _ := os.Getwd()
+		st, err := os.Stdin.Stat()
+		os.Exit(beyinMain(args[1:], os.Stdin, err != nil || st.Mode()&os.ModeCharDevice != 0, os.Stdout, os.Stderr, os.Getenv, cwd, 4*time.Second))
 	}
 	project, e := os.Getwd()
 	fatal(e)

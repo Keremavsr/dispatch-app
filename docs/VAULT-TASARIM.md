@@ -19,7 +19,22 @@ Dispatch hafızasını tek bir Markdown kasasına bağlayan mod. Fikirler avenox
 | Gözlem (çıkarım) onay akışı, ders adayı | avenox'un 8 haneli kodu ve ayrı defteri yerine Dispatch'in mevcut onay penceresi (askBeforeSave) |
 | Türkçe katlama (ı→i, ş→s) ve basit ek kırpıcı, BM25 | `node:sqlite` FTS5 (Dispatch'te zaten kullanılıyor, yeni ikili bağımlılık yok) |
 
-Bilerek alınmayanlar: çoklu istemci kancaları ve köprü (Dispatch zaten boss istemini ve MCP'yi kendisi kuruyor), Jev, çoklu cihaz, web, yakala, güncelleyici, chat-trace, onay penceresi kodu, yazma kanıtı veritabanı (`writes.sqlite3`), niyet günlüğü (yerine yedek + atomik yeniden adlandırma), emojili numaralı klasör adları (Kerem'in düzeni Türkçe ve düz). Gerekçe: bunlar avenox'un kendi başına çalışan ürün olmasından doğan ihtiyaçlar; Dispatch'te aynı işi uygulamanın kendisi görüyor.
+0.1.26'da bilerek alınmayanlar 0.1.27'de yeniden incelendi. Karar:
+
+| Avenox parçası | 0.1.27 kararı | Neden |
+|---|---|---|
+| Çoklu cihaz | **Alındı, farklı biçimde** (`vault-sync.cjs`, bölüm 10.1) | Avenox'ta senkron kodu yok, yalnız git önerisi belgesi var (MULTI-MACHINE). Kerem'in Mac'i gelince kasa iki bilgisayarda aynı kalmalı; git senkronu yazıldı, avenox'un `.gitignore`/`merge=union` önerileri içine alındı. `devices` planlayıcısı (iCloud, Obsidian Sync kademeleri) alınmadı. |
+| Yakala (capture) | **Alındı, sade hali** (`vault-capture.cjs`, `dispatch beyin ekle`, bölüm 10.2) | Hızlı not gerçek bir ihtiyaç. Kısayol penceresi, tarayıcı sayfası ve video indirme, müzik tanıma alınmadı: indirme işini Grab aracı, sesli girişi Dispatch'in ses kısayolu görüyor. |
+| Çoklu istemci kancaları ve köprü | **Alındı: Claude Code ve Codex** (`vault-hooks.cjs`, bölüm 10.3) | Dispatch içinde gerek yok (boss istemi ve MCP var), ama Dispatch dışında açılan oturumlar kasayı görmüyordu. Kanca komutu Dispatch'in kendi CLI'ı. Antigravity, OpenCode, Pi, OpenBot alınmadı: Kerem'de agy başsız çalışıyor ve kancaya ihtiyaç duymuyor; aynı yapıyla sonra eklenebilir. |
+| chat-trace | **Alındı, farklı biçimde** (bölüm 10.3) | Avenox ajana özet yazdırmak için ipucu sayar. Burada model çağrılmaz: Stop / SessionEnd kancası oturumun transkriptinden istem sayısını, ilk istemi ve düzenlenen dosyaları çıkarır, `daily/` içine oturum başına bir blok yazar. İpucu sayacı ve eski oturumları geri aktarma (backfill) alınmadı. |
+| Jev (danışman) | Alınmadı | Kasanın üstünde zaten bir model var: boss. Jev'in OpenRouter yolu kasa içeriğini dış sağlayıcıya gönderir; bu yeni bir veri riski. |
+| Web (yerel web görünümü) | Alınmadı | Brain paneli (beyin-arayuz) ve Obsidian aynı işi görüyor; telefon için Dispatch Mobile var. Ayrı bir yerel HTTP sunucusu yeni bir saldırı yüzeyi olur. |
+| Güncelleyici | Alınmadı | Dispatch'in electron-updater'ı var. |
+| Onay penceresi kodu | Alınmadı | Dispatch'in öneri penceresi (askBeforeSave) aynı işi görüyor. |
+| Yazma kanıtı veritabanı (`writes.sqlite3`) | Alınmadı | Her yazma SHA kontrollü ve yedekli; senkron açıksa git geçmişi de her değişikliğin kaydı. |
+| Niyet günlüğü | Alınmadı | Atomik yazma (geçici dosya + yeniden adlandırma) ve yedek aynı korumayı veriyor. |
+| Paralel oturum işareti (`.presence/`) | Alınmadı | Kasaya her oturumda dosya yazar ve git'te gürültü yapar; Dispatch kendi ajanlarını zaten görüyor. |
+| Emojili numaralı klasör adları | Alınmadı | Kerem'in düzeni Türkçe ve düz. |
 
 ## 3. Kasa düzeni (`vaultPath`, Kerem için `C:\Users\kerem\Beyin`)
 ```
@@ -70,3 +85,46 @@ Testler yalnız geçici klasörde sahte veriyle. Kerem'in gerçek verisinde boss
 - Geri alma, göçten sonra yapılan değişiklikleri korur: taşınan klasör tüm yeni dosyalarıyla geri gider; göçün yazdığı ve sonradan düzenlenen not `Arsiv/geri-alma-<tarih>/` altına kopyalanır.
 
 Bilinen sınır: avenox'taki gibi kapsam bir güvenlik duvarı değil, kaza korumasıdır; kabuğu olan ajan kasa dosyasını doğrudan okuyabilir. Arama kelime tabanlıdır, anlam araması yoktur.
+
+## 10. 0.1.27 ekleri: senkron, hızlı not, kancalar
+Üçü de kasa modu kapalıyken boştadır: IPC "Vault mode is off" der, senkron çalışmaz, kuyruk bekler, kancalar sessiz çıkar. Ayarlar ve durum kasanın dışında, Dispatch klasöründe (`~/.dispatch`).
+
+### 10.1 Senkron (`vault-sync.cjs`, varsayılan kapalı)
+- Ayar `vault-sync.json`: `enabled` (false), `remote` (Kerem'in kendi deposu; içinde parola ya da token olan adres reddedilir), `branch` (main), `auto` (false), `intervalMinutes` (15, en az 5), `allowSecrets`. Son çalışmanın sonucu `vault-sync-status.json`.
+- Bir tur: yereldeki değişiklik commit edilir → `fetch` → `merge` → `push`. Dispatch git uzağını `dispatch` adıyla ekler, başka uzaklara dokunmaz. Kasada `.git` yoksa kurar; `core.autocrlf false` (Windows notu Mac'e bayt bayt gider).
+- Kasaya yazılan iki yönetilen blok (işaretlerin dışı kullanıcının): `.gitignore` (`.dispatch/`, Obsidian'ın çalışma alanı dosyaları, geçici dosyalar) ve `.gitattributes` (Last-Session, Journal, Kararlar ve `daily/*.md` için `merge=union`, yani iki bilgisayarın eklediği satırların ikisi de kalır; `Arsiv/` bayt bayt).
+- **Çakışma:** sessizce bir taraf seçilmez. Bu bilgisayarın sürümü yerinde kalır, öteki sürüm yanına `<ad>.cakisma-YYYYMMDD-HHMMSS.md` olarak yazılır ve ikisi birlikte gönderilir. Birinde silinip ötekinde değişen dosyada değişen içerik kalır. Kopya silinene kadar durumda listelenir.
+- **Gizli bilgi süzgeci:** commit'ten önce eklenen her satır, push'tan önce gidecek her commit (birleştirme commit'leri hariç, onların içeriği ebeveynlerinde) `findSecret` ile taranır. Eşleşme varsa hiçbir şey commit edilmez ya da gönderilmez; durumda dosya, satır ve tür görünür, değer görünmez. Kullanıcı satırı inceleyip gizli olmadığını söylerse o satırın özeti (`allowSecrets`) geçer. Kerem'in kasasında ilk çalıştırmada bir satır böyle duracak: `projeler/Kerem Avşar/Kararlar.md` satır 16 (`token:` kalıbı).
+- **Klasör bağlantıları senkrona girmez.** Windows'ta git junction'ın içine girer; `projeler/Kerem CV` gibi kendi deposu olan klasör kasa deposuna kopyalanırdı. Kasadaki her bağlantı `.git/info/exclude` içine yazılır ve durumda `excluded` olarak görünür. O projeler kendi depolarıyla eşitlenir; Mac'te o depolar ayrıca klonlanıp göç aracıyla bağlanır.
+- Bir turda aynı anda bir çalışma; commit ve birleştirme kasanın yazma kilidi altında (Dispatch'in başka yazımları bekler), ağ adımları kilidin dışında. Push reddedilirse (öteki bilgisayar arada gönderdiyse) en çok üç kez çek-birleştir-gönder.
+- Mac kurulumu: Mac'te kasa klasörü boş açılır, aynı uzak adres girilir, ilk tur her şeyi çeker. İki ayrı kasa da birleşebilir (`--allow-unrelated-histories`); aynı adlı dosyalar çakışma kopyasıyla kalır.
+
+### 10.2 Hızlı not (`vault-capture.cjs`, `dispatch beyin ekle`)
+- Not, o günün `daily/YYYY-MM-DD.md` dosyasındaki `## Gelen kutusu` bölümüne işaretsiz görev satırı olur: `- [ ] 14:03 · <proje> · <metin> <!-- yakala:<id> -->`. Obsidian'da kutucuk işaretlenince ayıklanmış sayılır. Gizli bilgi süzgeci yazmadan önce çalışır.
+- CLI: `dispatch beyin ekle "<not>" [--proje <ad>] [--file <yol>|-] [--no-wait]`. Proje verilmezse bulunduğu klasörün `memory-project.json`'undaki `vaultProject`. CLI kasaya kendisi yazmaz: isteği `~/.dispatch/vault-inbox/<id>.json` olarak bırakır, uygulama kasanın kilidi ve süzgeciyle yazar, CLI cevabı 4 saniye bekler. Uygulama kapalıysa not kuyrukta kalır, açılınca yazılır. Reddedilen istek (gizli bilgi, boş metin) `vault-inbox/rejected/` altına sebebiyle gider, metindeki gizli değer maskelenir.
+
+### 10.3 Kancalar ve oturum izi (`vault-hooks.cjs`, `dispatch beyin hook`)
+- Kullanıcı açar (varsayılan kapalı). Claude Code: `~/.claude/settings.json` (ya da `$CLAUDE_CONFIG_DIR`) içine SessionStart, Stop, SessionEnd; Codex: `~/.codex/hooks.json` (ya da `$CODEX_HOME`) içine SessionStart, Stop. Komut: `"<Dispatch>/resources/bin/dispatch" beyin hook <olay> --client <istemci>`.
+- Yazmadan önce dosyanın kopyası yanına alınır (`settings.json.dispatch-yedek-<zaman>`); kullanıcının öteki ayarları ve kancaları korunur; bozuk JSON'a dokunulmaz; ikinci kurulum kopya eklemez; kaldırma yalnız Dispatch'in satırlarını siler ve dosyayı kurulumdan önceki hâline döndürür. Codex'te kancaların çalışması için `config.toml`'da `[features] hooks = true` gerekir; Dispatch o dosyayı yalnız okur ve eksikse durumda söyler.
+- SessionStart: kasa yolu, okunacak notların yolları (Ana ve klasörün projesi: Core, Kurallar, Last-Session, Threads) ve hızlı not komutu. Not içeriği değil, yalnız yollar.
+- Stop / SessionEnd: oturumun izi kuyruğa girer (oturum başına tek istek, her olayda yenilenir); uygulama transkriptten istem sayısını, ilk istemi (160 karakter, maskelenmiş) ve düzenlenen dosyaları çıkarıp oturumun başladığı günün `daily/` dosyasına oturum başına bir blok yazar (`<!-- oturum:<istemci>:<özet> -->`); sonraki olay aynı bloğu yeniden yazar. Model çağrılmaz.
+- Sessiz kalınan durumlar: Dispatch'in kendi başlattığı ajanlar (`DISPATCH_AGENT`), Claude'un SDK / `-p` çalışmaları (`CLAUDE_CODE_ENTRYPOINT=sdk-*`), Codex `exec` oturumları, hiç istem yazılmamış oturum, kasa modu kapalı. Kanca hiçbir durumda oturumu bozmaz (her hata sessizce 0 ile çıkar).
+- ⚠ Codex'in SessionStart çıktısını Claude ile aynı `hookSpecificOutput.additionalContext` biçiminde okuduğu avenox'un belgesine dayanıyor; canlı Codex oturumunda denenmedi.
+
+### 10.4 IPC (arayüz için, `vault-ext.cjs`; preload'da `window.dispatch.vaultExt`)
+| Kanal | Preload | Döner |
+|---|---|---|
+| `vault-sync:status` | `syncStatus()` | `{ enabled, remote, branch, auto, intervalMinutes, vault, repo, running, last: { ok, state, message, committed, pulled, pushed, conflicts, secretHits, excluded, at } }` |
+| `vault-sync:settings` | `syncSettings(patch)` | durum |
+| `vault-sync:run` | `syncRun()` | turun sonucu (`state`: ok, off, secret, error) |
+| `vault-sync:allow` | `syncAllow(hashes)` | durum; `secretHits[].hash` |
+| `vault-capture:add` | `captureAdd({ text, project? })` | `{ status, path, id, day }`; proje verilmezse sekmenin kasa projesi |
+| `vault-capture:list` | `captureList({ days?, project? })` | işaretsiz notlar `[{ path, line, day, time, project, text, id }]` |
+| `vault-capture:done` | `captureDone({ path, id, done? })` | notu işaretler ya da işareti kaldırır |
+| `vault-capture:inbox` | `captureInbox()` | `{ waiting, rejected: [{ file, kind, text, project, error, at }] }` |
+| `vault-capture:dismiss` | `captureDismiss(file)` | reddedilen isteği siler |
+| `vault-hooks:status` | `hooksStatus()` | `{ claude: { file, installed, events }, codex: { file, installed, events, hooksFeature, config } }` |
+| `vault-hooks:install` | `hooksInstall(clients?)` | `{ claude?: { file, changed, backup }, codex?: …, status }` |
+| `vault-hooks:uninstall` | `hooksUninstall(clients?)` | aynı |
+
+Olay: `vault-ext` (`{ sync }` bir senkron turundan sonra, `{ capture }` kuyruk bir şey yazınca). Mobil sınıflaması `electron/mobile/coverage.json`'da (hızlı not ve senkron durumu `todo`).

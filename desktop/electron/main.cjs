@@ -403,6 +403,12 @@ ipcMain.handle('custom-tools:choose-file', async () => {
 });
 ipcMain.handle('custom-tools:choose-folder', async () => { const r = await dialog.showOpenDialog(win, { title: 'Folder to run it in', properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0] || null; });
 
+// ── Vault extras (vault mode only): git sync between computers, quick capture and the CLI/hook inbox, Claude Code / Codex hooks ──
+const vaultExt = require('./vault-ext.cjs').create({ globalDir, workspaceFor: e => { try { return tabFor(e)?.engine.workspace() || null; } catch { return null; } }, bin: () => { const f = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..', 'resources'), 'bin', process.platform === 'win32' ? 'dispatch.exe' : 'dispatch'); return fs.existsSync(f) ? f : null; }, notify: broadcast });
+vaultExt.register(ipc);
+app.whenReady().then(() => setTimeout(() => vaultExt.start(), 2500));
+app.on('before-quit', () => vaultExt.stop());
+
 // ── Updates ──
 const updater = require('./updater.cjs').create({ notify: broadcast, onBeforeInstall: () => { quitting = true; } });
 ipcMain.handle('update:status', () => updater.status());
