@@ -38,6 +38,9 @@ function world({ base = '', homeName = 'home', vaultName = 'Beyin' } = {}) {
   put(repo, 'beyin/Core.md', '# Voxpeal\n\nDepodaki beyin.\n');
   fs.mkdirSync(chat, { recursive: true });
   put(gdir, 'workspaces.json', JSON.stringify([sosyal, repo, chat, path.join(top, 'yok')]));
+  // a made-up Claude Code config: Sosyal known under its lower-case drive key with fields of its own, voxpeal not known yet
+  const lowKey = slash(sosyal).replace(/^[A-Z]:/, d => d.toLowerCase());
+  put(home, '.claude.json', JSON.stringify({ numStartups: 3, projects: { [lowKey]: { allowedTools: [], hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: false }, 'Z:/baska/proje': { hasClaudeMdExternalIncludesApproved: false } } }, null, 2));
   if (hasGit) { spawnSync('git', ['init', '-q', repo]); spawnSync('git', ['-C', repo, 'add', 'beyin']); }
   else fs.mkdirSync(path.join(repo, '.git'));
   return { root, top, home, gdir, vault, sosyal, repo, chat };
@@ -367,4 +370,74 @@ test('a second run for one more workspace leaves notes of the first run as they 
     assert.deepEqual(fs.readdirSync(path.join(w.vault, 'Ana', 'hafiza')), ['user.md']);
     assert.ok(isLink(path.join(extra, 'beyin')));
   } finally { rm(w.root); }
+});
+
+// 12 Dec 2026, real install: beyin/ became a junction into the vault and Claude Code silently skipped the
+// @beyin/ imports, since ~/.claude.json had not approved imports from outside the project.
+const APPROVE = { hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true };
+const upKey = p => slash(p).replace(/^[a-z]:/, d => d.toUpperCase()), lowKey = p => slash(p).replace(/^[A-Z]:/, d => d.toLowerCase());
+test('Claude Code approval: set for every linked project, other fields and projects kept, undone exactly', () => {
+  const w = world(), cfg = path.join(w.home, '.claude.json');
+  try {
+    const p = planOf(w), st = p.steps.find(s => s.type === 'claude-approval');
+    assert.ok(st, 'the approval is a step of the plan');
+    assert.match(M.describe(p), /Claude Code: CLAUDE\.md imports from outside the project approved in ~\/\.claude\.json for Sosyal, voxpeal/);
+    assert.deepEqual(st.workspaces, [w.sosyal, w.repo], 'only projects whose beyin/ is linked, never the chat folder');
+    const r = M.apply(p, { backupDir: path.join(w.root, 'yedek') });
+    const after = JSON.parse(read(cfg));
+    assert.equal(after.numStartups, 3);
+    assert.deepEqual(after.projects['Z:/baska/proje'], { hasClaudeMdExternalIncludesApproved: false }, 'another project is not touched');
+    const sosyalKeys = Object.keys(after.projects).filter(k => k.toLowerCase() === slash(w.sosyal).toLowerCase());
+    assert.deepEqual(sosyalKeys, [lowKey(w.sosyal)], 'the existing entry is updated, no second one added');
+    assert.deepEqual(after.projects[lowKey(w.sosyal)], { allowedTools: [], hasTrustDialogAccepted: true, ...APPROVE });
+    assert.deepEqual(after.projects[upKey(w.repo)], APPROVE, 'a missing entry is added under the upper-case drive key');
+    assert.ok(!fs.readdirSync(w.home).some(f => f.endsWith('.tmp')), 'no temporary file left');
+    // Claude Code writes on after the migration: a field of its own in the added entry, another project
+    after.projects[lowKey(w.sosyal)].lastCost = 1; after.projects['Y:/yeni'] = { x: 1 };
+    fs.writeFileSync(cfg, JSON.stringify(after, null, 2));
+    const back = M.rollback(r.journal);
+    assert.equal(back.ok, true, back.problems.join('\n'));
+    const undone = JSON.parse(read(cfg));
+    assert.deepEqual(undone.projects[lowKey(w.sosyal)], { allowedTools: [], hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: false, lastCost: 1 }, 'old values back, an absent field removed, later fields kept');
+    assert.equal(undone.projects[upKey(w.repo)], undefined, 'the added entry is removed');
+    assert.deepEqual(undone.projects['Y:/yeni'], { x: 1 });
+  } finally { rm(w.root); }
+});
+
+test('Claude Code approval: both drive-letter forms updated; already approved means no step', { skip: process.platform !== 'win32' && 'drive letters are Windows only' }, () => {
+  const w = world(), cfg = path.join(w.home, '.claude.json');
+  try {
+    fs.writeFileSync(cfg, JSON.stringify({ projects: { [upKey(w.sosyal)]: { a: 1 }, [lowKey(w.sosyal)]: { b: 2, hasClaudeMdExternalIncludesWarningShown: false }, [upKey(w.repo)]: { ...APPROVE } } }, null, 2) + '\n');
+    const before = read(cfg);
+    const p = planOf(w), r = M.apply(p, { backupDir: path.join(w.root, 'yedek') });
+    const after = JSON.parse(read(cfg));
+    assert.deepEqual(after.projects[upKey(w.sosyal)], { a: 1, ...APPROVE });
+    assert.deepEqual(after.projects[lowKey(w.sosyal)], { b: 2, ...APPROVE });
+    assert.deepEqual(after.projects[upKey(w.repo)], APPROVE);
+    assert.equal(Object.keys(after.projects).length, 3);
+    assert.deepEqual(JSON.parse(read(r.journal)).steps.find(s => s.type === 'claude-approval').changes.map(c => c.key), [upKey(w.sosyal), lowKey(w.sosyal)], 'an approved project is not in the journal');
+    assert.equal(M.rollback(r.journal).ok, true);
+    assert.equal(read(cfg), before, 'byte for byte, final newline included');
+    fs.writeFileSync(cfg, JSON.stringify({ projects: { [upKey(w.sosyal)]: APPROVE, [upKey(w.repo)]: APPROVE } }));
+    assert.ok(!planOf(w).steps.some(s => s.type === 'claude-approval'), 'nothing to approve, no step');
+  } finally { rm(w.root); }
+});
+
+test('Claude Code approval: a missing or broken ~/.claude.json is left alone, with a warning', () => {
+  for (const kind of ['missing', 'broken', 'broken at apply']) {
+    const w = world(), cfg = path.join(w.home, '.claude.json');
+    try {
+      if (kind === 'missing') fs.rmSync(cfg); else if (kind === 'broken') fs.writeFileSync(cfg, '{ "projects": { yarım');
+      const p = planOf(w);
+      if (kind !== 'broken at apply') {
+        assert.ok(!p.steps.some(s => s.type === 'claude-approval'), kind);
+        assert.match(p.warnings.join('\n'), kind === 'missing' ? /\.claude\.json: it does not exist, so it is left as it is/ : /\.claude\.json: it is not valid JSON, so it is left as it is/);
+      } else fs.writeFileSync(cfg, '{ "projects": { yarım'); // broken between plan and apply
+      const r = M.apply(p, { backupDir: path.join(w.root, 'yedek') });
+      if (kind === 'missing') assert.equal(fs.existsSync(cfg), false, 'no file is created');
+      else assert.equal(read(cfg), '{ "projects": { yarım', `${kind}: not touched`);
+      if (kind === 'broken at apply') assert.match(r.warnings.join('\n'), /not valid JSON; left as it is/);
+      assert.equal(M.rollback(r.journal).ok, true, kind);
+    } finally { rm(w.root); }
+  }
 });

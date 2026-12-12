@@ -5,7 +5,8 @@
 //
 // Journal. Every change apply makes is one step in a journal (journal.json in the backup folder): the step,
 // with the state before and the state it will leave, is written to disk (atomically, flushed) first, and only
-// then carried out. There are four kinds: write a file, make a folder, make a folder link, move a folder.
+// then carried out. There are five kinds: write a file, make a folder, make a folder link, move a folder, and
+// set Claude Code's two approval fields of some projects in ~/.claude.json (their old values recorded).
 // Rollback plays the journal backwards and decides each step from what is on disk now, not from how far apply
 // got, so a run cut off at any point (even inside a step) rolls back the same way:
 //   file:   now as the step left it -> put back what was there before (from the checked backup)
@@ -26,6 +27,8 @@
 // (all of them; memory_audit lists repeats; one whose note would hold a secret stays only in the old file).
 // ~/.claude/beyin moves to Ana/ with a junction; ~/.dispatch/memory/global.jsonl entities go to Ana/hafiza/.
 // A workspace whose target is occupied stays unmapped unless --bind-existing. Old JSONL files stay.
+// Every workspace whose beyin/ now resolves into the vault gets Claude Code's approval for CLAUDE.md imports from
+// outside the project (~/.claude.json, projects[<path>]); a missing or broken ~/.claude.json is left alone, with a warning.
 // CLI: node vault-migrate.cjs --vault <dir> [--workspace <dir>]... [--bind-existing] [--apply [--backup <dir>] | --rollback <journal.json>] [--json]
 const fs = require('node:fs');
 const os = require('node:os');
@@ -61,6 +64,40 @@ function gitTracks(ws, rel) {
   if (r.error) return exists(path.join(ws, '.git')); // no git: a repo is assumed to track it, so nothing moves
   return r.status === 0 && r.stdout.trim().length > 0;
 }
+// Claude Code loads a CLAUDE.md @import that resolves outside the project (beyin/ as a junction into the vault)
+// only when ~/.claude.json approves it for that project; otherwise it skips the import without a word. The keys
+// are project paths with forward slashes, the drive letter in either case.
+const CLAUDE_FIELDS = ['hasClaudeMdExternalIncludesApproved', 'hasClaudeMdExternalIncludesWarningShown'];
+const claudeKeys = ws => { const s = slash(path.resolve(ws)); return /^[a-zA-Z]:/.test(s) ? [s[0].toUpperCase() + s.slice(1), s[0].toLowerCase() + s.slice(1)] : [s]; };
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+function readClaude(file) {
+  let text; try { text = fs.readFileSync(file, 'utf8'); } catch { return { ok: false, why: 'it does not exist' }; }
+  let data; try { data = JSON.parse(text); } catch { return { ok: false, why: 'it is not valid JSON' }; }
+  if (!isObj(data)) return { ok: false, why: 'it is not a JSON object' };
+  return { ok: true, data, indent: /^\{\r?\n([ \t]+)"/.exec(text)?.[1] ?? (text.trim() === '{}' ? 2 : ''), eol: text.includes('\r\n') ? '\r\n' : '\n', end: /\r?\n$/.test(text) };
+}
+// written the way it was found (indent, line ends, final newline), through a temporary file and a rename
+function writeClaude(file, cur, tmp) {
+  let text = JSON.stringify(cur.data, null, cur.indent); if (cur.eol === '\r\n') text = text.replace(/\n/g, '\r\n'); if (cur.end) text += cur.eol;
+  const fd = fs.openSync(tmp, 'w'); try { fs.writeSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, file);
+}
+// Per project key that needs a change: whether the entry existed and the two fields as they were (absent ones left out).
+function approvalChanges(data, workspaces) {
+  const projects = isObj(data.projects) ? data.projects : {}, out = [], seen = new Set();
+  for (const ws of workspaces) {
+    const keys = claudeKeys(ws), found = keys.filter(k => isObj(projects[k]));
+    if (!found.length && projects[keys[0]] !== undefined) continue; // an entry that is not an object: not ours to replace
+    for (const key of found.length ? found : [keys[0]]) {
+      if (seen.has(key)) continue; seen.add(key);
+      const e = projects[key];
+      if (e && CLAUDE_FIELDS.every(f => e[f] === true)) continue;
+      out.push({ key, existed: !!e, before: Object.fromEntries(CLAUDE_FIELDS.filter(f => e && f in e).map(f => [f, e[f]])) });
+    }
+  }
+  return out;
+}
+
 // Entities of a JSONL memory file, each with the note it becomes (relations included).
 function notesOf(file) {
   let data = ''; try { data = fs.readFileSync(file, 'utf8'); } catch { return []; }
@@ -114,6 +151,14 @@ function plan({ vault, home = os.homedir(), globalDir = path.join(home, '.dispat
       if (readJson(path.join(ws, '.dispatch', 'memory-project.json'))?.instructionBlock) steps.push({ type: 'instructions', workspace: ws, project: name, why: `${name}: the vault block in CLAUDE.md and AGENTS.md points at projeler/${name}` });
     }
     projects.push(p);
+  }
+  // beyin/ now resolves into the vault (a junction, or the vault's link to a repo): Claude Code has to approve
+  // imports from outside the project, or the project brain stops loading
+  const linked = projects.filter(x => x.mode === 'move' || x.mode === 'repo').map(x => x.workspace);
+  if (linked.length) {
+    const file = path.join(home, '.claude.json'), cur = readClaude(file);
+    if (!cur.ok) warnings.push(`${file}: ${cur.why}, so it is left as it is. In Claude Code, approve the external @imports of CLAUDE.md once in ${linked.map(w => path.basename(w)).join(', ')}, or the project brain is not loaded.`);
+    else if (approvalChanges(cur.data, linked).length) steps.push({ type: 'claude-approval', file, workspaces: linked, why: `Claude Code: CLAUDE.md imports from outside the project approved in ~/.claude.json for ${linked.map(w => path.basename(w)).join(', ')}` });
   }
   const ana = path.join(vault, companionDir), claudeBeyin = path.join(home, '.claude', 'beyin');
   if (exists(claudeBeyin) && !isLink(claudeBeyin)) {
@@ -221,6 +266,19 @@ function apply(p, { backupDir, noLinks = false, forceCopy = false, afterStep } =
       } else if (s.type === 'instructions') {
         const text = VI.block({ root: p.vault, project: s.project, companionDir: p.companionDir });
         for (const f of VI.FILES) { const file = path.join(s.workspace, f); let cur = null; try { cur = fs.readFileSync(file, 'utf8'); } catch {} const next = VI.withBlock(cur, text); if (next !== cur) write(file, next); }
+      } else if (s.type === 'claude-approval') {
+        // only the two fields of the listed projects change; the journal keeps their values from before, not a
+        // copy of the file (Claude Code writes to it all the time, and it can hold MCP keys)
+        const cur = readClaude(s.file);
+        if (!cur.ok) { (j.warnings = j.warnings || []).push(`${s.file}: ${cur.why}; left as it is, approve the external CLAUDE.md imports in Claude Code.`); continue; }
+        const changes = approvalChanges(cur.data, s.workspaces);
+        if (!changes.length) continue;
+        step({ type: 'claude-approval', path: s.file, projectsExisted: isObj(cur.data.projects), changes }, st => {
+          const now = readClaude(st.path); if (!now.ok) throw new Error(`${st.path}: ${now.why}; it was not changed.`);
+          if (!isObj(now.data.projects)) now.data.projects = {};
+          for (const c of st.changes) { const e = isObj(now.data.projects[c.key]) ? now.data.projects[c.key] : (now.data.projects[c.key] = {}); for (const f of CLAUDE_FIELDS) e[f] = true; }
+          writeClaude(st.path, now, `${st.path}.${j.id}.tmp`);
+        });
       } else if (s.type === 'setting') {
         mkdirs(path.dirname(s.file));
         // the app finds the undo record through vaultLastManifest, so that write is a journal step too
@@ -229,7 +287,7 @@ function apply(p, { backupDir, noLinks = false, forceCopy = false, afterStep } =
     }
   } catch (e) { j.failed = String(e.message || e); save(); e.message = `${e.message} (journal: ${journalFile}; roll back with it)`; throw e; }
   j.done = true; save();
-  return { manifest: journalFile, journal: journalFile, steps: j.steps.length };
+  return { manifest: journalFile, journal: journalFile, steps: j.steps.length, warnings: j.warnings || [] };
 }
 
 // ── Rollback ─────────────────────────────────────────────────────────────
@@ -268,6 +326,25 @@ function rollback(journalFile) {
       if (!s.before.exists) { fs.rmSync(s.path); report.restored.push(s.path); return 'done'; }
       if (!fromBackup(s.before.backup, s.path, s.before.sha)) return 'open';
       report.restored.push(s.path); return 'done';
+    },
+    // the two fields go back to their recorded values (absent ones removed); an entry the migration added is
+    // removed, unless Claude Code has since written its own fields into it, then only the two fields go
+    'claude-approval'(s) {
+      const tmp = `${s.path}.${j.id}.tmp`; if (exists(tmp)) fs.rmSync(tmp);
+      const cur = readClaude(s.path);
+      if (!cur.ok) { report.problems.push(`${s.path}: ${cur.why}, so the Claude Code approvals were not put back. Repair it and undo again.`); return 'open'; }
+      const projects = isObj(cur.data.projects) ? cur.data.projects : null; let changed = false;
+      for (const c of s.changes) {
+        const e = projects && projects[c.key]; if (!isObj(e)) continue;
+        if (!c.existed && Object.keys(e).every(f => CLAUDE_FIELDS.includes(f))) { delete projects[c.key]; changed = true; continue; }
+        for (const f of CLAUDE_FIELDS) {
+          if (f in c.before) { if (e[f] !== c.before[f]) { e[f] = c.before[f]; changed = true; } }
+          else if (f in e) { delete e[f]; changed = true; }
+        }
+      }
+      if (!s.projectsExisted && projects && !Object.keys(projects).length) { delete cur.data.projects; changed = true; }
+      if (changed) { writeClaude(s.path, cur, tmp); report.restored.push(s.path); }
+      return 'done';
     },
     mkdir(s) { try { if (isDir(s.path) && !isLink(s.path) && !fs.readdirSync(s.path).length) fs.rmdirSync(s.path); } catch {} return 'done'; },
     link(s) {
