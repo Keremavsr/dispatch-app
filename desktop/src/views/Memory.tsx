@@ -115,6 +115,10 @@ function VaultSettings({ data, set, load, setError }: { data: Snapshot; set: (pa
         <div><b>Refuse secrets</b><p>A note, outcome or task that looks like a password, token or key is not written.</p></div>
         <input type="checkbox" aria-label="Refuse secrets" checked={s.secretFilter !== false} onChange={e => void set({ secretFilter: e.target.checked })} />
       </label>
+      <label className="setting-row">
+        <div><b>Point CLAUDE.md and AGENTS.md at the vault</b><p>Adds a marked block with the vault paths to this workspace's files, for sessions outside Dispatch. Your own lines stay as they are.</p></div>
+        <input type="checkbox" aria-label="Point CLAUDE.md and AGENTS.md at the vault" checked={!!s.instructionBlock} disabled={!data.vault} onChange={e => void set({ instructionBlock: e.target.checked })} />
+      </label>
       <div className="setting-row">
         <div><b>Move existing memory in</b><p>Brain folders, Claude's global brain and Dispatch memory of your recent workspaces. See the plan first; nothing changes until you press Move.</p></div>
         <span className="mem-actions-inline">

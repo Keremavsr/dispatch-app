@@ -1716,13 +1716,16 @@ const memScope = s => { if (!memoryLib.SCOPES.includes(s)) throw new Error('Unkn
 ipcMain.handle('memory:get', () => memorySnapshot());
 ipcMain.handle('memory:candidates', () => memoryStore().candidates());
 ipcMain.handle('memory:resolve', (_e, id, approve) => memoryStore().resolve(String(id), !!approve));
-ipcMain.handle('memory:settings', (_e, patch) => { const out = memoryStore().saveSettings(patch || {}); if (patch && ('vaultEnabled' in patch || 'vaultPath' in patch)) watchMemory(); return out; });
+// The CLAUDE.md / AGENTS.md block (vault-instructions.cjs) follows the vault and instructionBlock settings.
+const vaultInstructions = require('./vault-instructions.cjs');
+const syncInstructions = () => { try { vaultInstructions.sync(workspace, memoryStore()); } catch {} };
+ipcMain.handle('memory:settings', (_e, patch) => { const out = memoryStore().saveSettings(patch || {}); if (patch && ('vaultEnabled' in patch || 'vaultPath' in patch)) watchMemory(); if (patch && ['instructionBlock', 'vaultEnabled', 'vaultPath', 'vaultProject'].some(k => k in patch)) syncInstructions(); return out; });
 // Vault migration (vault-migrate.cjs): plan shows what would happen; apply backs up, moves and turns vault mode on.
 const vaultMigrate = require('./vault-migrate.cjs');
 const vaultPlan = vaultPath => vaultMigrate.plan({ vault: String(vaultPath || '').trim(), globalDir: globalDir(), home: process.env.DISPATCH_TEST_HOME || os.homedir(), workspaces: [...new Set([workspace, ...recentWorkspaces()])] });
 ipcMain.handle('memory:vault-plan', (_e, vaultPath) => { const p = vaultPlan(vaultPath); return { text: vaultMigrate.describe(p), steps: p.steps.length, warnings: p.warnings }; });
-ipcMain.handle('memory:vault-apply', (_e, vaultPath) => { const r = vaultMigrate.apply(vaultPlan(vaultPath)); memoryStore().saveSettings({ vaultLastManifest: r.manifest }); watchMemory(); notify('memory-changed', null); return r; });
-ipcMain.handle('memory:vault-rollback', () => { const f = memoryStore().settings().vaultLastManifest; if (!f) throw new Error('No migration to undo.'); const r = vaultMigrate.rollback(f); memoryStore().saveSettings({ vaultLastManifest: '' }); watchMemory(); notify('memory-changed', null); return r; });
+ipcMain.handle('memory:vault-apply', (_e, vaultPath) => { const r = vaultMigrate.apply(vaultPlan(vaultPath)); memoryStore().saveSettings({ vaultLastManifest: r.manifest }); watchMemory(); syncInstructions(); notify('memory-changed', null); return r; });
+ipcMain.handle('memory:vault-rollback', () => { const f = memoryStore().settings().vaultLastManifest; if (!f) throw new Error('No migration to undo.'); const r = vaultMigrate.rollback(f); memoryStore().saveSettings({ vaultLastManifest: '' }); watchMemory(); syncInstructions(); notify('memory-changed', null); return r; });
 ipcMain.handle('memory:save', async (_e, scope, entity, isNew) => {
   const m = memoryStore(), g = m.graphs[memScope(scope)];
   const name = String(entity?.name || '').trim(); if (!name) throw new Error('Name is required');

@@ -27,6 +27,8 @@ test('vault: settings, boss index from the vault, migration plan and move', asyn
     await expect(page.getByText(/Done\. Backup and undo list:/)).toBeVisible();
     expect(fs.lstatSync(path.join(workspace, 'beyin')).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(path.join(vault, 'projeler', 'Ornek', 'Kurallar.md'), 'utf8')).toContain('Örnek proje kuralı');
+    await page.getByLabel('Point CLAUDE.md and AGENTS.md at the vault').check();
+    await expect.poll(() => fs.existsSync(path.join(workspace, 'AGENTS.md')) && fs.readFileSync(path.join(workspace, 'AGENTS.md'), 'utf8')).toContain('projeler/Ornek/');
     await page.getByRole('button', { name: 'Open memory' }).click();
     await page.getByRole('tab', { name: 'Boss index' }).click();
     await expect(page.locator('.mem-index')).toContainText('## Dispatch vault');
