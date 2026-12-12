@@ -4,13 +4,17 @@
 //   L0 = entity name + one-line summary, injected into the boss prompt within a token budget
 //   L1 = memory_search: ranked entities with summary and only the matching observations
 //   L2 = memory_open: full entities with every observation and their relations
+// Vault mode (off by default): one Markdown folder holds the memory of every project (vault.cjs,
+// vault-context.cjs). With it off, everything here behaves exactly as before it existed.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { KnowledgeGraphManager, withFileLock } = require('./memory-graph.cjs');
 
 const SCOPES = ['project', 'global'];
-const GLOBAL_DEFAULTS = { globalEnabled: true, autoInject: true, bossCanWrite: true, askBeforeSave: true, budgetTokens: 1200, disableProviderMemory: true };
-const PROJECT_DEFAULTS = { projectEnabled: true, includeGlobal: true };
+const GLOBAL_DEFAULTS = { globalEnabled: true, autoInject: true, bossCanWrite: true, askBeforeSave: true, budgetTokens: 1200, disableProviderMemory: true, vaultEnabled: false, vaultPath: '', vaultCompanionDir: 'Ana', vaultBudgetTokens: 3000, sharedBudgetTokens: 400, secretFilter: true };
+const PROJECT_DEFAULTS = { projectEnabled: true, includeGlobal: true, vaultProject: '', instructionBlock: false };
+const clampTokens = v => Math.max(0, Math.min(20000, Math.round(Number(v) || 0)));
 const tokens = text => Math.ceil(String(text || '').length / 4);
 const words = s => String(s || '').toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
 const readJson = f => { try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
@@ -20,12 +24,16 @@ function create({ globalDir, projectDir, log }) {
   // Distinct names, so the two scopes never share a file even when the workspace is the home folder.
   const files = { global: path.join(dirs.global, 'global.jsonl'), project: path.join(dirs.project, 'project.jsonl') };
   const settingsFiles = { global: path.join(globalDir, 'memory-global.json'), project: path.join(projectDir, 'memory-project.json') };
-  const graphs = { global: new KnowledgeGraphManager(files.global), project: new KnowledgeGraphManager(files.project) };
-
   const settings = () => ({ ...GLOBAL_DEFAULTS, ...readJson(settingsFiles.global), ...PROJECT_DEFAULTS, ...readJson(settingsFiles.project) });
+  // Vault mode is read once per store; the boss's memory server lives for one session.
+  const here = path.dirname(projectDir), first = settings();
+  const vault = first.vaultEnabled && first.vaultPath ? require('./vault.cjs').open({ root: first.vaultPath, stateDir: globalDir, companionDir: first.vaultCompanionDir || 'Ana', secretFilter: first.secretFilter !== false }) : null;
+  const vaultProject = () => String(settings().vaultProject || '').trim() || path.basename(here);
+  const graphs = vault ? { global: vault.graph(vault.companionDir), project: vault.graph(vault.projectDir(vaultProject())) } : { global: new KnowledgeGraphManager(files.global), project: new KnowledgeGraphManager(files.project) };
   function saveSettings(patch) {
     const next = { ...settings(), ...patch };
-    next.budgetTokens = Math.max(0, Math.min(20000, Math.round(Number(next.budgetTokens) || 0)));
+    for (const k of ['budgetTokens', 'vaultBudgetTokens', 'sharedBudgetTokens']) next[k] = clampTokens(next[k]);
+    next.vaultPath = String(next.vaultPath || '').trim(); next.vaultCompanionDir = String(next.vaultCompanionDir || '').trim() || 'Ana'; next.vaultProject = String(next.vaultProject || '').trim();
     const pick = keys => Object.fromEntries(keys.map(k => [k, next[k]]));
     for (const [scope, keys] of [['global', Object.keys(GLOBAL_DEFAULTS)], ['project', Object.keys(PROJECT_DEFAULTS)]]) {
       fs.mkdirSync(path.dirname(settingsFiles[scope]), { recursive: true });
@@ -117,7 +125,8 @@ function create({ globalDir, projectDir, log }) {
   const all = () => active().flatMap(entitiesSync);
 
   // L0: pinned entities with all observations, then one line per entity, newest first.
-  function overview(budget = settings().budgetTokens) {
+  function overview(budget = settings().budgetTokens, opts = {}) {
+    if (vault) { const s = settings(), o = require('./vault-context.cjs').build(vault, { project: vaultProject(), budgetTokens: s.vaultBudgetTokens, sharedBudgetTokens: s.sharedBudgetTokens, alreadyLoaded: opts.alreadyLoaded }); return { text: o.text, shown: o.files.length, total: o.files.length + o.loaded.length, tokens: o.tokens, shared: o.shared, loaded: o.loaded }; }
     const items = all();
     if (!items.length) return { text: '', shown: 0, total: 0, tokens: 0 };
     const line = e => `- ${e.name} [${e.entityType}${e.scope === 'global' ? ', global' : ''}]: ${e.summary || e.observations[0] || ''}${e.observations.length > 1 ? ` (${e.observations.length} facts)` : ''}\n`;
@@ -131,7 +140,8 @@ function create({ globalDir, projectDir, log }) {
   }
 
   // L1: BM25 over name, type, summary and observations; returns only matching observations.
-  async function search(query, { scope, limit = 6, perEntity = 3 } = {}) {
+  async function search(query, { scope, limit = 6, perEntity = 3, project, kind } = {}) {
+    if (vault) return vaultSearch(query, { scope, limit, project, kind });
     const terms = [...new Set(words(query))];
     const docs = [];
     for (const s of scopesFor(scope)) for (const e of (await graph(s)).entities) docs.push({ e, s, w: words([e.name, e.entityType, e.summary, ...e.observations].join(' ')) });
@@ -150,9 +160,25 @@ function create({ globalDir, projectDir, log }) {
     });
   }
 
-  // L2: full entities and every relation touching them.
+  // Vault: every note in the vault; scope project narrows to the bound project, global to notes outside projects.
+  function vaultSearch(query, { scope, limit, project, kind }) {
+    const sc = scope === 'projects' ? ['projects'] : scopesFor(scope), mine = vaultProject().toLowerCase();
+    const label = h => !h.project ? 'global' : h.project.toLowerCase() === mine ? 'project' : 'projects';
+    const allowed = new Set(scope === 'projects' ? ['projects'] : sc.length === 1 ? sc : [...sc, 'projects']);
+    const n = Math.max(1, Math.min(25, Number(limit) || 6));
+    return vault.search(query, { project: project || (sc.length === 1 && sc[0] === 'project' ? vaultProject() : undefined), kind, limit: 50 })
+      .map(h => ({ ...h, scope: label(h) })).filter(h => project || allowed.has(h.scope)).slice(0, n);
+  }
+  const isPath = n => /[\\/]/.test(n) || /\.md$/i.test(n);
+  // L2: full entities and every relation touching them. In vault mode a note path returns the note and its sha256.
   async function open(names, scope) {
     const out = { entities: [], relations: [] };
+    if (vault) {
+      const paths = names.filter(isPath);
+      if (paths.length) out.notes = paths.map(p => vault.read(p));
+      names = names.filter(n => !isPath(n));
+      if (!names.length) return out;
+    }
     for (const s of scopesFor(scope)) {
       const g = await graph(s);
       const found = g.entities.filter(e => names.includes(e.name));
@@ -163,7 +189,16 @@ function create({ globalDir, projectDir, log }) {
     return out;
   }
 
-  return { dirs, files, settingsFiles, candidatesFile, candidates, propose, resolve, apply, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
+  // The memory part of the boss prompt. With the vault off it is exactly the text the engine built before.
+  // provider: Claude Code loads CLAUDE.md @imports itself, so those vault files are not repeated.
+  function promptText({ provider, home = os.homedir() } = {}) {
+    const s = settings();
+    if (!vault) return (s.autoInject ? overview().text : '') + `\nDispatch memory is on (${active().join(' + ')}${s.bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.${s.askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
+    const alreadyLoaded = provider === 'claude' ? require('./vault-context.cjs').claudeImports([path.join(home, '.claude', 'CLAUDE.md'), path.join(here, 'CLAUDE.md'), path.join(here, 'CLAUDE.local.md')], home) : new Set();
+    return (s.autoInject ? overview(undefined, { alreadyLoaded }).text : '') + `\nDispatch memory is on: one Markdown vault for every project (${vault.root}; this workspace is project "${vaultProject()}"${s.bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files. memory_search searches the whole vault (scope project for this project only), memory_open reads notes by path with their sha256, memory_note_edit changes a note against that sha256. Rules for one project go in that project's Kurallar.md, tagged [kapsam: <project>] if they sit in ${vault.companionDir}/Kurallar.md. Record a lesson learned or a setup worth reusing with memory_learn: every other project sees it. At the end of meaningful work, update your Last-Session card with memory_session_card, then record the outcome with memory_receipt. Never write passwords, tokens or keys into memory.${s.askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
+  }
+
+  return { vault, vaultProject, promptText, dirs, files, settingsFiles, candidatesFile, candidates, propose, resolve, apply, graphs, settings, saveSettings, enabled, active, scopesFor, writable, record, activity, graph, all, entitiesSync, overview, search, open, tokens };
 }
 
 module.exports = { create, SCOPES, tokens };

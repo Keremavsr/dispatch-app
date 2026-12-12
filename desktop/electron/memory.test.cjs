@@ -129,3 +129,19 @@ test('boss writes wait as suggestions; repeated reads skip facts already given',
     child.kill();
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('vault off: the boss prompt is byte for byte what the engine built before vault mode', async () => {
+  const root = tmp();
+  try {
+    const m = make(root);
+    await m.writable('project').createEntities([{ name: 'deploy', entityType: 'convention', summary: 'Deploy from main', observations: ['Tags release'] }]);
+    // The engine's memory text before vault mode existed (engine.cjs, startAgent), kept here verbatim.
+    const before = mem => (mem.settings().autoInject ? mem.overview().text : '') + `\nDispatch memory is on (${mem.active().join(' + ')}${mem.settings().bossCanWrite ? '' : ', read-only'}). Use the memory_* tools from the dispatch_memory server for all long-term memory, never your own built-in memory or memory files.${mem.settings().askBeforeSave ? ' Memory writes are suggestions: the user sees each one in a popup and approves or skips it, so give every write a short note in the language the user writes in and save only what is worth asking about.' : ''}`;
+    for (const patch of [{}, { askBeforeSave: false }, { bossCanWrite: false, includeGlobal: false }, { autoInject: false }, { vaultPath: path.join(root, 'Beyin') }]) {
+      m.saveSettings(patch);
+      const fresh = make(root);
+      assert.equal(fresh.vault, null);
+      assert.equal(fresh.promptText({ provider: 'claude' }), before(fresh), JSON.stringify(patch));
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
