@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseNote, fold, hiddenMeta } = require('./vault.cjs');
+const { imports } = require('./claude-imports.cjs');
 
 const WEIGHTS = { rules: 0.40, card: 0.15, threads: 0.12, core: 0.08, journal: 0.06, notes: 0.06 };
 const strip = text => parseNote(text).body.replace(/^\s+|\s+$/g, '');
@@ -86,16 +87,7 @@ function claudeImports(files, home = os.homedir()) {
   const visit = (file, depth) => {
     const r = real(file); if (!r || seen.has(r) || depth > 4) return; seen.add(r);
     let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
-    let fence = false;
-    for (const line of text.split(/\r?\n/)) {
-      if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-      if (fence) continue;
-      for (const m of line.matchAll(/(?:^|\s)@(~[\\/][^\s`]+|[A-Za-z]:[\\/][^\s`]+|\.{0,2}[\\/]?[\w.-][^\s`]*\.md)/g)) {
-        const raw = m[1].replace(/[),.;]+$/, '');
-        const p = raw.startsWith('~') ? path.join(home, raw.slice(2)) : path.isAbsolute(raw) ? raw : path.resolve(path.dirname(file), raw);
-        const rp = real(p); if (rp) { out.add(rp); visit(p, depth + 1); }
-      }
-    }
+    for (const i of imports(text, file, home)) { const rp = real(i.file); if (rp) { out.add(rp); visit(i.file, depth + 1); } }
   };
   for (const f of files) visit(f, 0);
   return out;
