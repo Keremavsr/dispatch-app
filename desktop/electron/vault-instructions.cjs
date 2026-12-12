@@ -25,10 +25,14 @@ const inner = new RegExp(`${START}[\\s\\S]*?${END}`);
 const whole = new RegExp(`(\\r?\\n)\\r?\\n${START}[\\s\\S]*?${END}(\\r?\\n)?|^${START}[\\s\\S]*?${END}(\\r?\\n)?`);
 
 // Adds the block at the end, or refreshes only the text between the markers; returns true when the file changed.
+// The file text with the block in it (pure; cur null for a missing file).
+function withBlock(cur, text) {
+  const eol = cur && cur.includes('\r\n') ? '\r\n' : '\n', b = text.replace(/\n/g, eol);
+  return cur == null || !cur.trim() ? b + eol : inner.test(cur) ? cur.replace(inner, () => b) : `${cur.replace(/(\r?\n)*$/, '')}${eol}${eol}${b}${eol}`;
+}
 function writeBlock(file, text) {
   let cur = null; try { cur = fs.readFileSync(file, 'utf8'); } catch {}
-  const eol = cur && cur.includes('\r\n') ? '\r\n' : '\n', b = text.replace(/\n/g, eol);
-  const next = cur == null || !cur.trim() ? b + eol : inner.test(cur) ? cur.replace(inner, () => b) : `${cur.replace(/(\r?\n)*$/, '')}${eol}${eol}${b}${eol}`;
+  const next = withBlock(cur, text);
   if (next === cur) return false;
   fs.writeFileSync(file, next);
   return true;
@@ -52,4 +56,4 @@ function sync(workspace, memory) {
   return changed;
 }
 
-module.exports = { block, writeBlock, removeBlock, sync, START, END };
+module.exports = { FILES, block, withBlock, writeBlock, removeBlock, sync, START, END };

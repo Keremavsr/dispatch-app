@@ -1724,8 +1724,8 @@ ipcMain.handle('memory:settings', (_e, patch) => { const out = memoryStore().sav
 const vaultMigrate = require('./vault-migrate.cjs');
 const vaultPlan = vaultPath => vaultMigrate.plan({ vault: String(vaultPath || '').trim(), globalDir: globalDir(), home: process.env.DISPATCH_TEST_HOME || os.homedir(), workspaces: [...new Set([workspace, ...recentWorkspaces()])] });
 ipcMain.handle('memory:vault-plan', (_e, vaultPath) => { const p = vaultPlan(vaultPath); return { text: vaultMigrate.describe(p), steps: p.steps.length, warnings: p.warnings }; });
-ipcMain.handle('memory:vault-apply', (_e, vaultPath) => { const r = vaultMigrate.apply(vaultPlan(vaultPath)); memoryStore().saveSettings({ vaultLastManifest: r.manifest }); watchMemory(); syncInstructions(); notify('memory-changed', null); return r; });
-ipcMain.handle('memory:vault-rollback', () => { const f = memoryStore().settings().vaultLastManifest; if (!f) throw new Error('No migration to undo.'); const r = vaultMigrate.rollback(f); memoryStore().saveSettings({ vaultLastManifest: '' }); watchMemory(); syncInstructions(); notify('memory-changed', null); return r; });
+ipcMain.handle('memory:vault-apply', (_e, vaultPath) => { const r = vaultMigrate.apply(vaultPlan(vaultPath)); watchMemory(); syncInstructions(); notify('memory-changed', null); return r; });
+ipcMain.handle('memory:vault-rollback', () => { const f = memoryStore().settings().vaultLastManifest; if (!f) throw new Error('No migration to undo.'); const r = vaultMigrate.rollback(f); watchMemory(); syncInstructions(); notify('memory-changed', null); return r; });
 ipcMain.handle('memory:save', async (_e, scope, entity, isNew) => {
   const m = memoryStore(), g = m.graphs[memScope(scope)];
   const name = String(entity?.name || '').trim(); if (!name) throw new Error('Name is required');
