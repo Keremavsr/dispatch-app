@@ -66,6 +66,7 @@ test('a project folder linked into the vault (junction) is indexed and written t
     put(repo, 'beyin/Kurallar.md', '# Kurallar\n\nDepo içindeki beyin dosyası.\n');
     fs.mkdirSync(path.join(root, 'projeler'), { recursive: true });
     fs.symlinkSync(path.join(repo, 'beyin'), path.join(root, 'projeler', 'voxpeal'), 'junction');
+    fs.writeFileSync(path.join(root, V.LINKS_FILE), JSON.stringify({ links: { 'projeler/voxpeal': path.join(repo, 'beyin') } }));
     const v = V.open({ root, stateDir: state });
     const [hit] = v.search('depo beyin');
     assert.equal(hit.path, 'projeler/voxpeal/Kurallar.md'); assert.equal(hit.project, 'voxpeal');
@@ -91,7 +92,7 @@ test('note edits: SHA check, unique anchors, CRLF kept, create never overwrites,
     assert.equal((await v.edit({ path: 'Ana/Threads.md', expected_sha256: w.sha256, edits: [{ old: 'eski', new: 'eski' }] })).status, 'unchanged');
     assert.equal(fs.readdirSync(path.join(v.state, 'backups')).length, 1, 'old bytes backed up');
     await assert.rejects(v.create('Ana/Threads.md', { content: 'x' }), /already exists/);
-    await assert.rejects(v.create('../disari.md', { content: 'x' }), /outside the vault/);
+    await assert.rejects(v.create('../disari.md', { content: 'x' }), /not a vault path/);
     await assert.rejects(v.create('notes/a.md', { content: 'api_key = abcdef123456' }), /Refused/);
     const c = await v.create('notes/a.md', { meta: { kind: 'fact' }, body: '# A\n' });
     assert.equal(c.status, 'created');
@@ -131,4 +132,117 @@ test('entities as notes: graph tools write hafiza/<name>.md; deleting archives t
     assert.equal((await g.readGraph()).relations.length, 0);
     v.close();
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); fs.rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});
+
+test('the vault boundary is the real target: untrusted links and bad paths are refused without side effects', async () => {
+  const root = tmp(), state = tmp(), outside = tmp(), repo = tmp();
+  try {
+    put(outside, 'Gizli.md', '# Gizli\n\nDışarıdaki dosya kasaya girmemeli.\n');
+    put(repo, 'Core.md', '# Repo\n\nYetkili depo notu.\n');
+    put(root, 'Ana/Core.md', '# Core\n\nKasa notu.\n');
+    fs.mkdirSync(path.join(root, 'projeler'), { recursive: true });
+    fs.symlinkSync(outside, path.join(root, 'projeler', 'kotu'), 'junction');
+    fs.symlinkSync(repo, path.join(root, 'projeler', 'iyi'), 'junction');
+    fs.writeFileSync(path.join(root, V.LINKS_FILE), JSON.stringify({ links: { 'projeler/iyi': repo } }));
+    const v = V.open({ root, stateDir: state });
+    assert.deepEqual(v.search('dosya kasaya'), [], 'an untrusted link is not indexed');
+    assert.equal(v.search('yetkili depo')[0].path, 'projeler/iyi/Core.md', 'the trusted link is');
+    assert.throws(() => v.read('projeler/kotu/Gizli.md'), /does not trust/);
+    await assert.rejects(v.create('projeler/kotu/Yeni.md', { content: '# x' }), /does not trust/);
+    await assert.rejects(v.edit({ path: 'projeler/kotu/Gizli.md', expected_sha256: null, content: '# x' }), /does not trust/);
+    await assert.rejects(v.create('projeler/kotu/alt/Yeni.md', { content: '# x' }), /does not trust/);
+    const before = fs.readdirSync(outside).sort();
+    for (const bad of ['', '../x.md', 'a/../../x.md', 'C:/x.md', 'c:\\x.md', '/x.md', '\\\\srv\\x.md', 'a\0b.md']) await assert.rejects(v.create(bad, { content: '# x' }), /not a vault path|must end in .md/, JSON.stringify(bad));
+    await assert.rejects(v.edit({ path: 'Ana/notlar.txt', expected_sha256: null, content: 'x' }), /must end in .md/);
+    assert.deepEqual(fs.readdirSync(outside).sort(), before, 'nothing written outside');
+    assert.deepEqual(fs.readdirSync(root).sort(), ['.dispatch-vault.json', 'Ana', 'projeler']);
+    // a trusted entry stops counting when the link is re-pointed elsewhere
+    fs.writeFileSync(path.join(root, V.LINKS_FILE), JSON.stringify({ links: { 'projeler/iyi': outside } }));
+    assert.throws(() => v.read('projeler/iyi/Core.md'), /does not trust/);
+    v.close();
+  } finally { for (const d of [root, state, outside, repo]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});
+
+test('entity notes: names that map to the same file name never overwrite each other', async () => {
+  const root = tmp(), state = tmp();
+  try {
+    put(root, 'projeler/demo/hafiza/a-b.md', '---\n{"name":"başka"}\n---\n# başka\n\n- önceden vardı\n');
+    const v = V.open({ root, stateDir: state });
+    const g = v.graph('projeler/demo');
+    await g.createEntities([{ name: 'A/B', entityType: 'note', observations: ['bir'] }, { name: 'A-B', entityType: 'note', observations: ['iki'] }, { name: 'a-b', entityType: 'note', observations: ['üç'] }]);
+    const back = (await g.readGraph()).entities.map(e => [e.name, e.observations.join()]).sort();
+    assert.deepEqual(back, [['A-B', 'iki'], ['A/B', 'bir'], ['a-b', 'üç'], ['başka', 'önceden vardı']]);
+    assert.equal(fs.readdirSync(path.join(root, 'projeler', 'demo', 'hafiza')).length, 4);
+    v.close();
+  } finally { for (const d of [root, state]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});
+
+test('one lock for graph and note writes, shared by every state folder; nothing is lost in a race', async () => {
+  const root = tmp(), s1 = tmp(), s2 = tmp();
+  try {
+    const v = V.open({ root, stateDir: s1 }), w = V.open({ root, stateDir: s2 });
+    assert.equal(v.lockFile, w.lockFile);
+    const g = v.graph('projeler/demo');
+    await g.createEntities([{ name: 'kasa', entityType: 'note', observations: ['ilk'] }]);
+    const rel = 'projeler/demo/hafiza/kasa.md';
+    for (let round = 0; round < 5; round++) {
+      const r = w.read(rel);
+      const [a, b] = await Promise.allSettled([
+        g.addObservations([{ entityName: 'kasa', contents: [`grafik ${round}`] }]),
+        w.edit({ path: rel, expected_sha256: r.sha256, content: r.content.replace(/\n$/, `\n- elle ${round}\n`) }),
+      ]);
+      assert.equal(a.status, 'fulfilled', String(a.reason));
+      const text = fs.readFileSync(path.join(root, rel), 'utf8');
+      assert.match(text, new RegExp(`grafik ${round}`));
+      if (b.status === 'fulfilled') assert.match(text, new RegExp(`elle ${round}`), 'an accepted edit survives the graph write');
+      else assert.match(String(b.reason), /Conflict/);
+    }
+    // an entity note changed by hand behind the graph's back is a conflict, not overwritten
+    const g2 = w.graph('projeler/demo');
+    const orig = g2.load.bind(g2);
+    g2.load = async () => { const out = await orig(); fs.appendFileSync(path.join(root, rel), '- Obsidian\n'); return out; };
+    await assert.rejects(g2.addObservations([{ entityName: 'kasa', contents: ['geç'] }]), /changed on disk/);
+    assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /- Obsidian/);
+    v.close(); w.close();
+  } finally { for (const d of [root, s1, s2]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});
+
+for (const store of ['sqlite', 'memory']) test(`search filters before ranking (${store}): a big project never hides the asked one`, () => {
+  const root = tmp(), state = tmp();
+  try {
+    for (let i = 0; i < 410; i++) put(root, `projeler/buyuk/n${i}.md`, `# Not ${i}\n\nkasa kasa kasa kasa anahtar\n`);
+    put(root, 'projeler/kucuk/Tek.md', '# Tek\n\nUzun bir metnin içinde bir kez kasa geçiyor ve başka pek çok sözcük var burada.\n');
+    put(root, 'projeler/kucuk/Gizli.md', '---\nvisibility: private\n---\n# Gizli\n\nkasa\n');
+    const v = V.open({ root, stateDir: state, store });
+    assert.deepEqual(v.search('kasa', { project: 'kucuk' }).map(h => h.path), ['projeler/kucuk/Tek.md']);
+    assert.deepEqual(v.search('kasa', { filter: n => n.project !== 'buyuk' }).map(h => h.path), ['projeler/kucuk/Tek.md']);
+    assert.equal(v.search('kasa', { limit: 25 }).length, 25);
+    v.close();
+  } finally { for (const d of [root, state]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
+});
+
+test('index: an older scan never overwrites a newer one; with watch on, a quiet vault is not walked again', async () => {
+  const root = tmp(), state = tmp();
+  try {
+    put(root, 'Ana/Core.md', '# Core\n\neski sürüm metni\n');
+    const v = V.open({ root, stateDir: state });
+    v.sync();
+    put(root, 'Ana/Core.md', '# Core\n\nikinci sürüm metni burada\n');
+    const stale = v.scan();                       // reads version 2
+    put(root, 'Ana/Core.md', '# Core\n\nüçüncü sürüm, en yenisi\n');
+    v.sync();                                     // stores version 3
+    assert.equal(v.commit(stale), 0, 'the stale scan writes nothing');
+    assert.equal(v.search('ikinci').length, 0); assert.equal(v.search('üçüncü').length, 1);
+    v.close();
+    const w = V.open({ root, stateDir: state, watch: true });
+    w.sync(); const walks = w.stats.walks;
+    w.search('core'); w.search('core');
+    assert.equal(w.stats.walks, walks, 'no full walk while nothing changed');
+    put(root, 'Ana/Yeni.md', '# Yeni\n\nizleyici bunu görmeli\n');
+    let hits = [];
+    for (let i = 0; i < 40 && !hits.length; i++) { await new Promise(r => setTimeout(r, 50)); hits = w.search('izleyici'); }
+    assert.equal(hits[0]?.path, 'Ana/Yeni.md');
+    assert.equal(w.stats.walks, walks, 'found through the watcher, not a walk');
+    w.close();
+  } finally { for (const d of [root, state]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
