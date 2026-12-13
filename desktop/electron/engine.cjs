@@ -760,7 +760,14 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     const statusFile = path.join(workspace, '.dispatch', 'claude-statusline.json');
     try { fs.mkdirSync(path.dirname(statusFile), { recursive: true }); fs.writeFileSync(statusFile, JSON.stringify({ statusLine: { type: 'command', command: 'dispatch statusline', padding: 0 } })); fs.rmSync(statusPath(name), { force: true }); args.push('--settings', statusFile); } catch {}
   }
-  if (provider === 'claude') args.push('--append-system-prompt', prompt, resumeSession ? '--resume' : '--session-id', session);
+  if (provider === 'claude') {
+    // Windows caps a command line at 32,767 characters (CreateProcess error 206, "Cannot create process"). A boss prompt
+    // with the vault opening, custom tools and the MCP config passes that in a project with a long Threads or
+    // Last-Session note, and the agent never starts. The prompt goes in a file; inline only if the file cannot be written.
+    let promptArgs = ['--append-system-prompt', prompt];
+    if (!demo) { try { const promptFile = path.join(workspace, '.dispatch', 'prompts', `${name}.md`); fs.mkdirSync(path.dirname(promptFile), { recursive: true }); fs.writeFileSync(promptFile, prompt); promptArgs = ['--append-system-prompt-file', promptFile]; } catch {} }
+    args.push(...promptArgs, resumeSession ? '--resume' : '--session-id', session);
+  }
   const resolved = demo ? null : resolveCommand(command);
   const accountEnv = account ? accountsLib.envFor(provider, account) : {};
   if (!demo && provider === 'antigravity') ensureBrowserDaemon(name);
