@@ -50,3 +50,7 @@
   .tstep-spin { animation: none; border-color: var(--text-2); border-top-color: var(--text-2); width: 6px; height: 6px; }
   .tstep-fold, .tstep-chev, .tstep-row, .tstep-verb { transition: none; }
 }
+/* An MCP app's own mark in place of the glyph. */
+.tstep-app { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
+.tstep-app svg, .tstep-app img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tstep-app.is-glyph { color: var(--text-3); }

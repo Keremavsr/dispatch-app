@@ -1,5 +1,6 @@
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
+import { tagState, withTags } from "../lib/tags";
 
 // Small, safe Markdown for chat: paragraphs, headings, lists, code fences, quotes, **bold**, *em*, `code`, links.
 // Never injects HTML. Agents also write "1) foo 2) bar" inline; that becomes a list too.
@@ -38,11 +39,14 @@ function WikiLink({ raw }: { raw: string }) {
 const INLINE = /(`[^`\n]+`)|(\*\*(?:[^*\n]|\*(?!\*))+\*\*)|(\*[^*\n\s](?:[^*\n]*[^*\n\s])?\*(?![\w*]))|\[([^\]\n]+)\]\((<[^>\n]+>|(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/[^\s)\]]+)|(\[\[[^\]\n]+\]\])/g;
 function inline(text: string, key = ""): ReactNode[] {
   const out: ReactNode[] = [];
+  const tags = tagState();
+  // Plain runs of text: "@Canva" and the other tags become chips with the app's icon.
+  const plain = (t: string, k: string) => { if (tags.re && t.includes("@")) out.push(...withTags(t, tags.re, tags.items, k)); else out.push(t); };
   let last = 0, m: RegExpExecArray | null, i = 0;
   const re = new RegExp(INLINE.source, "g");
   while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index));
     const k = `${key}-${i++}`;
+    if (m.index > last) plain(text.slice(last, m.index), k + "p");
     if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
     else if (m[2]) out.push(<strong key={k}>{inline(m[2].slice(2, -2), k)}</strong>);
     else if (m[3]) out.push(<em key={k}>{inline(m[3].slice(1, -1), k)}</em>);
@@ -56,7 +60,7 @@ function inline(text: string, key = ""): ReactNode[] {
     else if (m[6]) { const url = m[6].replace(/[.,;:!?]+$/, ""); out.push(<a key={k} href={url} target="_blank" rel="noreferrer">{url}</a>); if (url.length < m[6].length) out.push(m[6].slice(url.length)); }
     last = m.index + m[0].length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) plain(text.slice(last), `${key}-end`);
   return out;
 }
 

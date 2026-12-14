@@ -23,6 +23,7 @@ import { getLang, setLang, type Lang } from "../lib/i18n";
 import { CopyButton } from "../components/CopyButton";
 import telegramSvg from "../../public/tools/telegram.svg?raw";
 import { MentionMenu, mentionItems, rankMentions, type MentionItem } from "../components/MentionMenu";
+import { rankTags, splitTags, TagIcon, useTags, type TagItem } from "../lib/tags";
 import { Avatar } from "../components/Avatar";
 import { SideChat } from "../components/SideChat";
 import {
@@ -373,6 +374,10 @@ export function App() {
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(null);
   const [mentionAll, setMentionAll] = useState<{ items: MentionItem[]; at: number; loading: boolean }>({ items: [], at: 0, loading: false });
   const mentionList = mention ? rankMentions(mentionAll.items, mention.query) : [];
+  // Apps, tools and skills ("@Canva") come first in the same list; one index runs over both.
+  const tags = useTags();
+  const tagList = mention ? rankTags(tags.items, mention.query) : [];
+  const mentionCount = tagList.length + mentionList.length;
   const findMention = (value: string, caret: number) => {
     const m = /(?:^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
     if (!m) { setMention(null); return; }
@@ -390,6 +395,11 @@ export function App() {
     requestAnimationFrame(() => { const t = textArea.current; if (!t) return; t.focus(); const at = start + insert.length; t.setSelectionRange(at, at); });
   };
   const pickMention = (item: MentionItem) => { if (!mention) return; insertPath(item.path, mention.start, textArea.current?.selectionStart ?? mention.start + mention.query.length + 1); };
+  const pickTag = (tag: TagItem) => { if (!mention) return; insertPath(tag.name, mention.start, textArea.current?.selectionStart ?? mention.start + mention.query.length + 1); };
+  const pickMentionAt = (i: number) => { if (i < tagList.length) pickTag(tagList[i]); else if (mentionList[i - tagList.length]) pickMention(mentionList[i - tagList.length]); };
+  // What the mirror draws: tags with their icon over the "@", links in blue.
+  const textParts = tags.re && text.includes("@") ? splitTags(text, tags.re, tags.items) : [text];
+  const hasTags = textParts.some(p => typeof p !== "string");
   const vBase = useRef(""), vPos = useRef(0), vPartial = useRef("");
   const showSpoken = () => { const b = vBase.current, p = vPos.current; setText(b.slice(0, p) + joinSpoken(b.slice(0, p), vPartial.current) + b.slice(p)); };
   const startVoice = async () => {
@@ -1334,11 +1344,13 @@ export function App() {
                 {themeId === "courier" && <div className="pixel-beam-clip">{/* Mic on: the pixel wave follows your voice. Agent working (Stop shown): the RGB snake runs round the box. */}<PixelWave state={voice === "on" ? "listening" : "idle"} analyser={voiceAnalyser} /><PixelBeam state={voice !== "on" && working[selected] ? "working" : "idle"} /></div>}
                 {mode === "chat" && !atBottom && <button type="button" className="jump-bottom" aria-label="Scroll to the latest message" title="Latest message" onClick={() => toBottom(true)}><ArrowDownIcon aria-hidden="true" /></button>}
                 {draggingFiles && <div className="drop-hint">Drop files to attach</div>}
-                {mention && !archive && <MentionMenu items={mentionList} index={Math.min(mention.index, Math.max(0, mentionList.length - 1))} query={mention.query} loading={mentionAll.loading} pick={pickMention} hover={i => setMention(v => v && { ...v, index: i })} />}
+                {mention && !archive && <MentionMenu items={mentionList} tags={tagList} index={Math.min(mention.index, Math.max(0, mentionCount - 1))} query={mention.query} loading={mentionAll.loading} pick={pickMention} pickTag={pickTag} hover={i => setMention(v => v && { ...v, index: i })} />}
                 {attachments.length > 0 && <AttachmentList files={attachments} remove={file => setAttachments(v => v.filter(x => x !== file))} />}
                 {links.length > 0 && <div className="link-list">{links.map(u => <a key={u} className="link-chip" href={u} target="_blank" rel="noreferrer" title={u}><LinkIcon aria-hidden="true" /><span>{linkLabel(u)}</span></a>)}</div>}
-                <div ref={composerBox} className={"composer-input" + (links.length ? " has-links" : "")}>
-                {links.length > 0 && <div className="composer-mirror" aria-hidden="true">{splitLinks(text).map((part, i) => part.link ? <span key={i} className="composer-link">{part.text}</span> : part.text)}{"\n"}</div>}
+                <div ref={composerBox} className={"composer-input" + (links.length || hasTags ? " has-links" : "")}>
+                {(links.length > 0 || hasTags) && <div className="composer-mirror" aria-hidden="true">{textParts.map((p, j) => typeof p === "string"
+                  ? splitLinks(p).map((part, i) => part.link ? <span key={j + "-" + i} className="composer-link">{part.text}</span> : part.text)
+                  : <span key={j} className="composer-tag"><span className="composer-tag-at">@<TagIcon tag={p.tag} className="composer-tag-icon" /></span>{p.raw.slice(1)}</span>)}{"\n"}</div>}
                 <textarea ref={textArea}
                   aria-label="Message" disabled={!!archive || sending} value={text} placeholder={voice === "on" ? "Listening… speak, then Enter to send" : `Message ${selected}…`}
                   onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } }}
@@ -1347,10 +1359,10 @@ export function App() {
                   onBlur={() => setMention(null)}
                   onKeyDown={e => {
                     if (mention) {
-                      const n = mentionList.length;
+                      const n = mentionCount;
                       if (e.key === "ArrowDown" && n) { e.preventDefault(); setMention(v => v && { ...v, index: (Math.min(v.index, n - 1) + 1) % n }); return; }
                       if (e.key === "ArrowUp" && n) { e.preventDefault(); setMention(v => v && { ...v, index: (Math.min(v.index, n - 1) - 1 + n) % n }); return; }
-                      if ((e.key === "Enter" || e.key === "Tab") && n && !e.shiftKey) { e.preventDefault(); pickMention(mentionList[Math.min(mention.index, n - 1)]); return; }
+                      if ((e.key === "Enter" || e.key === "Tab") && n && !e.shiftKey) { e.preventDefault(); pickMentionAt(Math.min(mention.index, n - 1)); return; }
                       if (e.key === "Escape") { e.preventDefault(); setMention(null); return; }
                     }
                     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } if (e.key === "Escape" && dict.current) { e.preventDefault(); void stopVoice(); } }}

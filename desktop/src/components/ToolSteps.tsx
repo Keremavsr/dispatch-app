@@ -6,6 +6,7 @@ import {
 import { Markdown } from "./Markdown";
 import { describeStep, diffLines, groupLabel, groupSteps, hasDetail, stepState, stepWord, type Step, type StepState, type ToolAct } from "../lib/steps";
 import { getLang } from "../lib/i18n";
+import { describeTool, TagIcon, useTags } from "../lib/tags";
 import "./tool-steps.css";
 
 const ICON: Record<ToolAct, React.ComponentType<React.SVGProps<SVGSVGElement>>> = {
@@ -43,12 +44,16 @@ export function ToolRow({ step, state }: { step: Step; state: StepState }) {
   const [open, setOpen] = useState(false);
   const { verb, target, full } = describeStep(step);
   const Icon = ICON[step.act || "other"];
+  // An MCP call (mcp__mcp_canva__…) shows its app's own mark instead of the wrench.
+  const { servers } = useTags();
+  const name = step.tool || step.text.split(" · ")[0];
+  const app = (!step.act || step.act === "other") && name.includes("__") ? describeTool(name, servers).app : undefined;
   const can = hasDetail(step);
   const d = step.detail;
   return <li className="tstep" data-state={state} data-no-i18n>
     <button type="button" className="tstep-row" aria-expanded={can ? open : undefined} disabled={!can} onClick={() => setOpen(!open)} title={full || undefined}>
-      <Icon className="tstep-icon" aria-hidden="true" />
-      <span className="tstep-verb">{stepWord(verb, getLang())}</span>
+      {app ? <TagIcon tag={app} className="tstep-icon tstep-app" /> : <Icon className="tstep-icon" aria-hidden="true" />}
+      <span className="tstep-verb" title={app ? app.name : undefined}>{stepWord(verb, getLang())}</span>
       {target && <code className="tstep-target">{target}</code>}
       {(d?.added || d?.removed) ? <span className="tstep-count"><span className="is-add">+{d.added || 0}</span><span className="is-del">−{d.removed || 0}</span></span> : null}
       <StateMark state={state} />

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { FileIcon } from "./FileIcon";
+import { TagIcon, type TagItem } from "../lib/tags";
 
 /** A workspace path offered after "@" in the message box. Folders end with "/". */
 export type MentionItem = { path: string; dir: boolean };
@@ -30,14 +31,29 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return <>{text.slice(0, i)}<mark>{text.slice(i, i + query.length)}</mark>{text.slice(i + query.length)}</>;
 }
 
-/** The list that opens above the message box while an "@path" is being typed. */
-export function MentionMenu({ items, index, query, loading, pick, hover }: { items: MentionItem[]; index: number; query: string; loading: boolean; pick: (item: MentionItem) => void; hover: (i: number) => void }) {
+const KIND_LABEL = { app: "App", tool: "Tool", skill: "Skill" } as const;
+
+/** The list that opens above the message box while an "@" is being typed: apps, tools and skills first, then files.
+ *  Indexes run over both lists: tags take 0..tags.length-1, files follow. */
+export function MentionMenu({ items, tags = [], index, query, loading, pick, pickTag, hover }: { items: MentionItem[]; tags?: TagItem[]; index: number; query: string; loading: boolean; pick: (item: MentionItem) => void; pickTag?: (tag: TagItem) => void; hover: (i: number) => void }) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-i="${index}"]`)?.scrollIntoView({ block: "nearest" }); }, [index]);
+  const n = tags.length;
   return (
-    <div className="mention-menu" role="listbox" aria-label="Files and folders" ref={list} onMouseDown={e => e.preventDefault()}>
-      {items.length === 0 && <div className="mention-empty">{loading ? "Reading the workspace…" : query ? `Nothing matches “${query}”` : "No files in this workspace"}</div>}
-      {items.map((item, i) => {
+    <div className="mention-menu" role="listbox" aria-label="Apps, tools and files" ref={list} onMouseDown={e => e.preventDefault()}>
+      {n > 0 && <div className="mention-group">Apps and tools</div>}
+      {tags.map((tag, i) => (
+        <div key={"tag:" + tag.name} data-i={i} role="option" aria-selected={i === index} className={"mention-row is-tag" + (i === index ? " active" : "")}
+          onMouseEnter={() => hover(i)} onClick={() => pickTag?.(tag)}>
+          <TagIcon tag={tag} className="tag-icon" />
+          <span className="mention-name"><Highlight text={tag.name} query={query} /></span>
+          <span className="mention-parent">{KIND_LABEL[tag.kind]}</span>
+        </div>
+      ))}
+      {n > 0 && items.length > 0 && <div className="mention-group">Files</div>}
+      {items.length === 0 && n === 0 && <div className="mention-empty">{loading ? "Reading the workspace…" : query ? `Nothing matches “${query}”` : "No files in this workspace"}</div>}
+      {items.map((item, j) => {
+        const i = j + n;
         const clean = item.dir ? item.path.slice(0, -1) : item.path, slash = clean.lastIndexOf("/");
         const name = clean.slice(slash + 1), parent = slash > 0 ? clean.slice(0, slash) : "";
         return (
