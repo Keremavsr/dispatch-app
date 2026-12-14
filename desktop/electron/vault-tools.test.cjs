@@ -169,7 +169,7 @@ function vaultWorld() {
   const store = (session, extra = {}) => create({ globalDir: home, projectDir: ws, log: path.join(ws, 'memory-log.jsonl'), session, ...extra });
   // the index lives in home/.dispatch: close it before the folder goes (Windows keeps open files)
   const done = () => { try { store().vault?.close(); } catch {} rm(root); };
-  return { root, vault, ws, store, done };
+  return { root, vault, home, ws, store, done };
 }
 
 // Review M4: the card of one boss session stays one card, whoever approves it.
@@ -301,4 +301,25 @@ test('every entity write suggested for one project is refused after the workspac
     fs.writeFileSync(path.join(w.ws, 'memory-candidates.json'), JSON.stringify(items));
     await assert.rejects(w.store().resolve('eski1', true), /changed after this suggestion/);
   } finally { w.done(); }
+});
+
+// 13 Dec 2026: a memory_learn without summary was stored as a suggestion; it could never be saved and its popup
+// blanked the whole window. Required fields are now checked before anything is suggested.
+test('MCP: a write without its required fields is refused before it becomes a suggestion', async () => {
+  const w = vaultWorld(), servers = [];
+  try {
+    const on = mcp({ DISPATCH_MEMORY_GLOBAL_DIR: w.home, DISPATCH_MEMORY_PROJECT_DIR: w.ws, DISPATCH_AGENT: 'boss' }); servers.push(on.child);
+    const noSummary = await on.tool('memory_learn', { title: 'Uydurma ders', kind: 'lesson', body: 'Uzun ayrıntı.', note: 'Bir ders.' });
+    assert.equal(noSummary.isError, true); assert.match(noSummary.content[0].text, /memory_learn needs summary/);
+    const blank = await on.tool('memory_learn', { title: 'Uydurma ders', summary: '  ', note: 'Bir ders.' });
+    assert.equal(blank.isError, true); assert.match(blank.content[0].text, /needs summary/);
+    const m = w.store();
+    assert.equal(m.candidates().filter(c => c.status === 'pending').length, 0, 'nothing waits for the user');
+    assert.match((await on.tool('memory_learn', { title: 'Uydurma ders', summary: 'Tek satır.', body: 'Uzun ayrıntı.', note: 'Bir ders.' })).content[0].text, /Not saved yet/);
+    assert.equal(m.candidates().filter(c => c.status === 'pending').length, 1);
+    // expected_sha256 may be null (create a missing note): null is allowed where the schema says so
+    const create = await on.tool('memory_note_edit', { path: 'notes/yeni.md', expected_sha256: null, content: 'Uydurma not.', note: 'Yeni not.' });
+    assert.notEqual(create.isError, true, create.content[0].text);
+    m.vault?.close();
+  } finally { for (const c of servers) c.kill(); w.done(); }
 });

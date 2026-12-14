@@ -52,6 +52,7 @@ import { Tools } from "./Tools";
 import { Memory, MemorySettings } from "./Memory";
 import { SecondBrain } from "./SecondBrain";
 import { MemoryBubble } from "../components/MemoryBubble";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Tasks, needsLook } from "./Tasks";
 import type { TaskCard } from "../lib/types";
 import { RemoteBadge, RemoteRailButton, RemoteSettings } from "./Remote";
@@ -1564,7 +1565,7 @@ export function App() {
       </Dialog>}
       <AskHost />
       <SideChat open={sideChat} onClose={() => setSideChat(false)} />
-      <MemoryBubble />
+      <ErrorBoundary name="MemoryBubble"><MemoryBubble /></ErrorBoundary>
       {toast && <div className="toast" role={toast.tone === "error" ? "alert" : "status"}><StatusDot tone={toast.tone} /><span>{error}</span><button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setError("")}><XMarkIcon /></button></div>}
     </div>
   );

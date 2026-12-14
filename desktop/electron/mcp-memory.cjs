@@ -194,6 +194,18 @@ function detail(name, a) {
   return '';
 }
 
+// Required fields of the tool's schema that the call left out (or, for a write, left as an empty string). A write
+// missing them would become a suggestion that can never be saved and that broke the popup (memory_learn without
+// summary, 13 Dec 2026), so the agent hears it at once and can call again.
+function missing(schema, a, writes) {
+  return (schema?.required || []).filter(k => {
+    const v = a[k], type = [].concat(schema.properties?.[k]?.type || []);
+    if (v === undefined) return true;
+    if (v === null) return !type.includes('null');
+    return writes && type.length === 1 && type[0] === 'string' && !String(v).trim();
+  });
+}
+
 const send = msg => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
 async function handle(m) {
   if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'dispatch-memory', version: '1.0.0' } } });
@@ -204,6 +216,8 @@ async function handle(m) {
     const base = { by: AGENT, tool: name, scope: a.scope || (writes ? 'project' : 'all'), detail: String(detail(name, a) || '').slice(0, 400) };
     try {
       if (!tool) throw new Error(`Unknown tool ${name}`);
+      const gaps = missing(tool.schema, a, writes);
+      if (gaps.length) throw new Error(`${name} needs ${gaps.join(', ')}. Nothing was saved or suggested; call it again with ${gaps.length > 1 ? 'these fields' : 'this field'} filled in.`);
       let result;
       if (writes && (memory.settings().askBeforeSave || tool.alwaysAsk)) {
         const c = await memory.propose({ tool: name, args: a, note: a.note || detail(name, a), by: AGENT });
