@@ -14,6 +14,102 @@ function toolLabel(name, input) {
   return clip(arg ? `${name} · ${Array.isArray(arg) ? arg.join(' ') : arg}` : name, 120);
 }
 
+// ── Tool steps the chat can show as rows (Edited App.tsx, Ran npm test) with what opens on a click: the diff, the
+// command and its output. Kept small: each detail is clipped, the chat only needs enough to read.
+const DETAIL_MAX = 6000;
+const head = (s, n = DETAIL_MAX) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const tailOf = (s, n = DETAIL_MAX) => { s = String(s ?? ''); return s.length > n ? '…' + s.slice(-(n - 1)) : s; };
+const lines = (s, mark) => String(s ?? '').replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(l => mark + l);
+// Old and new text of one or more replacements as diff lines ("-old", "+new"); counts are of the whole edit.
+function diffOf(edits) {
+  const out = []; let added = 0, removed = 0;
+  for (const e of edits) {
+    const del = e.old ? lines(e.old, '-') : [], add = e.new ? lines(e.new, '+') : [];
+    removed += del.length; added += add.length;
+    if (out.length) out.push('@@');
+    out.push(...del, ...add);
+  }
+  return { diff: head(out.join('\n')), added, removed };
+}
+// A patch in the apply_patch format (Codex): the files it touches and its +/- lines.
+function patchOf(text) {
+  const body = String(text || '');
+  const files = [...body.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)].map(m => m[1].trim());
+  const ls = body.replace(/\r\n?/g, '\n').split('\n').filter(l => !/^\*\*\* (Begin|End) Patch/.test(l));
+  const added = ls.filter(l => /^\+/.test(l)).length, removed = ls.filter(l => /^-/.test(l)).length;
+  return { files, diff: head(ls.join('\n')), added, removed };
+}
+const inputOf = input => { if (typeof input !== 'string') return input && typeof input === 'object' ? input : {}; try { const o = JSON.parse(input); return o && typeof o === 'object' ? o : { raw: input }; } catch { return { raw: input }; } };
+const commandOf = cmd => Array.isArray(cmd) ? (/^(ba|z)?sh$|^(pwsh|powershell)(\.exe)?$/i.test(cmd[0] || '') && /^-(l?c|Command)$/i.test(cmd[1] || '') ? cmd.slice(2).join(' ') : cmd.join(' ')) : String(cmd ?? '');
+// Codex runs most of its tools from a small script (custom tool "exec"): the first tool the script calls says what it does.
+function codexScript(code) {
+  const src = String(code || '');
+  const patch = src.indexOf('*** Begin Patch');
+  if (patch >= 0) { const end = src.indexOf('*** End Patch', patch); const p = patchOf(src.slice(patch, end >= 0 ? end + 13 : undefined)); return { act: 'edit', target: p.files.join(', ') || 'files', detail: { path: p.files[0], diff: p.diff, added: p.added, removed: p.removed } }; }
+  const cmd = /exec_command\(\s*\{\s*cmd\s*:\s*(["'`])((?:\\.|(?!\1)[\s\S])*)\1/.exec(src);
+  if (cmd) { const c = cmd[2].replace(/\\(["'`\\])/g, '$1'); return { act: 'run', target: c, detail: { command: head(c) } }; }
+  const img = /view_image\(\s*\{\s*path\s*:\s*(["'`])((?:\\.|(?!\1).)*)\1/.exec(src);
+  if (img) return { act: 'read', target: img[2], detail: { path: img[2] } };
+  if (/web__run|web_search|tools\.web/.test(src)) return { act: 'web', target: 'the web', detail: { text: head(src) } };
+  return { act: 'run', target: 'a script', detail: { command: head(src) } };
+}
+const ACTS = [
+  ['edit', /^(edit|multiedit|str_replace\w*|replace_file_content|multi_replace_file_content|notebookedit|apply_patch|patch|edit_file)$/],
+  ['write', /^(write|write_file|write_to_file|create_file|create)$/],
+  ['run', /^(bash|shell|local_shell|exec_command|run_command|run_shell_command|powershell|run_in_terminal|terminal|command_status|send_command_input|bashoutput|write_stdin)$/],
+  ['read', /^(read|read_file|view_file|view_image|view_code_item|notebookread|read_many_files|view_file_outline)$/],
+  ['list', /^(ls|list|list_dir|list_directory|list_files)$/],
+  ['search', /^(grep|glob|grep_search|find_by_name|codebase_search|search_files|search|find|lsp)$/],
+  ['web', /^(webfetch|websearch|web_search|read_url_content|search_web|fetch|web_fetch|google_web_search|read_browser_page)$/],
+  ['agent', /^(task|agent|spawn_agent|invoke_subagent)$/],
+  ['todo', /^(todowrite|todoread|update_plan|todo_write|todo)$/],
+];
+/** One tool call → { act, target, detail } for its row in the chat. */
+function describeTool(name, input) {
+  const n = String(name || '').toLowerCase();
+  const i = inputOf(input);
+  if (n === 'exec' && i.raw !== undefined) return codexScript(i.raw);
+  const act = (ACTS.find(([, re]) => re.test(n)) || ['other'])[0];
+  const file = i.file_path || i.filePath || i.notebook_path || i.AbsolutePath || i.TargetFile || i.path || i.Path || i.SearchPath || i.DirectoryPath || '';
+  const command = commandOf(i.command ?? i.cmd ?? i.CommandLine ?? '');
+  if (act === 'edit') {
+    if (typeof i.raw === 'string' || typeof i.patch === 'string' || typeof i.input === 'string') { const p = patchOf(i.raw ?? i.patch ?? i.input); return { act, target: p.files.join(', ') || file || 'files', detail: { path: p.files[0] || file, diff: p.diff, added: p.added, removed: p.removed } }; }
+    const chunks = Array.isArray(i.edits) ? i.edits : Array.isArray(i.ReplacementChunks) ? i.ReplacementChunks : [i];
+    const edits = chunks.map(c => ({ old: c.old_string ?? c.oldString ?? c.TargetContent ?? c.old_str ?? '', new: c.new_string ?? c.newString ?? c.ReplacementContent ?? c.new_str ?? c.new_source ?? '' }));
+    return { act, target: file, detail: { path: file, ...diffOf(edits) } };
+  }
+  if (act === 'write') return { act, target: file, detail: { path: file, ...diffOf([{ old: '', new: i.content ?? i.contents ?? i.CodeContent ?? i.file_text ?? '' }]) } };
+  if (act === 'run') { const c = command || i.bash_id || i.shell_id || i.CommandId || ''; return { act, target: c, detail: { command: head(c), ...(i.description ? { text: clip(i.description, 200) } : {}) } }; }
+  if (act === 'read' || act === 'list') return { act, target: file || i.url || '', detail: { path: file } };
+  if (act === 'search') { const q = i.pattern ?? i.Pattern ?? i.query ?? i.Query ?? i.glob ?? ''; return { act, target: q, detail: { query: q, path: file } }; }
+  if (act === 'web') { const u = i.url ?? i.Url ?? ''; const q = i.query ?? i.Query ?? ''; return { act, target: u || q, detail: u ? { url: u, ...(i.prompt ? { text: head(i.prompt, 600) } : {}) } : { query: q } }; }
+  if (act === 'agent') return { act, target: i.description || i.subagent_type || '', detail: { text: head(i.prompt || i.description || '') } };
+  if (act === 'todo') { const todos = Array.isArray(i.todos) ? i.todos : Array.isArray(i.plan) ? i.plan : []; return { act, target: '', detail: { text: head(todos.map(t => `${/complete/.test(t.status) ? '[x]' : /progress/.test(t.status) ? '[~]' : '[ ]'} ${t.content ?? t.step ?? t.activeForm ?? ''}`).join('\n')) } }; }
+  const arg = file || command || i.url || i.query || i.pattern || i.description || '';
+  const rest = { ...i }; delete rest.raw;
+  return { act: 'other', target: Array.isArray(arg) ? arg.join(' ') : String(arg), detail: { text: head(typeof i.raw === 'string' ? i.raw : Object.keys(rest).length ? JSON.stringify(rest, null, 2) : '') } };
+}
+/** A tool call as a step: the old one-line text (mobile, older windows) plus what the chat row needs. */
+function toolStep(name, input, id) {
+  const d = describeTool(name, input);
+  return { kind: 'tool', text: toolLabel(name, input), ...(id ? { id: String(id) } : {}), tool: String(name || ''), act: d.act, target: clip(d.target, 300), detail: d.detail };
+}
+// What a tool returned, as plain text: Claude gives a string or text blocks, Codex text blocks or a JSON string.
+function outputText(o) {
+  if (o == null) return '';
+  if (typeof o === 'string') { try { const j = JSON.parse(o); if (j && typeof j === 'object' && typeof j.output === 'string') return j.output; } catch {} return o; }
+  if (Array.isArray(o)) return o.map(b => typeof b === 'string' ? b : b?.type === 'text' || b?.type === 'input_text' || b?.type === 'output_text' ? b.text || '' : b?.type === 'image' || b?.type === 'input_image' ? '[image]' : '').join('\n');
+  if (typeof o === 'object' && typeof o.output === 'string') return o.output;
+  return '';
+}
+function codexResult(callId, output) {
+  let text = outputText(output);
+  // "Script completed\nWall time 0.4 seconds\nOutput:\n" heads every exec result; the exit code tells a failed command.
+  const failed = /^(Script failed|Error|error:)/.test(text) || /(?:^|\n)(?:Exit code|Process exited with code):? ([1-9]\d*)/.test(text);
+  text = text.replace(/^Script completed\s*\nWall time [^\n]*\n(?:Output:\n)?/, '');
+  return { id: String(callId), ok: !failed, output: tailOf(text.trim()) };
+}
+
 // Claude's AskUserQuestion: the questions and options it shows in its terminal, so the chat can show them too.
 function askFrom(b) {
   let input = b.input;
@@ -35,7 +131,10 @@ function parseClaude(o) {
   if (o.type === 'system' && o.subtype === 'compact_boundary') { out.turn = false; return out; }
   if (o.type === 'user') {
     // The tool result of a question: it was answered (here, in the terminal, or cancelled).
-    if (Array.isArray(c)) { const ids = c.filter(x => x.type === 'tool_result' && x.tool_use_id).map(x => String(x.tool_use_id)); if (ids.length) out.answered = ids; }
+    if (Array.isArray(c)) {
+      const rs = c.filter(x => x.type === 'tool_result' && x.tool_use_id);
+      if (rs.length) { out.answered = rs.map(x => String(x.tool_use_id)); out.results = rs.map(x => ({ id: String(x.tool_use_id), ok: !x.is_error, output: tailOf(outputText(x.content).trim()) })); }
+    }
     if (typeof c === 'string' || (Array.isArray(c) && c.some(x => x.type === 'text'))) {
       const text = typeof c === 'string' ? c : c.filter(x => x.type === 'text').map(x => x.text).join(' ');
       // A background task's notice is written as a user line, but often starts no turn (on resume: "didn't finish
@@ -52,8 +151,8 @@ function parseClaude(o) {
   const done = o.message.stop_reason === 'end_turn' || o.message.stop_reason === 'stop_sequence';
   for (const b of c) {
     if (b.type === 'thinking') out.steps.push({ kind: 'thinking', text: clip(b.thinking) });
-    else if (b.type === 'tool_use' && b.name === 'AskUserQuestion') { const ask = askFrom(b); if (ask) out.ask = ask; out.steps.push({ kind: 'tool', text: clip(`Asks you · ${ask?.questions.map(q => q.question).join(' · ') || 'a question'}`, 120) }); }
-    else if (b.type === 'tool_use') out.steps.push({ kind: 'tool', text: toolLabel(b.name, b.input) });
+    else if (b.type === 'tool_use' && b.name === 'AskUserQuestion') { const ask = askFrom(b); if (ask) out.ask = ask; out.steps.push({ kind: 'tool', text: clip(`Asks you · ${ask?.questions.map(q => q.question).join(' · ') || 'a question'}`, 120), ...(b.id ? { id: String(b.id) } : {}), tool: b.name, act: 'ask', target: ask?.questions[0]?.question || 'a question', detail: { text: (ask?.questions || []).map(q => `${q.question}\n${q.options.map(o => '- ' + o.label).join('\n')}`).join('\n\n') } }); }
+    else if (b.type === 'tool_use') out.steps.push(toolStep(b.name, b.input, b.id));
     // What the agent says between tool calls; the closing text of a turn is the reply itself, not a step.
     else if (b.type === 'text' && !done && String(b.text || '').trim()) out.steps.push({ kind: 'text', text: String(b.text).trim().slice(0, 4000) });
   }
@@ -71,7 +170,8 @@ function parseCodex(o) {
   if (o.type === 'event_msg' && p.type === 'agent_reasoning') out.steps.push({ kind: 'thinking', text: clip(p.text) });
   if (o.type === 'event_msg' && p.type === 'agent_message' && String(p.message || '').trim()) out.steps.push({ kind: 'text', text: String(p.message).trim().slice(0, 4000) });
   if (o.type === 'response_item' && p.type === 'reasoning' && !(p.summary || []).length) out.steps.push({ kind: 'thinking', text: '' });
-  if (o.type === 'response_item' && (p.type === 'function_call' || p.type === 'custom_tool_call')) out.steps.push({ kind: 'tool', text: toolLabel(p.name, p.arguments ?? p.input) });
+  if (o.type === 'response_item' && (p.type === 'function_call' || p.type === 'custom_tool_call')) out.steps.push(toolStep(p.name, p.arguments ?? p.input, p.call_id));
+  if (o.type === 'response_item' && (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && p.call_id) out.results = [codexResult(p.call_id, p.output)];
   return out;
 }
 
@@ -153,7 +253,7 @@ function parseAgyStep(type, payload, status = 3) {
   if (tools.length) {
     out.turn = true;
     if (text) out.steps.push({ kind: 'text', text: text.trim().slice(0, 4000) });
-    tools.forEach((tool, i) => out.steps.push({ kind: 'tool', text: toolLabel(tool, f['20.7.3']?.[i]) }));
+    tools.forEach((tool, i) => out.steps.push(toolStep(tool, f['20.7.3']?.[i])));
   } else if (text) { out.turn = false; out.final = text.trim(); }
   return out;
 }
@@ -295,7 +395,12 @@ function parseOpencode(data, parts, seen) {
   for (const { id, data: p } of parts) {
     const add = (key, step) => { if (!seen.has(key)) { seen.add(key); out.steps.push(step); } };
     if (p.type === 'reasoning' && String(p.text || '').trim() && (p.time?.end || done)) add(id, { kind: 'thinking', text: clip(p.text) });
-    else if (p.type === 'tool' && p.state?.input && Object.keys(p.state.input).length) add(id, { kind: 'tool', text: toolLabel(p.tool, p.state.input) });
+    else if (p.type === 'tool' && p.state?.input && Object.keys(p.state.input).length) {
+      add(id, toolStep(p.tool, p.state.input, id));
+      // The same part moves on to completed or error when the tool returns: its result, once.
+      const st = p.state.status;
+      if ((st === 'completed' || st === 'error') && !seen.has(id + ':done')) { seen.add(id + ':done'); (out.results ||= []).push({ id: String(id), ok: st === 'completed', output: tailOf(String(st === 'error' ? p.state.error || '' : p.state.output || '').trim()) }); }
+    }
     else if (p.type === 'text' && !p.synthetic && String(p.text || '').trim()) { texts.push(String(p.text).trim()); if (done && data.finish === 'tool-calls') add(id, { kind: 'text', text: String(p.text).trim().slice(0, 4000) }); }
   }
   if (!done) out.turn = true;
@@ -343,7 +448,7 @@ function watchOpencode({ cwd, session, name, onEvent, onSession, onUsage }) {
         const parts = db.prepare('select id, data from part where message_id = ? order by time_created, id').all(m.id).map(p => { try { return { id: p.id, data: JSON.parse(p.data) }; } catch { return null; } }).filter(Boolean);
         const e = parseOpencode(d, parts, st.seen);
         if (d.time?.completed) st.end = true;
-        if (e.steps.length || st.end) onEvent(e);
+        if (e.steps.length || e.results?.length || st.end) onEvent(e);
       }
     } finally { db.close(); }
   };
@@ -384,7 +489,7 @@ function watch({ provider, cwd, session, name, accountDir, onEvent, onSession, o
     if (size === pos) return;
     const fd = fs.openSync(file, 'r'); const buf = Buffer.alloc(size - pos); fs.readSync(fd, buf, 0, buf.length, pos); fs.closeSync(fd); pos = size;
     const lines = (rest + buf.toString('utf8')).split('\n'); rest = lines.pop();
-    for (const line of lines) { if (!line.trim()) continue; let o; try { o = JSON.parse(line); } catch { continue; } const e = parse(o); if (e.usage) onUsage?.(e.usage); if (e.steps.length || e.turn !== undefined || e.answered) onEvent(e); }
+    for (const line of lines) { if (!line.trim()) continue; let o; try { o = JSON.parse(line); } catch { continue; } const e = parse(o); if (e.usage) onUsage?.(e.usage); if (e.steps.length || e.turn !== undefined || e.answered || e.results?.length) onEvent(e); }
     // Claude's tool_use turns end with stop_reason tool_use; only a plain user prompt or end_turn moves the turn state.
   };
   const timer = setInterval(() => { try { tick(); } catch {} }, 700);
@@ -466,4 +571,4 @@ function readSteps({ provider, cwd, session, accountDir, limit = 120 }) {
   return out.slice(-Math.max(1, limit));
 }
 
-module.exports = { watch, readSteps, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys, newCodexFile };
+module.exports = { describeTool, toolStep, watch, readSteps, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys, newCodexFile };

@@ -6,7 +6,7 @@ test('claude: text between tools is a step, the closing text is the reply', () =
  assert.deepEqual(parseClaude(line([{ type: 'text', text: 'Looking at the tests.' }], 'tool_use')), { steps: [{ kind: 'text', text: 'Looking at the tests.' }] });
  const end = parseClaude(line([{ type: 'text', text: '## Done\n\n- a\n- b' }], 'end_turn'));
  assert.equal(end.turn, false); assert.equal(end.final, '## Done\n\n- a\n- b'); assert.deepEqual(end.steps, []);
- assert.deepEqual(parseClaude(line([{ type: 'tool_use', name: 'Bash', input: { command: 'npm test' } }], 'tool_use')).steps, [{ kind: 'tool', text: 'Bash · npm test' }]);
+ assert.deepEqual(parseClaude(line([{ type: 'tool_use', id: 'toolu_9', name: 'Bash', input: { command: 'npm test' } }], 'tool_use')).steps, [{ kind: 'tool', text: 'Bash · npm test', id: 'toolu_9', tool: 'Bash', act: 'run', target: 'npm test', detail: { command: 'npm test' } }]);
 });
 test('claude: slash commands, skill bodies and sub-agents do not start a turn', () => {
  assert.equal(parseClaude({ type: 'user', message: { content: '[Dispatch] message from you (id 1): hi' } }).turn, true);
@@ -55,7 +55,7 @@ const pb = fields => Buffer.concat(fields.map(([f, v]) => {
 test('antigravity: tool steps, text between them and the closing reply', () => {
  const tool = parseAgyStep(15, pb([[20, [[1, 'Checking the logs.'], [7, [[2, 'run_command'], [3, '{"CommandLine":"npm test"}']]]]]]));
  assert.equal(tool.turn, true);
- assert.deepEqual(tool.steps, [{ kind: 'text', text: 'Checking the logs.' }, { kind: 'tool', text: 'run_command · npm test' }]);
+ assert.deepEqual(tool.steps, [{ kind: 'text', text: 'Checking the logs.' }, { kind: 'tool', text: 'run_command · npm test', tool: 'run_command', act: 'run', target: 'npm test', detail: { command: 'npm test' } }]);
  const end = parseAgyStep(15, pb([[20, [[1, '## Done']]]]));
  assert.equal(end.turn, false); assert.equal(end.final, '## Done');
  assert.equal(parseAgyStep(14, pb([[19, [[2, 'hi']]]])).turn, true);
@@ -167,4 +167,54 @@ test('codex: newCodexFile and watch find and parse a rollout whose session_meta 
   } finally {
     fs.rmSync(accountDir, { recursive: true, force: true });
   }
+});
+
+// ── Tool steps as chat rows: what each call did, and its result once it returns.
+const { describeTool, parseOpencode } = require('./activity.cjs');
+test('tool rows: an edit carries its diff and line counts', () => {
+ const [step] = parseClaude(line([{ type: 'tool_use', id: 'toolu_e', name: 'Edit', input: { file_path: 'C:/app/src/App.tsx', old_string: 'const a = 1;\nconst b = 2;', new_string: 'const a = 3;' } }], 'tool_use')).steps;
+ assert.equal(step.act, 'edit'); assert.equal(step.target, 'C:/app/src/App.tsx'); assert.equal(step.id, 'toolu_e');
+ assert.equal(step.detail.diff, '-const a = 1;\n-const b = 2;\n+const a = 3;'); assert.equal(step.detail.added, 1); assert.equal(step.detail.removed, 2);
+ const multi = describeTool('MultiEdit', { file_path: 'x.ts', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd' }] });
+ assert.equal(multi.detail.diff, '-a\n+b\n@@\n-c\n+d');
+ const write = describeTool('Write', { file_path: 'new.md', content: 'one\ntwo\n' });
+ assert.equal(write.act, 'write'); assert.equal(write.detail.added, 2); assert.equal(write.detail.removed, 0);
+});
+test('tool rows: reads, searches, web and plans are named by what they touch', () => {
+ assert.deepEqual(describeTool('Read', { file_path: 'a/b.ts' }), { act: 'read', target: 'a/b.ts', detail: { path: 'a/b.ts' } });
+ assert.equal(describeTool('Grep', { pattern: 'TODO', path: 'src' }).target, 'TODO');
+ assert.equal(describeTool('Glob', { pattern: '**/*.ts' }).act, 'search');
+ assert.deepEqual(describeTool('WebFetch', { url: 'https://example.com/x' }).detail, { url: 'https://example.com/x' });
+ assert.equal(describeTool('TodoWrite', { todos: [{ content: 'Write tests', status: 'completed' }, { content: 'Ship', status: 'pending' }] }).detail.text, '[x] Write tests\n[ ] Ship');
+ // Antigravity passes its arguments as JSON text.
+ assert.equal(describeTool('view_file', '{"AbsolutePath":"D:/p/readme.md"}').target, 'D:/p/readme.md');
+ // Unknown tools (MCP) still get a row: the tool name and its arguments.
+ const mcp = describeTool('mcp__dispatch__send', { to: 'boss', text: 'hi' });
+ assert.equal(mcp.act, 'other'); assert.match(mcp.detail.text, /"to": "boss"/);
+});
+test('tool rows: claude tool results close their step, with the output and whether it failed', () => {
+ const r = parseClaude({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_9', content: [{ type: 'text', text: '3 passing' }] }, { type: 'tool_result', tool_use_id: 'toolu_8', is_error: true, content: 'Exit code 1\nboom' }] } });
+ assert.deepEqual(r.results, [{ id: 'toolu_9', ok: true, output: '3 passing' }, { id: 'toolu_8', ok: false, output: 'Exit code 1\nboom' }]);
+ assert.deepEqual(r.answered, ['toolu_9', 'toolu_8']); assert.equal(r.turn, undefined);
+});
+test('tool rows: codex shell calls, its exec scripts and their outputs', () => {
+ const shell = parseCodex({ type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 'c1', arguments: JSON.stringify({ command: ['bash', '-lc', 'npm test'] }) } }).steps[0];
+ assert.equal(shell.act, 'run'); assert.equal(shell.target, 'npm test'); assert.equal(shell.id, 'c1');
+ const run = parseCodex({ type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'c2', input: 'text((await tools.exec_command({cmd:`git status --short`})).output)' } }).steps[0];
+ assert.equal(run.act, 'run'); assert.equal(run.target, 'git status --short');
+ const patch = parseCodex({ type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'c3', input: 'await tools.apply_patch(`*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n+more\n*** End Patch`)' } }).steps[0];
+ assert.equal(patch.act, 'edit'); assert.equal(patch.target, 'src/a.ts'); assert.equal(patch.detail.added, 2); assert.equal(patch.detail.removed, 1);
+ assert.match(patch.detail.diff, /-old\n\+new/);
+ const out = parseCodex({ type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'c2', output: [{ type: 'input_text', text: 'Script completed\nWall time 0.4 seconds\nOutput:\n' }, { type: 'input_text', text: ' M src/a.ts' }] } });
+ assert.deepEqual(out.results, [{ id: 'c2', ok: true, output: 'M src/a.ts' }]);
+ const failed = parseCodex({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: 'Exit code: 1\nWall time: 2s\nOutput:\nnpm ERR!' } });
+ assert.equal(failed.results[0].ok, false);
+});
+test('tool rows: an opencode tool part gives its step first, then its result once, when it completes', () => {
+ const seen = new Set();
+ const running = parseOpencode({}, [{ id: 'p1', data: { type: 'tool', tool: 'bash', state: { status: 'running', input: { command: 'ls' } } } }], seen);
+ assert.equal(running.steps[0].act, 'run'); assert.equal(running.results, undefined);
+ const done = parseOpencode({}, [{ id: 'p1', data: { type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'ls' }, output: 'a.txt' } } }], seen);
+ assert.deepEqual(done.steps, []); assert.deepEqual(done.results, [{ id: 'p1', ok: true, output: 'a.txt' }]);
+ assert.equal(parseOpencode({}, [{ id: 'p1', data: { type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'ls' }, output: 'a.txt' } } }], seen).results, undefined);
 });

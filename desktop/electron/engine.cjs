@@ -840,7 +840,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       }
     }
     if (shouldClearAttention(agent.attention, { turn: e.turn, hasSteps: e.steps.length > 0 })) clearAttention(name, agent);
-    notify('activity', { name, steps: e.steps, turn: e.turn, dropLastText });
+    notify('activity', { name, steps: e.steps, turn: e.turn, dropLastText, ...(e.results?.length ? { results: e.results } : {}) });
   };
   // A new agy conversation has no id until its file appears; a resumed one (--conversation) goes on in its own file.
   const watchSession = (provider === 'antigravity' || openCode) && !resumeSession ? null : session;

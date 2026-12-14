@@ -55,6 +55,8 @@ import { Tasks, needsLook } from "./Tasks";
 import type { TaskCard } from "../lib/types";
 import { RemoteBadge, RemoteRailButton, RemoteSettings } from "./Remote";
 import { Servers, RailServers, ServerApprovals } from "./Servers";import { Markdown, firstSentence } from "../components/Markdown";
+import { TrailSteps } from "../components/ToolSteps";
+import { applyResults, type Step, type StepResult } from "../lib/steps";
 import { Sidebar, type AgentInfo } from "./Sidebar";
 import { providers, labels } from "../lib/data";
 import type { AgentContext, AgentQuestion, Message } from "../lib/types";
@@ -200,7 +202,6 @@ function ChatMessage({ message, children }: { message: Message; children: React.
     <div className={"msg-fold-body" + (open ? " open" : "")}><div><MessageBody message={message} /></div></div>
   </>;
 }
-type Step = { kind: "thinking" | "tool" | "text"; text: string };
 type Trail = { steps: Step[]; live: boolean; since: number; took?: number };
 const duration = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 // The same small star the CLIs spin while they think.
@@ -222,8 +223,6 @@ function ActivityTrail({ steps, live, since, took, provider, starting }: { steps
   const tools = steps.filter(s => s.kind === "tool").length;
   const last = steps.at(-1);
   const verb = starting ? `Starting ${labels[provider] || provider}` : !last || last.kind === "thinking" ? "Thinking" : last.kind === "tool" ? "Working" : "Writing";
-  const shown = open ? steps : live ? steps.slice(-4) : [];
-  const offset = steps.length - shown.length;
   return <div className={"trail" + (live ? " is-live" : "")}>
     <button type="button" className="trail-head" aria-expanded={open} disabled={!steps.length} onClick={() => setOpen(!open)}>
       {live ? (provider === "claude" ? <Spark /> : <ProviderIcon className="trail-icon" provider={provider} alt="" aria-hidden="true" />) : <CheckIcon className="trail-done" aria-hidden="true" />}
@@ -232,12 +231,8 @@ function ActivityTrail({ steps, live, since, took, provider, starting }: { steps
       {tools > 0 && <span className="trail-count">{tools} {tools === 1 ? "step" : "steps"}</span>}
       {steps.length > 0 && <ChevronDownIcon className="trail-chev" aria-hidden="true" />}
     </button>
-    {shown.length > 0 && <ol className="trail-steps">{shown.map((s, i) => {
-      const cut = s.text.indexOf(" · ");
-      return <li key={offset + i} className={"trail-" + s.kind}>
-        {s.kind === "text" ? <Markdown text={s.text} /> : s.kind === "thinking" ? (s.text || "Thinking") : cut > 0 ? <><b>{s.text.slice(0, cut)}</b><span>{s.text.slice(cut + 3)}</span></> : <b>{s.text}</b>}
-      </li>;
-    })}</ol>}
+    {/* Live: every step as it comes (tool rows show they run, then their result). Over: folded into the head. */}
+    {(open || live) && steps.length > 0 && <TrailSteps steps={steps} live={live} all={open} />}
   </div>;
 }
 /** Hover card: which agent this is, what it is for, what it runs on and who it reports to. */
@@ -634,11 +629,12 @@ export function App() {
   }, [demo, sidebar, workspace]);
   const [trail, setTrail] = useState<Record<string, Trail>>({});
   const [questions, setQuestions] = useState<Record<string, AgentQuestion>>({});
-  useEffect(() => window.army.on("activity", (e: { name: string; steps: Step[]; turn?: boolean; dropLastText?: boolean }) => setTrail(t => {
+  useEffect(() => window.army.on("activity", (e: { name: string; steps: Step[]; turn?: boolean; dropLastText?: boolean; results?: StepResult[] }) => setTrail(t => {
     const now = Date.now(), old = t[e.name];
     // A turn Dispatch already showed as started (the message was just sent) keeps its clock.
     const prev: Trail = e.turn === true ? { steps: [], live: true, since: old?.live && !old.steps.length ? old.since : now } : old || { steps: [], live: true, since: now };
-    const steps = [...prev.steps, ...e.steps];
+    // A tool's result comes after its call (often in a later event): it marks that step done or failed.
+    const steps = applyResults([...prev.steps, ...e.steps], e.results);
     // The closing text of a turn is the chat message itself, so it leaves the step list.
     if (e.dropLastText) { const i = steps.map(s => s.kind).lastIndexOf("text"); if (i >= 0) steps.splice(i, 1); }
     return { ...t, [e.name]: { steps: steps.slice(-80), live: e.turn === undefined ? prev.live : e.turn, since: prev.since, took: e.turn === false ? now - prev.since : e.turn === true ? undefined : prev.took } };
