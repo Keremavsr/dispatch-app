@@ -1081,7 +1081,7 @@ export function App() {
     void wait.promise.then(() => hideBoot());
   }, [bootReady, bootResuming, onAgentPage, ide, office, needsFolder]);
   const showSidebar = agents.length > 0 && !showHome && ["agent", "overview"].includes(view);
-  const agentFeed = messages.filter(m => m.from !== "you" && m.to !== "you");
+  const agentFeed = messages.filter(m => m.from !== "you" && m.to !== "you" && m.to !== "orchestrator");
   const pairs = [...new Set(agentFeed.map(m => [m.from, m.to].sort().join(" ↔ ")))];
   const SUB_VIEWS: [string, string][] = [["tasks", "Tasks"], ["comms", "Messages"], ["plugins", "Plugins"], ["templates", "Templates"], ["skills", "Skills"], ["memory", "Memory"]];
   const searchItems = [...agents.map(a => ({ id: a, label: a, hint: "Agent" })), ...NAV.map(([id, , label]) => ({ id: "view:" + id, label, hint: "View" })), ...SUB_VIEWS.map(([id, label]) => ({ id: "view:" + id, label, hint: "View" }))].filter(x => x.label.toLowerCase().includes(query.toLowerCase()));
