@@ -23,7 +23,7 @@ export function candidateLines(c: Candidate): Line[] {
     case "memory_session_card": return [{ name: a.label, text: a.body }];
     case "memory_receipt": return [{ name: a.project || "", text: a.summary }];
     case "memory_task": return [{ name: a.title || a.id, text: a.action === "update" ? Object.entries(a.changes || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") : a.body || a.status || "" }];
-    case "memory_learn": return [{ name: a.title, text: a.summary }];
+    case "memory_learn": return [{ name: a.title, text: a.summary || a.body }];
     case "memory_observation": return [{ name: a.type || "", text: a.text }, ...(a.quote ? [{ name: "", text: `"${a.quote}"` }] : [])];
     case "memory_compact": return [{ name: a.file, text: "old cards move to the archive, word for word" }];
     default: return [];
@@ -31,7 +31,8 @@ export function candidateLines(c: Candidate): Line[] {
 }
 
 // Stored facts start with dates and internal entry names; people read them without that noise.
-const tidy = (t: string) => t.replace(/^\(?\d{4}-\d{2}-\d{2}[^:)]*\)?\s*[:,-]?\s*/, "").replace(/^\(?(?:said|added|later)[^)]*\)\s*:?\s*/i, "");
+// A suggestion can miss a field (an agent left it out, or an older file): show an empty line, never throw.
+export const tidy = (t: unknown) => String(t ?? "").replace(/^\(?\d{4}-\d{2}-\d{2}[^:)]*\)?\s*[:,-]?\s*/, "").replace(/^\(?(?:said|added|later)[^)]*\)\s*:?\s*/i, "");
 const entry = (name: string) => name === "user" ? "About you" : name;
 export function CandidateLines({ c }: { c: Candidate }) {
   return <ul className="mb-lines">{candidateLines(c).map((l, i) => <li key={i} className={l.gone ? "gone" : ""}>{l.name && <b>{entry(l.name)}</b>}<span>{tidy(l.text)}</span></li>)}</ul>;
