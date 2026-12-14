@@ -108,7 +108,7 @@ export type { Draft as ToolDraft };
 /** A tool's own web page, shown as a view of its own (rail tab under Servers). */
 /** What a tool page reports about itself with postMessage({type:"dispatch:tool-status", status}) (Wolf: who is talking in a
  * call, unread count, ringing). Shown on its rail icon. Only messages from that tool's own iframe count. */
-export type ToolStatus = { live?: boolean; title?: string; people?: { id: string; name: string; avatar?: string | null; speaking?: boolean; muted?: boolean }[]; speaking?: string[]; unread?: number; ringing?: string | null; pending?: number };
+export type ToolStatus = { live?: boolean; me?: { speaking?: boolean; muted?: boolean; deafened?: boolean } | null; title?: string; people?: { id: string; name: string; avatar?: string | null; speaking?: boolean; muted?: boolean }[]; speaking?: string[]; unread?: number; ringing?: string | null; pending?: number };
 const frames = new Map<Window, string>();
 let statuses: Record<string, ToolStatus> = {};
 const statusSubs = new Set<() => void>();
@@ -116,7 +116,12 @@ if (typeof window !== "undefined") window.addEventListener("message", e => {
   const id = e.source ? frames.get(e.source as Window) : undefined;
   if (!id || e.data?.type !== "dispatch:tool-status" || typeof e.data.status !== "object") return;
   statuses = { ...statuses, [id]: e.data.status }; statusSubs.forEach(f => f());
+  // My own voice state in a tool's call (Wolf) shows on the tray icon: talking, muted or deafened.
+  const me = Object.values(statuses).find(s => s.live && s.me)?.me || null;
+  const key = me ? `${!!me.speaking}${!!me.muted}${!!me.deafened}` : "";
+  if (key !== trayKey) { trayKey = key; window.army.trayVoice?.(me ? { speaking: !!me.speaking, muted: !!me.muted, deafened: !!me.deafened } : null); }
 });
+let trayKey = "";
 export const getToolStatus = (id: string): ToolStatus | undefined => statuses[id];
 export function useToolStatus(id: string): ToolStatus | undefined {
   return useSyncExternalStore(cb => { statusSubs.add(cb); return () => { statusSubs.delete(cb); }; }, () => statuses[id]);

@@ -44,6 +44,7 @@ declare global {
   interface Window {
     army: {
       packs: { pending(): Promise<string | null>; [key: string]: any };
+      trayVoice?(state: { speaking: boolean; muted: boolean; deafened: boolean } | null): void;
       move: {
         exportInfo(): Promise<{ root: string }>; scan(root: string): Promise<MoveRepo[]>; clone(paths: string[], root?: string): Promise<MoveClone[]>;
         export(password: string, local: Record<string, string>, target?: string, repos?: { root: string; list: MoveRepo[] } | null): Promise<{ file: string; size: number; contents: MoveContents } | null>;

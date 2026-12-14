@@ -497,6 +497,36 @@ ipcMain.handle('voice:capture', (_e, on) => { voiceCapture = !!on; registerVoice
 ipcMain.on('overlay:close', () => { overlay?.hide(); overlayOn = false; });
 
 // ── Tray ──
+// A call in a tool page (Wolf) shows my voice on the tray and taskbar icon: talking, muted or deafened.
+// Every tab's page reports its own state; the one that is in a call wins.
+let trayIdle = null;
+const trayVoices = new Map();
+function trayVoiceIcon(name) {
+  const file = path.join(__dirname, '..', app.isPackaged ? 'dist' : 'public', `tray-${name}.png`);
+  const img = nativeImage.createFromPath(file);
+  return img.isEmpty() ? null : img;
+}
+function showTrayVoice() {
+  const st = [...trayVoices.values()].find(Boolean) || null;
+  const name = !st ? null : st.deafened ? 'deafened' : st.muted ? 'muted' : st.speaking ? 'speaking' : 'call';
+  const tip = { deafened: 'Dispatch · in a call, mic and sound off', muted: 'Dispatch · in a call, mic off', speaking: 'Dispatch · talking', call: 'Dispatch · in a call' }[name] || 'Dispatch';
+  if (tray && !tray.isDestroyed()) {
+    const img = (name && name !== 'call' && trayVoiceIcon(name)) || trayIdle;
+    if (img) tray.setImage(process.platform === 'darwin' ? img.resize({ width: 18, height: 18 }) : img);
+    tray.setToolTip(tip);
+  }
+  if (process.platform === 'win32' && win && !win.isDestroyed()) {
+    const badge = name && name !== 'call' ? trayVoiceIcon(name) : null;
+    win.setOverlayIcon(badge ? badge.resize({ width: 16, height: 16 }) : null, badge ? tip : '');
+  }
+}
+ipcMain.on('tray:voice', (e, st) => {
+  const id = e.sender.id;
+  if (!trayVoices.has(id)) e.sender.once('destroyed', () => { trayVoices.delete(id); showTrayVoice(); });
+  trayVoices.set(id, st && typeof st === 'object' ? { speaking: !!st.speaking, muted: !!st.muted, deafened: !!st.deafened } : null);
+  showTrayVoice();
+});
+
 function createTray() {
   const { Tray, BrowserWindow, screen } = require('electron');
   const trayFile = path.join(__dirname, '..', app.isPackaged ? 'dist' : 'public', 'tray.png');
@@ -511,6 +541,7 @@ function createTray() {
   }
   tray = new Tray(trayImg);
   tray.setToolTip('Dispatch');
+  trayIdle = trayImg;
   // Custom right-click menu: one hidden, reused window (opens instantly), placed next to the tray icon.
   trayWin = new BrowserWindow({ width: 280, height: 300, show: false, frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, webPreferences: { backgroundThrottling: false, preload: path.join(__dirname, 'tray-preload.cjs'), contextIsolation: true, nodeIntegration: false } });
   void trayWin.loadFile(path.join(__dirname, 'tray-menu.html'));
