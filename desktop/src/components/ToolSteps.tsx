@@ -80,13 +80,16 @@ function GroupRow({ steps, indexes, all, live }: { steps: Step[]; indexes: numbe
   </li>;
 }
 
+const LIVE_ROWS = 4;
+
 /**
  * The steps of a turn in the order they came: text the agent wrote between tool calls, thinking, and tool rows.
  * While the turn runs, thinking shows only as the newest step (the head says "Thinking" anyway); opened, all of it.
  */
 export function TrailSteps({ steps, live, all }: { steps: Step[]; live: boolean; all?: boolean }) {
   const items = groupSteps(steps);
-  const shown = all ? items : items.filter(it => it.type === "group" || steps[it.index].kind !== "thinking" || it.index === steps.length - 1);
+  // While it runs, like the CLI: only the newest few rows; the head opens the whole list.
+  const shown = all ? items : items.filter(it => it.type === "group" || steps[it.index].kind !== "thinking" || it.index === steps.length - 1).slice(-LIVE_ROWS);
   if (!shown.length) return null;
   return <ol className="trail-steps">{shown.map(it => {
     if (it.type === "group") return <GroupRow key={"g" + it.indexes[0]} steps={it.indexes.map(i => steps[i])} indexes={it.indexes} all={steps} live={live} />;
