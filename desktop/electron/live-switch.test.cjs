@@ -90,8 +90,8 @@ test('Claude applies /model and /effort immediately when idle; Codex restarts wi
   assert.equal(codexRestarts, 2);
 });
 
-test('mid-turn switches queue, coalesce same-field, preserve model+effort, and notify on confirm', async () => {
-  const agent = makeAgent({ inFlight: true, atPrompt: false });
+test('switches while menu keys are typed queue, coalesce same-field, preserve model+effort, and notify on confirm', async () => {
+  const agent = makeAgent({ inFlight: true, atPrompt: false, answering: true });
   const saved = { stopped: false, template: { provider: 'claude' } };
   const writes = [];
   const events = [];
@@ -118,9 +118,8 @@ test('mid-turn switches queue, coalesce same-field, preserve model+effort, and n
   assert.deepEqual(writes, []);
   assert.deepEqual(events, []);
 
-  // Agent finishes turn and returns to prompt.
-  agent.inFlight = false;
-  agent.atPrompt = true;
+  // The menu answer is done (the turn may still run): the slashes go in.
+  agent.answering = false;
   await sleep(60);
   clearPendingSwitches(agent);
 
@@ -191,7 +190,8 @@ test('Claude bypassPermissions switches live (and queues mid-turn); Antigravity 
 });
 
 test('stale or stopped agent drops pending switches without writing', async () => {
-  let current = makeAgent({ inFlight: true, atPrompt: false });
+  // A menu on screen (blocked): the slash waits.
+  let current = makeAgent({ inFlight: true, atPrompt: false, blocked: true });
   const saved = { stopped: false, template: { provider: 'claude' } };
   const writes = [];
   const r = await applyAgentSwitch({
@@ -213,6 +213,23 @@ test('stale or stopped agent drops pending switches without writing', async () =
   current = makeAgent();
   old.inFlight = false;
   old.atPrompt = true;
+  old.blocked = false;
   await sleep(30);
   assert.deepEqual(writes, []);
+});
+
+test('Claude takes /effort and /model mid-turn right away, but not while a menu is up', async () => {
+  const busy = makeAgent({ inFlight: true, atPrompt: false });
+  const saved = { stopped: false, template: { provider: 'claude' } };
+  const writes = [];
+  const base = { name: 'boss', saved, isCurrentAgent: () => true, applySlash: (_a, s) => writes.push(s), applyPermission: async () => true, restart: () => ({ mode: 'restarted' }), pollMs: 10, maxTries: 50 };
+  const r = await applyAgentSwitch({ ...base, agent: busy, field: 'effort', value: 'max' });
+  assert.equal(r.mode, 'applied');
+  assert.deepEqual(writes, ['/effort max']);
+  const menu = makeAgent({ blocked: true });
+  const q = await applyAgentSwitch({ ...base, agent: menu, field: 'model', value: 'opus' });
+  assert.equal(q.mode, 'queued');
+  menu.blocked = false; menu.inFlight = true; menu.atPrompt = false;
+  await sleep(40);
+  assert.deepEqual(writes, ['/effort max', '/model opus']);
 });

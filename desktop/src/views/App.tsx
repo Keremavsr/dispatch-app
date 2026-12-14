@@ -855,7 +855,7 @@ export function App() {
       }
       const r = await window.army.setModel(name, model);
       if (r.mode !== "queued") setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], model } }));
-      if (r.mode === "queued") setToast({ text: `Model switch queued for ${name}; it applies when the agent is idle.`, tone: "working" });
+      if (r.mode === "queued") setToast({ text: `Model switch for ${name} goes in as soon as the question on its screen is answered.`, tone: "working" });
     } catch (e) { setError(String(e)); }
   };
   const switchEffort = async (name: string, effort: string) => {
@@ -869,7 +869,7 @@ export function App() {
       }
       const r = await window.army.setEffort(name, effort);
       if (r.mode !== "queued") setAgentTemplates(t => ({ ...t, [name]: { ...tplOf(name), ...t[name], effort } }));
-      if (r.mode === "queued") setToast({ text: `Effort change queued for ${name}; it applies when the agent is idle.`, tone: "working" });
+      if (r.mode === "queued") setToast({ text: `Effort change for ${name} goes in as soon as the question on its screen is answered.`, tone: "working" });
     } catch (e) { setError(String(e)); }
   };
   const switchPermission = async (name: string, permission: string) => {
@@ -1026,8 +1026,18 @@ export function App() {
     } catch (e) { setError(clean(e)); }
   };
   const needs = Object.keys(attention).length;
-  const trustWaiting = Object.entries(attention).filter(([, reason]) => reason === "Trust folder").map(([name]) => name);
+  // Answered from the dialog: the CLI often redraws a moment later, and the dialog standing there meanwhile read as a
+  // second trust question (a second click sent the keys again). Hidden for those agents unless it is still up after 10 s.
+  const [trustSent, setTrustSent] = useState<Record<string, number>>({});
+  const [, setTrustTick] = useState(0);
+  const trustWaitingAll = Object.entries(attention).filter(([, reason]) => reason === "Trust folder").map(([name]) => name);
+  const trustWaiting = trustWaitingAll.filter(n => !(trustSent[n] && Date.now() - trustSent[n] < 10000));
   const trustKey = trustWaiting.join(",");
+  useEffect(() => {
+    if (!Object.keys(trustSent).length) return;
+    const t = setTimeout(() => { setTrustSent(s => Object.fromEntries(Object.entries(s).filter(([n, at]) => trustWaitingAll.includes(n) && Date.now() - at < 10000))); setTrustTick(x => x + 1); }, 10200);
+    return () => clearTimeout(t);
+  }, [trustSent, trustWaitingAll.join(",")]);
   // trustLater: the dialog stepped aside for the terminal of an agent that has to be answered by hand.
   const trustSeen = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -1043,7 +1053,7 @@ export function App() {
   }, [trustLater, trustKey, view, mode, selected]);
   const trustAll = async () => {
     setTrusting(true);
-    try { const manual = await window.army.attention.trust(); setTrustManual(manual); }
+    try { const waiting = trustWaiting; const manual = await window.army.attention.trust(); setTrustManual(manual); const now = Date.now(); setTrustSent(s => ({ ...s, ...Object.fromEntries(waiting.filter(n => !manual.includes(n)).map(n => [n, now])) })); }
     catch (e) { setError(clean(e)); }
     finally { setTrusting(false); }
   };

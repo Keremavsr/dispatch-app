@@ -9,10 +9,14 @@ import { UsageDetails } from "../components/Usage";
 import { useUsage } from "../lib/usage";
 import type { Account } from "../lib/types";
 import { CustomAIForm, customIcon, type CustomItem } from "./CustomAI";
+import { AccountPicker } from "./AccountPicker";
 import "./providers.css";
 
 const SUPPORTS_USAGE = ["claude", "codex", "antigravity"];
-const MULTI_ACCOUNT_PROVIDERS = ["claude", "codex"];
+const MULTI_ACCOUNT_PROVIDERS = ["claude", "codex", "qoder"];
+// One sign-in per computer: "Use another account" signs out and in again.
+const SWITCH_LOGIN_PROVIDERS = ["antigravity", "opencode", "gemini", "copilot"];
+const errText = (e: unknown) => String((e as Error)?.message || e).replace(/^.*?Error invoking remote method '[^']+': (?:Error: )?/, "");
 
 type Status = { id: string; name: string; installed: boolean; version?: string; path?: string; auth: string; detail?: string; models?: string[]; canLogout?: boolean; canRepair?: boolean; update?: string; latest?: string };
 const api = () => (window as any).army.providers;
@@ -42,12 +46,6 @@ export function Providers({ focus = "" }: { focus?: string }) {
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [task, setTask] = useState<{ id: string; kind: string; name: string; done?: boolean; code?: number } | null>(null);
   const [accounts, setAccounts] = useState<Record<string, Account[]>>({});
-  const [accountModal, setAccountModal] = useState<string | null>(null);
-  const [newAccountLabel, setNewAccountLabel] = useState("");
-  const [addingAccount, setAddingAccount] = useState(false);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [accountError, setAccountError] = useState("");
   const [actionError, setActionError] = useState("");
 
   const loadAccounts = async (provider?: string) => {
@@ -109,163 +107,29 @@ export function Providers({ focus = "" }: { focus?: string }) {
   };
   const closeTask = async () => { if (task) await api().close(task.name); setTask(null); };
   const taskRow = task && rows.find(r => r.id === task.id);
-  const modalRow = accountModal ? rows.find(r => r.id === accountModal) : null;
-  const modalAccounts = accountModal ? (accounts[accountModal] || []) : [];
-
-  const openAccountModal = (provider: string) => {
-    setAccountModal(provider);
-    setNewAccountLabel("");
-    setRenamingId(null);
-    setRenameValue("");
-    setAccountError("");
-    void loadAccounts(provider);
-  };
-
+  // Account picker actions: each returns an error text, or nothing when it worked.
+  const accApi = () => window.army.accounts;
   const activateAccount = async (provider: string, id: string) => {
-    const accApi = window.army.accounts;
-    if (!accApi) return;
-    try {
-      const list = await accApi.activate(provider, id);
-      setAccounts(prev => ({ ...prev, [provider]: list }));
-      setAccountError("");
-      void check(provider);
-    } catch (e) { setAccountError(String((e as Error)?.message || e).replace(/^.*?Error invoking remote method '[^']+': (?:Error: )?/, "")); }
+    try { const list = await accApi()!.activate(provider, id); setAccounts(prev => ({ ...prev, [provider]: list })); void check(provider); void refreshUsage(provider); } catch (e) { return errText(e); }
   };
-
-  const addAccount = async () => {
-    if (!accountModal || !window.army.accounts) return;
-    setAddingAccount(true);
-    setAccountError("");
+  const addAccount = async (provider: string, label: string) => {
     try {
       if (task && !task.done) await api().close(task.name);
-      const res = await window.army.accounts.add(accountModal, newAccountLabel.trim());
-      setAccounts(prev => ({ ...prev, [accountModal]: res.list }));
-      setNewAccountLabel("");
-      setAccountModal(null);
-      setTask({ id: accountModal, kind: "login", name: res.terminal });
-    } catch (e) {
-      setAccountError(String(e));
-    } finally {
-      setAddingAccount(false);
-    }
+      const res = await accApi()!.add(provider, label);
+      setAccounts(prev => ({ ...prev, [provider]: res.list }));
+      setTask({ id: provider, kind: "login", name: res.terminal });
+    } catch (e) { return errText(e); }
   };
-
-  const saveRename = async (provider: string, id: string) => {
-    if (!window.army.accounts) return;
-    try {
-      const list = await window.army.accounts.rename(provider, id, renameValue);
-      setAccounts(prev => ({ ...prev, [provider]: list }));
-      setRenamingId(null);
-      setAccountError("");
-    } catch (e) { setAccountError(String(e)); }
+  const renameAccount = async (provider: string, id: string, label: string) => {
+    try { const list = await accApi()!.rename(provider, id, label); setAccounts(prev => ({ ...prev, [provider]: list })); } catch (e) { return errText(e); }
   };
-
   const removeAccount = async (provider: string, id: string) => {
-    if (!window.army.accounts) return;
-    try {
-      const list = await window.army.accounts.remove(provider, id);
-      setAccounts(prev => ({ ...prev, [provider]: list }));
-      setAccountError("");
-      void check(provider);
-    } catch (e) { setAccountError(String(e)); }
+    try { const list = await accApi()!.remove(provider, id); setAccounts(prev => ({ ...prev, [provider]: list })); void check(provider); } catch (e) { return errText(e); }
   };
 
   return (
     <div className={"page prov-page" + (task ? " with-task" : "")}>
       {deletingLocal && <Dialog title="Remove this provider?" onClose={() => setDeletingLocal(null)} description={`${deletingLocal} will be removed from Dispatch.`} footer={<><Button className="ghost" autoFocus onClick={() => setDeletingLocal(null)}>Cancel</Button><Button className="danger" onClick={() => void removeLocal()}>Remove</Button></>} />}
-      {accountModal && (
-        <Dialog
-          title={`${modalRow?.name || accountModal} accounts`}
-          size="md"
-          onClose={() => setAccountModal(null)}
-          description="Click an account to make it active for new agents and usage meters."
-          footer={<>
-            <input
-              aria-label="New account label"
-              placeholder="Account label (e.g. Work)"
-              value={newAccountLabel}
-              disabled={modalAccounts.length >= 10 || addingAccount}
-              onChange={e => setNewAccountLabel(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter" && modalAccounts.length < 10 && !addingAccount) void addAccount(); }}
-              style={{ flex: 1, minWidth: 0 }}
-            />
-            <Button className="primary" disabled={modalAccounts.length >= 10 || addingAccount} onClick={() => void addAccount()}>
-              {addingAccount ? "Opening…" : "+ Add account"}
-            </Button>
-          </>}
-        >
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 340, overflowY: "auto" }}>
-            {modalAccounts.map(acc => (
-              <div
-                key={acc.id}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "7px 10px",
-                  borderRadius: 8,
-                  border: acc.active ? "1px solid var(--accent)" : "1px solid var(--line)",
-                  background: acc.active ? "var(--surface-2)" : "transparent",
-                }}
-              >
-                {renamingId === acc.id ? (
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1 }}>
-                    <input
-                      autoFocus
-                      aria-label="Rename account"
-                      value={renameValue}
-                      onChange={e => setRenameValue(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === "Enter") void saveRename(accountModal, acc.id);
-                        if (e.key === "Escape") setRenamingId(null);
-                      }}
-                      style={{ flex: 1, minWidth: 0 }}
-                    />
-                    <Button className="primary" onClick={() => void saveRename(accountModal, acc.id)}>Save</Button>
-                    <Button className="ghost" onClick={() => setRenamingId(null)}>Cancel</Button>
-                  </div>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void activateAccount(accountModal, acc.id)}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        textAlign: "left",
-                        background: "none",
-                        border: "none",
-                        padding: 0,
-                        color: "inherit",
-                        cursor: "pointer",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 2,
-                      }}
-                    >
-                      <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <b>{acc.label}</b>
-                        {acc.active && <span className="tag">Active</span>}
-                      </span>
-                      {(acc.email || acc.plan) && (
-                        <small style={{ color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {[acc.email, acc.plan].filter(Boolean).join(" · ")}
-                        </small>
-                      )}
-                    </button>
-                    <Button className="ghost" onClick={() => { setRenamingId(acc.id); setRenameValue(acc.label); }}>Rename</Button>
-                    {acc.id !== "default" && (
-                      <Button className="danger-ghost" onClick={() => void removeAccount(accountModal, acc.id)}>Remove</Button>
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
-            {modalAccounts.length >= 10 && <small style={{ color: "var(--muted)" }}>Maximum of 10 accounts reached.</small>}
-            {accountError && <small role="alert" style={{ color: "var(--danger, #e5534b)" }}>{accountError}</small>}
-          </div>
-        </Dialog>
-      )}
       <div className="view-heading"><h1>Providers</h1><span className="grow" /><button className="button secondary local-add-toggle" type="button" aria-label={localFormOpen ? "Close custom AI form" : "Add custom AI"} aria-expanded={localFormOpen} onClick={() => localFormOpen ? setLocalFormOpen(false) : openForm(null)}>{localFormOpen ? <XMarkIcon aria-hidden="true" /> : <PlusIcon aria-hidden="true" />}<span>{localFormOpen ? "Close" : "Custom AI"}</span></button></div>
       <div className="prov-list">
         <div className={"local-form-collapse " + (localFormOpen ? "open" : "")} aria-hidden={!localFormOpen} inert={!localFormOpen}><div className="local-form-inner">
@@ -295,7 +159,9 @@ export function Providers({ focus = "" }: { focus?: string }) {
               <div><h2>{p.name}</h2>
                 <p><StatusDot tone={tone} label={label} /><span>{p.installed ? [p.version && `v${p.version}`, p.detail].filter(Boolean).join(" · ") || "Installed" : "Not found on this computer"}</span>
                   {p.update === "current" && <span className="prov-upd"> · Up to date</span>}
-                  {p.update === "available" && <span className="prov-upd new"> · Update available v{p.latest}</span>}</p></div>
+                  {p.update === "available" && <span className="prov-upd new"> · Update available v{p.latest}</span>}</p>
+                {p.installed && (MULTI_ACCOUNT_PROVIDERS.includes(p.id) || (SWITCH_LOGIN_PROVIDERS.includes(p.id) && p.auth === "signed-in")) && <AccountPicker provider={p.id} name={p.name} multi={MULTI_ACCOUNT_PROVIDERS.includes(p.id)} accounts={accounts[p.id] || []} current={/@/.test(p.detail || "") ? p.detail! : ""}
+                  onActivate={id => activateAccount(p.id, id)} onAdd={label => addAccount(p.id, label)} onRename={(id, label) => renameAccount(p.id, id, label)} onRemove={id => removeAccount(p.id, id)} onSwitchLogin={() => void act(p.id, "switch")} />}</div>
               {w && <div className="prov-flap" aria-label={`${Math.round(w.usedPercent)}% used, ${w.label}`}>
                 <span className="prov-flap-digits">{String(Math.round(w.usedPercent)).padStart(2, "0").split("").map((d, k) => <span key={k} className="flap" style={{ animationDelay: `${120 + k * 90}ms` }}><span>{d}</span></span>)}<span className="flap pct"><span>%</span></span></span>
                 <small>used · {w.label}</small>
@@ -309,7 +175,6 @@ export function Providers({ focus = "" }: { focus?: string }) {
               {p.update === "available" && <Button className="primary" onClick={() => act(p.id, "update")}>Update</Button>}
               {p.update === "manual" && <Button className="ghost" onClick={() => act(p.id, "update")}>Check for updates</Button>}
               {p.installed && <Button className="secondary" onClick={() => refreshModels(p.id)} disabled={busy[p.id]}>Refresh models</Button>}
-              {p.installed && MULTI_ACCOUNT_PROVIDERS.includes(p.id) && <Button className="secondary" onClick={() => openAccountModal(p.id)}>Switch account · {(accounts[p.id]?.find(a => a.active)?.label) || "Default"}</Button>}
               <span className="grow" />
               {p.installed && p.auth === "signed-in" && p.canLogout && <Button className="ghost" onClick={() => act(p.id, "logout")}>Sign out</Button>}
               {p.installed && <Button className="danger-ghost" title="Uninstall" onClick={() => act(p.id, "uninstall")}>Uninstall</Button>}

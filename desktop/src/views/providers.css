@@ -141,3 +141,36 @@ button.cai-chip.add { gap: 4px; padding: 0 10px; background: transparent; color:
 button.cai-chip.add svg { width: 11px; height: 11px; }
 button.cai-chip.add:hover { color: var(--text); background: var(--hover); }
 @media (prefers-reduced-motion: reduce) { .cai-models > li, .cai-hint, .cai-status { animation: none; } .cai-seg-glider, .cai-reveal { transition: none; } }
+
+/* Account picker under the provider's name (AccountPicker.tsx): a quiet trigger, the app's dropdown for the list. */
+.acct-trigger { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin-top: 10px; height: 30px; padding: 0 8px 0 10px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: var(--text); font: inherit; font-size: var(--text-sm); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+.acct-trigger:hover, .acct-trigger.open { background: var(--hover); border-color: var(--line-strong); }
+.acct-trigger:focus-visible { outline: 2px solid var(--text-2); outline-offset: 2px; }
+.acct-trigger-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-trigger-label { color: var(--text-3); white-space: nowrap; }
+.acct-trigger svg { flex: none; width: 14px; height: 14px; color: var(--text-3); }
+.acct-menu { max-width: 380px; }
+.acct-row { position: relative; display: flex; align-items: center; border-radius: var(--radius); transition: background var(--dur-fast) var(--ease-out); }
+.acct-row:hover { background: var(--hover); }
+.acct-row.on { background: var(--selected, var(--hover)); }
+.acct-row.done { animation: acct-done 1.2s var(--ease-out); }
+@keyframes acct-done { 0% { box-shadow: inset 0 0 0 1.5px var(--text-2); } 100% { box-shadow: inset 0 0 0 1.5px transparent; } }
+.acct-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius); }
+.acct-pick.static { cursor: default; }
+.acct-pick:disabled { cursor: progress; }
+.acct-pick:focus-visible { outline: 2px solid var(--text-2); outline-offset: -2px; }
+.acct-row.pending .acct-text { opacity: .75; }
+.acct-mark { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
+.acct-mark svg { width: 14px; height: 14px; }
+.acct-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.acct-text b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-row.on .acct-text b { font-weight: 600; }
+.acct-text small { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-tools { display: flex; gap: 2px; padding-right: 4px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.acct-row:hover .acct-tools, .acct-tools:focus-within { opacity: 1; }
+.acct-tools .icon-button { width: 26px; height: 26px; }
+.acct-tools svg { width: 13px; height: 13px; }
+.acct-edit, .acct-confirm { display: flex; align-items: center; gap: 6px; padding: 4px; }
+.acct-edit input { flex: 1; min-width: 0; height: 30px; }
+.acct-confirm span { flex: 1; min-width: 0; padding-left: 4px; font-size: var(--text-sm); }
+.acct-error { margin: 6px 8px 2px; color: var(--danger); font-size: 12px; }

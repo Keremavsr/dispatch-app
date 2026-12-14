@@ -21,6 +21,13 @@ function isAgentIdleForSwitch(agent) {
   );
 }
 
+// Claude Code takes /model and /effort at any time, also while a turn runs (they change the next request). Waiting for
+// the agent to go idle made the change look ignored. Only a menu on screen (blocked), keys being typed for a menu
+// (answering) or a message being pasted (submitting) must not be typed into.
+function canTypeSlashNow(agent) {
+  return Boolean(agent && agent.ready && !agent.submitting && !agent.answering && !agent.blocked);
+}
+
 function clearPendingSwitches(agent) {
   if (!agent) return;
   if (agent.switchTimer) {
@@ -60,12 +67,15 @@ async function applyAgentSwitch({
         clearPendingSwitches(agent);
         return;
       }
-      if (draining || !isAgentIdleForSwitch(agent)) return;
+      if (draining) return;
       const pending = agent.pendingSwitches;
       if (!pending) {
         clearPendingSwitches(agent);
         return;
       }
+      const slashNow = LIVE_SLASH_PROVIDERS.has(provider) && canTypeSlashNow(agent);
+      const idle = isAgentIdleForSwitch(agent);
+      if (!idle && !(slashNow && ('model' in pending || 'effort' in pending))) return;
       const nextField =
         'model' in pending ? 'model' : 'effort' in pending ? 'effort' : 'permission' in pending ? 'permission' : null;
       if (!nextField) {
@@ -101,7 +111,7 @@ async function applyAgentSwitch({
   if (field === 'model' || field === 'effort') {
     if (LIVE_SLASH_PROVIDERS.has(provider)) {
       const slash = field === 'model' ? `/model ${value}` : `/effort ${value || 'auto'}`;
-      if (isAgentIdleForSwitch(agent) && !agent.switchTimer) {
+      if (canTypeSlashNow(agent) && !agent.switchTimer) {
         applySlash(agent, slash);
         notify?.('agent-setting-applied', { name, field, value });
         return { mode: 'applied' };
@@ -140,6 +150,7 @@ module.exports = {
   LIVE_SLASH_PROVIDERS,
   supportsLivePermission,
   isAgentIdleForSwitch,
+  canTypeSlashNow,
   clearPendingSwitches,
   applyAgentSwitch,
 };

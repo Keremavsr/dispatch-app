@@ -19,7 +19,7 @@ db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT 
  if (!cols.includes('size')) db.exec('ALTER TABLE files ADD COLUMN size INTEGER'); }
 const skipper = createSkipper(root, workerData.indexing);
 const parsers = new Map(), timers = new Map(), seen = new Set(), revisions = new Map(), jobs = new Set();
-const CONCURRENCY = 4; let scanGen = 0;
+const CONCURRENCY = 4, MAX_FILES = 60000, MAX_WALK = 400000; let scanGen = 0;
 let closed=false, watcher, rescanTimer, scanning=false, rescanNeeded=false, burstCount=0, burstStart=0;
 function ignored(relative) { return skipper.skipPath(relative) || (!skipper.pathKept(relative) && skipper.gitignored(relative)); }
 function remove(relative) { db.exec('BEGIN'); try { db.prepare('DELETE FROM symbols WHERE path=?').run(relative); db.prepare('DELETE FROM files WHERE path=?').run(relative); db.exec('COMMIT'); } catch(e){db.exec('ROLLBACK');throw e;} }
@@ -66,6 +66,7 @@ function schedule(file) { const revision=(revisions.get(file)||0)+1;revisions.se
   const out=[], stack=[''];
   while(stack.length && !closed) {
    const relDir=stack.pop(); let entries; try { entries=await fs.promises.readdir(path.join(root,relDir),{withFileTypes:true}); } catch { continue; }
+   if(out.length>MAX_WALK) break;
    for(const e of entries) { const rel=relDir?relDir+'/'+e.name:e.name; if(e.isDirectory()) { if(!skipper.dirSkipped(rel) && (skipper.pathKept(rel) || !skipper.gitignored(rel+'/'))) stack.push(rel); } else if(e.isFile()) out.push(rel); }
   }
   return out;
@@ -104,7 +105,8 @@ function schedule(file) { const revision=(revisions.get(file)||0)+1;revisions.se
     });
     w.on('error',()=>{ if(!closed) rescanNative(); }); watcher={close:async()=>w.close()};
     const gen=++scanGen, queue=[];
-    for(const rel of await walkTree()) if(extensions[path.extname(rel).toLowerCase()]&&!ignored(rel)) { seen.add(rel); queue.push(rel); }
+    // A cap on what is indexed: past it the project is a dump (vendored sites, generated code), not something to look up.
+    for(const rel of await walkTree()) if(extensions[path.extname(rel).toLowerCase()]&&!ignored(rel)) { if(queue.length>=MAX_FILES) { parentPort.postMessage({type:'too-big',limit:MAX_FILES}); break; } seen.add(rel); queue.push(rel); }
     // Initial pass: a few files at a time (stat first, read only when changed), yielding so the shared thread pool is not flooded.
     const lane=async()=>{ let n=0; while(queue.length&&!closed&&gen===scanGen) { const file=path.join(root,queue.pop()); const revision=(revisions.get(file)||0)+1; revisions.set(file,revision); await processFile(file,revision,true); if(++n%8===0) await new Promise(r=>setImmediate(r)); } };
     const pass=Promise.all(Array.from({length:CONCURRENCY},lane)); jobs.add(pass); pass.finally(()=>jobs.delete(pass));

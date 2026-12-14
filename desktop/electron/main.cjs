@@ -233,6 +233,7 @@ function createTab(folder, { defer = false } = {}) {
     changed: () => { saveTabs(); broadcastTabs(); },
     isActive: () => active === tab,
     usage: all => { for (const t of tabs) try { t.engine?.onUsage(all); } catch {} },
+    accountChanged: provider => { for (const t of tabs) try { t.engine?.onAccountChange(provider); } catch (e) { console.error(e); } },
     customTools,
     material: () => materialOn, setTheme: id => setWindowTheme(id),
     voiceKeyOk: () => voiceKeyOk, registerVoiceKey,
@@ -246,6 +247,18 @@ function createTab(folder, { defer = false } = {}) {
   win.contentView.addChildView(view);
   view.webContents.on('did-finish-load', () => { try { view.webContents.setZoomFactor(zoomNow()); } catch {} if (win && !win.isDestroyed()) sendTo(tab, 'window-fullscreen', win.isFullScreen()); });
   view.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  // The tab's page died (out of memory on a huge project, a GPU hiccup): draw it again instead of leaving a black
+  // window. Three deaths within two minutes means it dies on load: show a plain page with a way out.
+  view.webContents.on('render-process-gone', (_e, details) => {
+    if (!details || details.reason === 'clean-exit' || quitting || !tabs.includes(tab)) return;
+    console.error('Tab page gone:', details.reason, details.exitCode);
+    const now = Date.now(); tab.crashes = (tab.crashes || []).filter(t => now - t < 120000); tab.crashes.push(now);
+    if (tab.crashes.length < 3) { setTimeout(() => { try { if (!view.webContents.isDestroyed()) { tab.loaded = false; loadTab(tab); } } catch (e) { console.error(e); } }, 600); return; }
+    const folder = (() => { try { return tab.engine.workspace() || ''; } catch { return ''; } })().replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#e5e5ea;font:14px system-ui,sans-serif"><div style="max-width:440px;text-align:center"><p style="font-size:16px;margin:0 0 8px">This tab keeps stopping</p><p style="color:#8e8e93;margin:0 0 18px;line-height:1.5">${folder || 'This project'} may be too large to show. Your other tabs and agents still run.</p><button onclick="location.href='https://dispatch.invalid/retry'" style="height:32px;padding:0 14px;border-radius:8px;border:1px solid #3a3a3c;background:#1c1c1e;color:#f5f5f7;font:inherit;cursor:pointer">Try again</button></div></body>`;
+    setTimeout(() => { try { view.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); tab.loaded = true; } catch {} }, 300);
+  });
+  view.webContents.on('will-navigate', (e, url) => { if (url !== 'https://dispatch.invalid/retry') return; e.preventDefault(); tab.crashes = []; tab.loaded = false; loadTab(tab); });
   // The preload asks remote:target synchronously on load: attach before the first page starts loading.
   if (tabs.length === 1) remote.attach({ webContents: view.webContents }, globalDir(), require('electron'));
   if (!defer) loadTab(tab);

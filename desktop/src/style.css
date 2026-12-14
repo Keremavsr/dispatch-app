@@ -455,6 +455,10 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .composer-input > * { grid-area: 1 / 1; }
 .composer-mirror { padding: 4px 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; font: inherit; line-height: var(--leading); color: var(--text); pointer-events: none; }
 .composer-input.has-links textarea { color: transparent; caret-color: var(--text); position: relative; }
+/* The words are drawn by the mirror; it sits above the textarea so the textarea's selection (opaque) lies behind them,
+   exactly like a normal selection. With the mirror below, the selection covered it and selected words vanished. */
+.composer-input.has-links textarea { z-index: 0; }
+.composer-input.has-links .composer-mirror { position: relative; z-index: 1; }
 .composer-input.has-links textarea::selection { color: transparent; }
 .composer-link { color: var(--focus); }
 .link-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
@@ -1999,6 +2003,15 @@ button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
 .rail-folder-grid svg, .rail-folder-grid img { width: 9px !important; height: 9px !important; border-radius: 2px; }
 .rail-folder.open .rail-folder-grid { opacity: 0; transform: scale(.6); }
 .rail-folder.open .rail-folder-icon > svg.rail-folder-open-icon { opacity: 1; transform: none; }
+/* Hover on a closed folder: the small tool icons blur and dim behind it and the folder mark comes up sharp on top
+   (it used to appear over the crisp icons, a muddle). Selectors beat the theme's generic ".rail-item:hover svg". */
+.rail-folder-grid { transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out), filter var(--dur) var(--ease-out); }
+.rail-folder:not(.open) > .rail-folder-head:hover .rail-folder-grid { filter: blur(2.5px) saturate(.6); opacity: .45; transform: scale(.94); }
+:root .rail-folder:not(.open) > .rail-folder-head .rail-folder-icon > svg.rail-folder-open-icon { opacity: 0; transform: scale(.6); z-index: 1; }
+:root .rail-folder:not(.open) > .rail-folder-head:hover .rail-folder-icon > svg.rail-folder-open-icon { opacity: 1; transform: none; }
+.rail-folder-menu { min-width: 170px; }
+.rail-folder-rename { padding: 2px; }
+.rail-folder-rename input { width: 100%; height: 30px; }
 .rail-folder-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur) var(--ease-out); }
 .rail-folder.open > .rail-folder-body { grid-template-rows: 1fr; }
 .rail-folder-inner { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden; opacity: 0; transition: opacity var(--dur) var(--ease-out); }

@@ -189,7 +189,7 @@ async function check(resolveCommand, id, opts = {}) {
     try { status.log = fs.readFileSync(tmpLog, 'utf8'); } catch {}
     try { fs.rmSync(tmpLog, { force: true }); } catch {}
   } else if (p.status) {
-    status = await run(spec, p.status, 12000, opts.env);
+    status = await run(spec, [...(opts.args || []), ...p.status], 12000, opts.env);
   }
   const a = parseAuth(p, status || { ok: true, out: '' }, opts);
   const cache = readCache();
@@ -206,7 +206,7 @@ async function refreshModels(resolveCommand, id, recorded, opts = {}) {
   if (id === 'codex') models = codexCachedModels(opts.accountDir);
   if (id === 'claude') models = withKnown(p, claudeBundleModels());
   if (!models.length && p.models) {
-    try { const r = recorded || await run(resolveCommand(p.bin), p.models, 20000, opts.env); models = parseModels(id, r); } catch {}
+    try { const r = recorded || await run(resolveCommand(p.bin), [...(opts.args || []), ...p.models], 20000, opts.env); models = parseModels(id, r); } catch {}
   }
   if (!models.length) models = p.known;
   const c = readCache(); c[id] = { ...(c[id] || {}), models, updated: new Date().toISOString() }; writeCache(c);
@@ -239,7 +239,7 @@ function allowScriptsEnv(pkg) {
 }
 
 // Returns a spawn spec {file,args,env?} for an interactive action run in an in-app terminal.
-function actionSpec(resolveCommand, id, kind) {
+function actionSpec(resolveCommand, id, kind, opts = {}) {
   const p = PROVIDERS.find(x => x.id === id);
   const shell = (cmd, env) => ({
     ...(WIN ? { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd] } : { file: process.platform === 'darwin' ? (process.env.SHELL || '/bin/zsh') : '/bin/sh', args: ['-lc', cmd] }),
@@ -253,6 +253,14 @@ function actionSpec(resolveCommand, id, kind) {
   }
   // agy has no logout subcommand (only /logout inside a session); its token lives in Windows Credential Manager.
   if (WIN && kind === 'logout' && id === 'antigravity') return shell('cmdkey /delete:gemini:antigravity; if ($LASTEXITCODE -eq 0) { Write-Host "Signed out of Antigravity." } else { Write-Host "No saved Antigravity sign-in found." }');
+  // Switch account for CLIs with one login per computer: sign out, then straight into the sign-in.
+  if (kind === 'switch') {
+    const bin = resolveCommand(p.bin); const q = s => WIN ? `'${String(s).replace(/'/g, "''")}'` : `'${String(s).replace(/'/g, "'\\''")}'`;
+    const call = args => WIN ? `& ${q(bin.file)} ${[...bin.args, ...args].map(q).join(' ')}` : [bin.file, ...bin.args, ...args].map(q).join(' ');
+    const out = id === 'antigravity' ? (WIN ? 'cmdkey /delete:gemini:antigravity | Out-Null' : '') : p.logout ? call(p.logout) : '';
+    const login = id === 'antigravity' ? call(['login']) : call(p.login || []);
+    return shell([out, login].filter(Boolean).join(WIN ? '; ' : ' ; '));
+  }
   if (kind === 'install') return shell(p.install, p.pkg && /^npm\s+install\b/.test(p.install) ? allowScriptsEnv(p.pkg) : undefined);
   if (kind === 'uninstall') return shell(p.uninstall);
   if (kind === 'update') {
@@ -261,7 +269,8 @@ function actionSpec(resolveCommand, id, kind) {
   }
   const base = resolveCommand(p.bin);
   const args = kind === 'login' ? p.login : kind === 'logout' ? (p.logout || []) : [];
-  return { file: base.file, args: [...base.args, ...args] };
+  const accountArgs = opts.args || (opts.account ? require('./accounts.cjs').argsFor(id, opts.account) : []);
+  return { file: base.file, args: [...base.args, ...accountArgs, ...args] };
 }
 
 // Models a CLI reported earlier are kept, and the known ones always added: a model released after the last refresh

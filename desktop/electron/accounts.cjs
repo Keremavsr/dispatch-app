@@ -4,7 +4,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const PROVIDERS = ['claude', 'codex'];
+// Qoder keeps its login under a config root it takes as a flag (--config-dir). Antigravity, Gemini CLI, Copilot and
+// OpenCode keep one login per computer (agy: the OS credential store, whatever its data dir), so they switch by
+// signing out and in again instead (providers 'switch' action).
+const PROVIDERS = ['claude', 'codex', 'qoder'];
 const MAX_ACCOUNTS = 10;
 
 const ENV_VARS = {
@@ -15,6 +18,7 @@ const ENV_VARS = {
 function defaultDir(provider, userHome = os.homedir()) {
   if (provider === 'claude') return process.env.CLAUDE_CONFIG_DIR || path.join(userHome, '.claude');
   if (provider === 'codex') return process.env.CODEX_HOME || path.join(userHome, '.codex');
+  if (provider === 'qoder') return path.join(userHome, '.qoder');
   return '';
 }
 
@@ -23,6 +27,13 @@ function envFor(provider, account) {
   const key = ENV_VARS[provider];
   if (!key) return {};
   return { [key]: account.dir };
+}
+
+// Command-line flags that point a CLI at an account (for CLIs without an environment variable for it).
+function argsFor(provider, account) {
+  if (!account || account.isDefault || account.id === 'default' || !account.dir) return [];
+  if (provider === 'qoder') return ['--config-dir', account.dir];
+  return [];
 }
 
 function dirFor(provider, account, userHome = os.homedir()) {
@@ -67,6 +78,9 @@ function seedAccountDir(provider, srcDir, dstDir) {
       copyFileIfExists(path.join(srcDir, file), path.join(dstDir, file));
     }
     linkOrCopyDir(path.join(srcDir, 'skills'), path.join(dstDir, 'skills'));
+  } else if (provider === 'qoder') {
+    copyFileIfExists(path.join(srcDir, 'settings.json'), path.join(dstDir, 'settings.json'));
+    for (const dir of ['skills', 'plugins']) linkOrCopyDir(path.join(srcDir, dir), path.join(dstDir, dir));
   } else if (provider === 'antigravity') {
     copyFileIfExists(path.join(srcDir, 'settings.json'), path.join(dstDir, 'settings.json'));
     linkOrCopyDir(path.join(srcDir, 'skills'), path.join(dstDir, 'skills'));
@@ -117,6 +131,58 @@ function readAccountMeta(provider, dir) {
     } catch { return { email: '', plan: '' }; }
   }
   return { email: '', plan: '' };
+}
+
+// The CLIs keep each conversation under their config dir, so an agent moved to another account found no transcript to
+// resume and started over ("I don't have the previous conversation"). Before such a start, copy the conversation from
+// whichever account has it into the target account. Returns true when the target holds the conversation afterwards.
+function findCodexRollout(dir, session) {
+  const root = path.join(dir, 'sessions');
+  const walk = (d, depth) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return null; }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isFile() && e.name.endsWith('.jsonl') && e.name.includes(session)) return p;
+      if (e.isDirectory() && depth < 4) { const hit = walk(p, depth + 1); if (hit) return hit; }
+    }
+    return null;
+  };
+  return walk(root, 0);
+}
+function carrySession(provider, { session, cwd, targetDir, sourceDirs = [] }) {
+  if (!session || !targetDir) return false;
+  try {
+    if (provider === 'claude') {
+      const rel = path.join('projects', path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'));
+      const target = path.join(targetDir, rel, `${session}.jsonl`);
+      // Newest copy wins: the account the agent ran on last has the latest turns.
+      const sources = sourceDirs.filter(d => d && path.resolve(d) !== path.resolve(targetDir)).map(d => path.join(d, rel, `${session}.jsonl`)).filter(f => fs.existsSync(f));
+      const newest = sources.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+      if (newest && (!fs.existsSync(target) || fs.statSync(newest).mtimeMs > fs.statSync(target).mtimeMs + 1000)) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(newest, target);
+        // Subagent transcripts and tool results sit in a folder named after the session.
+        const side = newest.slice(0, -'.jsonl'.length);
+        if (fs.existsSync(side)) try { fs.cpSync(side, target.slice(0, -'.jsonl'.length), { recursive: true, force: true }); } catch {}
+      }
+      return fs.existsSync(target);
+    }
+    if (provider === 'codex') {
+      if (findCodexRollout(targetDir, session)) return true;
+      for (const d of sourceDirs) {
+        if (!d || path.resolve(d) === path.resolve(targetDir)) continue;
+        const hit = findCodexRollout(d, session);
+        if (!hit) continue;
+        const dst = path.join(targetDir, path.relative(d, hit));
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(hit, dst);
+        return true;
+      }
+      return false;
+    }
+  } catch {}
+  return false;
 }
 
 function create(globalDir, { userHome = os.homedir() } = {}) {
@@ -271,4 +337,4 @@ function create(globalDir, { userHome = os.homedir() } = {}) {
   return { list, active, get, add, activate, rename, remove, updateMeta };
 }
 
-module.exports = { PROVIDERS, MAX_ACCOUNTS, ENV_VARS, defaultDir, envFor, dirFor, seedAccountDir, readAccountMeta, hasLogin, create };
+module.exports = { PROVIDERS, MAX_ACCOUNTS, ENV_VARS, defaultDir, envFor, argsFor, dirFor, seedAccountDir, readAccountMeta, hasLogin, carrySession, create };

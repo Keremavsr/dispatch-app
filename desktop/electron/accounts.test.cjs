@@ -96,3 +96,23 @@ test('accounts: rejects antigravity multi-account add/activate and emits no env 
   assert.deepEqual(accounts.envFor('antigravity', { id: 'acc-1', dir: root }), {});
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('accounts: a conversation follows the agent to another account', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-acc-'));
+  const oldDir = path.join(root, 'old'), newDir = path.join(root, 'new');
+  const cwd = path.join(root, 'project');
+  const rel = path.join('projects', path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(path.join(oldDir, rel, 'sess-1', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(oldDir, rel, 'sess-1.jsonl'), '{"turn":1}\n');
+  fs.writeFileSync(path.join(oldDir, rel, 'sess-1', 'subagents', 'a.jsonl'), 'x');
+  assert.equal(accounts.carrySession('claude', { session: 'sess-1', cwd, targetDir: newDir, sourceDirs: [oldDir, newDir] }), true);
+  assert.equal(fs.readFileSync(path.join(newDir, rel, 'sess-1.jsonl'), 'utf8'), '{"turn":1}\n');
+  assert.ok(fs.existsSync(path.join(newDir, rel, 'sess-1', 'subagents', 'a.jsonl')));
+  assert.equal(accounts.carrySession('claude', { session: 'missing', cwd, targetDir: newDir, sourceDirs: [oldDir] }), false);
+  // Codex: the rollout file keeps its dated folder.
+  const day = path.join(oldDir, 'sessions', '2026', '12', '14');
+  fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(path.join(day, 'rollout-2026-12-14T10-00-00-abc123.jsonl'), 'r');
+  assert.equal(accounts.carrySession('codex', { session: 'abc123', cwd, targetDir: newDir, sourceDirs: [oldDir] }), true);
+  assert.ok(fs.existsSync(path.join(newDir, 'sessions', '2026', '12', '14', 'rollout-2026-12-14T10-00-00-abc123.jsonl')));
+});

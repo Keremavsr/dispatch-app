@@ -39,10 +39,17 @@ function startCodeIndex(target) {
   codeIndexWorkspace = target;
   const dir = path.join(os.tmpdir(), 'dispatch-code-index', crypto.createHash('sha256').update(path.resolve(target)).digest('hex'));
   codeIndexInfo = path.join(dir, `connection-${crypto.randomUUID()}.json`);
-  const worker = new Worker(path.join(__dirname, 'code-index-worker.cjs'), { workerData: { root: target, dir, info: codeIndexInfo, token: crypto.randomBytes(24).toString('hex'), indexing: readIndexing() } });
+  // Its own heap limit: a huge project (a whole website's code dumped into the folder) used to take the app down with it
+  // and the window stayed black. Now only the index stops; agents fall back to grep, the app keeps working.
+  const worker = new Worker(path.join(__dirname, 'code-index-worker.cjs'), { workerData: { root: target, dir, info: codeIndexInfo, token: crypto.randomBytes(24).toString('hex'), indexing: readIndexing() }, resourceLimits: { maxOldGenerationSizeMb: 1024, maxYoungGenerationSizeMb: 64 } });
   codeIndexWorker = worker;
-  worker.on('message', m => { if (m.type === 'error') console.error('Code index:', m.message); });
+  worker.on('message', m => { if (m.type === 'error') console.error('Code index:', m.message); else if (m.type === 'too-big') console.warn(`Code index: ${target} has more than ${m.limit} source files; only the first ${m.limit} are indexed.`); });
   worker.on('error', e => console.error('Code index worker:', e.message));
+  worker.on('exit', code => {
+    if (codeIndexWorker !== worker) return;
+    codeIndexWorker = null;
+    if (code !== 0) { console.error(`Code index stopped (exit ${code}) for ${target}; the app goes on without it.`); try { fs.rmSync(codeIndexInfo, { force: true }); } catch {} }
+  });
 }
 
 const globalDir = () => path.join(process.env.DISPATCH_HOME || os.homedir(), '.dispatch');
@@ -165,7 +172,9 @@ function hold(agent) {
   if (agent.submitting) { const item = agent.inFlight; agent.submitting = false; agent.inFlight = null; if (item && !agent.queue.some(x => x.file === item.file)) agent.queue.unshift(item); }
 }
 function answerTrust(agent) {
-  if (agent.attention !== 'Trust folder' || !trusted() || agent.trustInteracted) return;
+  if (agent.attention !== 'Trust folder' || !trusted() || agent.trustInteracted) return false;
+  // Already answered a moment ago and the CLI has not redrawn yet: sending the keys again would hit the next screen.
+  if (agent.awaitingAnswer && Date.now() - (agent.answeredAt || 0) < 10000) return true;
   const answer = trustKeys(agent);
   if (!answer) return false;
   menuAnswered(agent); typeKeys(agent, answer);
@@ -660,13 +669,20 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     ? `The user reads your replies in the Dispatch chat exactly as you write them here, rendered as Markdown. ${name === 'boss' ? 'To talk to the user' : 'When a message is from you (the user)'}, simply write your answer as your normal final reply: use short paragraphs, headings, lists, tables and code blocks where they help. When a turn was started by another agent's message or a background event (a monitor, a task notification) and there is nothing new the user needs to know, end the turn with exactly NO_REPLY and nothing else: Dispatch does not show it. Never use NO_REPLY to answer the user's own message. Never run dispatch send --to you; that would show the user a second, unformatted copy. Use dispatch send only for other agents: when another agent gave you the task or you need its input, report with dispatch send --to <agent> "<report>".`
     : `When you finish a task or need input, report to the requester using dispatch send --to <requester> "<short report>". For a message from you, run dispatch send --to you "<short report>"; for a message from another agent, use that agent's name.`} A message with line breaks, quotes or backticks gets cut by the shell: write it to a file and send it with dispatch send --to <agent> --file <path> (dispatch spawn takes --task-file <path> the same way). Keep reports to other agents short. Use dispatch list to see the squad.${name === 'boss' ? ' Use dispatch tasks to see what each agent is doing instead of reading logs.' : ''}${name === 'boss' ? `\n${bossDelegation()}` : ''}${name === 'boss' ? `\nAvailable providers (plan and notes are supplied by the user):\n${providerText}\nTemplate catalogue:\n${catalogue}\nUse dispatch spawn --template <name> --name <id> --task <task> and dispatch template create --name <name> --provider <provider> --description <description> --role <prompt>.${workflowsLib.catalogueFor(allWorkflows)}\n${SCHEDULE_HELP}${telegramHelp()}` : (tgOwner() === name ? telegramHelp(name) : '')}\nShared outputs: save every finished deliverable (images, video, audio, documents, exports) in ${path.join(workspace, '.dispatch', 'outputs', name)} so the user and the other agents can find it. Run dispatch outputs [agent] to see what the squad has produced and reuse those files by path. To show an image, video or audio in the chat, save it in that folder and write ![short description](<full path>) in your reply (images render and videos/audio play inline). Also download any image, video or audio produced by tools or plugins (MCP)—including URL-only results—into that folder and show it the same way.${diagramHelp()}${browserHelp()}${host.customTools?.prompt(name === 'boss') || ''}${mcpConfig.connected.length ? `\nConnected apps (MCP, signed in by the user in Dispatch): ${mcpConfig.connected.join(', ')}. ${cli === 'claude' ? 'Their tools come from the mcp_* servers; use them when a task involves these apps.' : 'Their tools are not listed one by one: find them with app_tools (dispatch_apps server; a query narrows the list) and call them with app_call. apps_catalog lists apps the user could still connect.'}\nLong plugin jobs (video, image, audio generation, exports): plugins do not call back when a job finishes, so do not end your turn while a job you started is running. Poll its status tool at a calm pace with a shell sleep between checks (about 30s, then 60s, then every 60-90s), and stop after about 20 minutes to tell your lead.\nFiles for plugins: remote plugins cannot read local files, so use the plugin's upload tool if it accepts file content (base64) or a URL. If it only accepts a public URL and none exists, ask the user instead of guessing.` : ''}${memoryText}${agyLazyMcp}`;
   if (!saved) { saved = { name, template, provider, model: template.model || '', enlistedBy }; operation.agents.push(saved); createChat(saved); resumeSession = false; } else if (!saved.chatId) { const previousSession = saved.sessionId; const chat = createChat(saved); if (previousSession) { chat.sessionId = previousSession; saved.sessionId = previousSession; writeChat(name, chat); saveOperation(); } }
-  const account = accountsLib.PROVIDERS.includes(provider) ? accountFor(provider, saved.accountId) : null;
+  // Every agent runs on the provider's active account (Providers > Switch account). Pinning the account an agent first
+  // started on kept the boss on the old one after a switch: old limits, old weekly meter, "limit reached" in the chat.
+  const account = accountsLib.PROVIDERS.includes(provider) ? accountFor(provider) : null;
   if (account) saved.accountId = account.id;
   const session = saved.sessionId;
+  // The conversation may have been written under another account: bring it along so the resume finds it.
+  if (account && resumeSession && !demo) {
+    const sid = provider === 'codex' ? saved.sessionId : session;
+    if (sid) accountsLib.carrySession(provider, { session: sid, cwd: workspace, targetDir: account.dir, sourceDirs: accountStore().list(provider).map(a => a.dir) });
+  }
   // Claude can only resume a session it has written down. An agent that never got a message has none yet
   // (a team member without a task, a fresh chat): resuming it fails with "No conversation found" and the agent dies.
   if (provider === 'claude' && resumeSession && !demo && !fs.existsSync(activity.claudeFile(workspace, session, account?.dir))) resumeSession = false;
-  const args = [...mcpConfig.args];
+  const args = [...mcpConfig.args, ...(account ? accountsLib.argsFor(provider, account) : [])];
   // Auto-approve (template "Approvals: Auto", or dispatch spawn --auto-approve): the CLI runs commands without
   // stopping for a yes/no in a terminal nobody watches. Only for CLIs with a known flag.
   if ((!localProvider || viaCodex) && autoApprove(template)) args.push(...(APPROVE_FLAGS[cli] || []));
@@ -1366,6 +1382,14 @@ ipcMain.handle('ui:set', (_e, patch) => {
   for (const k of ['ideEditorOnFile', 'ideTreeToggle']) if (patch && typeof patch[k] === 'boolean') next[k] = patch[k];
   if (patch && ['balanced', 'solo', 'team'].includes(patch.bossDelegation)) next.bossDelegation = patch.bossDelegation;
   if (patch && Number.isFinite(patch.ideWidth)) next.ideWidth = Math.max(420, Math.min(3000, Math.round(patch.ideWidth)));
+  // Rail tool folders: one layout for every tab, kept across restarts and updates (was per-tab localStorage).
+  if (patch && patch.railFolders && typeof patch.railFolders === 'object' && Array.isArray(patch.railFolders.order) && Array.isArray(patch.railFolders.folders)) {
+    const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
+    next.railFolders = {
+      order: patch.railFolders.order.slice(0, 200).map(x => str(x, 200)).filter(Boolean),
+      folders: patch.railFolders.folders.slice(0, 50).filter(f => f && typeof f === 'object').map(f => ({ id: str(f.id, 20), name: str(f.name, 24) || 'Folder', open: !!f.open, items: Array.isArray(f.items) ? f.items.slice(0, 100).map(x => str(x, 200)).filter(Boolean) : [] })).filter(f => f.id),
+    };
+  }
   let indexingChanged = false;
   if (patch && patch.indexing && typeof patch.indexing === 'object') { next.indexing = normalizeIndexing(patch.indexing); indexingChanged = true; }
   fs.mkdirSync(globalDir(), { recursive: true }); fs.writeFileSync(uiFile(), JSON.stringify(next, null, 2));
@@ -1917,14 +1941,14 @@ ipcMain.handle('providers:list', () => providersLib.PROVIDERS.map(p => ({ id: p.
 const providerChecks = new Map();
 const providerAccountOpts = id => {
   const acc = accountFor(id);
-  return acc ? { env: accountsLib.envFor(id, acc), accountDir: acc.dir, account: acc, accountId: acc.id } : {};
+  return acc ? { env: accountsLib.envFor(id, acc), args: accountsLib.argsFor(id, acc), accountDir: acc.dir, account: acc, accountId: acc.id } : {};
 };
 // Usage limits belong to the account the boss is actually running on (if boss uses this provider), even if
 // another unsigned-in account was newly added and auto-activated in Providers.
 const usageAccountOpts = id => {
   const boss = operation?.agents?.find(a => a.name === 'boss');
   const acc = boss?.provider === id && boss.accountId ? accountFor(id, boss.accountId) : accountFor(id);
-  return acc ? { env: accountsLib.envFor(id, acc), accountDir: acc.dir, account: acc, accountId: acc.id } : {};
+  return acc ? { env: accountsLib.envFor(id, acc), args: accountsLib.argsFor(id, acc), accountDir: acc.dir, account: acc, accountId: acc.id } : {};
 };
 function checkProvider(id) { const hit = providerChecks.get(id); if (hit && Date.now() - hit.at < 60000) return hit.value; const value = Promise.resolve(providersLib.check(resolveCommand, id, providerAccountOpts(id))); providerChecks.set(id, { at: Date.now(), value }); value.catch(() => providerChecks.delete(id)); return value; }
 ipcMain.handle('providers:check', async (_e, id) => { if (id !== 'local' && !id.startsWith('local:')) return checkProvider(id); const config = localAI.read(id.startsWith('local:') ? decodeURIComponent(id.slice(6)) : undefined); const cliName = config && localAI.viaCodex(config) ? 'codex' : 'opencode'; let installed = true; try { resolveCommand(cliName); } catch { installed = false; } const status = config && installed ? await localAI.check(config) : null; return { id, name: (config && localAI.label(config.model)) || config?.name || 'Custom AI', installed, auth: status?.ok && status.matches ? 'signed-in' : 'error', detail: !installed ? (cliName === 'codex' ? 'The Codex CLI is required.' : 'OpenCode is required.') : !config ? 'Configure a custom AI provider in Providers.' : !status.ok ? status.error || 'Server is offline.' : !status.matches ? 'Configured model was not found on the server.' : config.baseURL, models: config ? [config.model] : [] }; });
@@ -1938,7 +1962,7 @@ ipcMain.handle('providers:action', (_e, id, kind) => {
   const terminal = pty.spawn(spec.file, spec.args, { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: { ...process.env, ...(opts.env || {}), ...(spec.env || {}) } });
   const entry = { terminal, queue: [], output: '' }; processes.set(name, entry);
   terminal.onData(data => { entry.output += data; if (entry.output.length > 300000) entry.output = entry.output.slice(-200000); terminalOut(name, data); });
-  terminal.onExit(({ exitCode }) => { providerChecks.delete(id); notify('provider:done', { id, kind, exitCode, name }); notify('accounts-changed', id); });
+  terminal.onExit(({ exitCode }) => { providerChecks.delete(id); notify('provider:done', { id, kind, exitCode, name }); if (kind === 'switch' && exitCode === 0) accountSwitched(id); else notify('accounts-changed', id); });
   return name;
 });
 ipcMain.handle('accounts:list', (_e, provider) => accountStore().list(provider));
@@ -1958,17 +1982,19 @@ ipcMain.handle('accounts:add', (_e, provider, label) => {
     const meta = accountsLib.readAccountMeta(provider, account.dir);
     if (meta.email || meta.plan) accountStore().updateMeta(provider, account.id, meta);
     // Signed in: switch to it now (that is what "Add account" is for). Not signed in: it stays inactive.
-    if (accountsLib.hasLogin(provider, account.dir) !== false) { try { accountStore().activate(provider, account.id); } catch {} }
+    let switched = false;
+    if (accountsLib.hasLogin(provider, account.dir) !== false) { try { accountStore().activate(provider, account.id); switched = true; } catch {} }
     notify('provider:done', { id: provider, kind: 'login', exitCode, name });
-    notify('accounts-changed', provider);
+    if (switched) accountSwitched(provider); else notify('accounts-changed', provider);
     if (usageTracking()) usageAll(true).then(shareUsage).catch(() => {});
   });
   return { account, terminal: name, list: accountStore().list(provider) };
 });
+const accountSwitched = provider => { if (host.accountChanged) host.accountChanged(provider); else onAccountChange(provider); };
 ipcMain.handle('accounts:activate', (_e, provider, id) => {
   accountStore().activate(provider, id);
   providerChecks.delete(provider);
-  notify('accounts-changed', provider);
+  accountSwitched(provider);
   if (usageTracking()) usageAll(true).then(shareUsage).catch(() => {});
   return accountStore().list(provider);
 });
@@ -1978,9 +2004,10 @@ ipcMain.handle('accounts:rename', (_e, provider, id, label) => {
   return list;
 });
 ipcMain.handle('accounts:remove', (_e, provider, id) => {
+  const wasActive = accountStore().active(provider)?.id === id;
   const list = accountStore().remove(provider, id);
   providerChecks.delete(provider);
-  notify('accounts-changed', provider);
+  if (wasActive) accountSwitched(provider); else notify('accounts-changed', provider);
   if (usageTracking()) usageAll(true).then(shareUsage).catch(() => {});
   return list;
 });
@@ -2391,7 +2418,8 @@ ipcMain.handle('boss:switch', (_e, { provider, accountId } = {}) => {
     if (accountId && accountsLib.PROVIDERS.includes(nextProvider)) {
       accountStore().activate(nextProvider, accountId);
       providerChecks.delete(nextProvider);
-      notify('accounts-changed', nextProvider);
+      saved.accountId = accountId;
+      accountSwitched(nextProvider);
       if (usageTracking()) usageAll(true).then(shareUsage).catch(() => {});
       saved.accountId = accountId;
     }
@@ -2570,7 +2598,37 @@ function status() {
   const names = (operation?.agents || []).map(a => a.name).filter(n => processes.has(n));
   return { running: names.length, needs: exited.size + names.filter(n => processes.get(n).attention).length, working: names.filter(n => { try { return isWorking(n); } catch { return false; } }).length };
 }
-return { init, dispose, status, telegramIn, telegramButton, teamStatus, onTelegramChange, onUsage, workspace: () => workspace, needsFolder: () => needsFolder, owner: () => tgOwner(), chatMediaRoots: chatImageRoots };
+// Providers > Switch account (in any tab): running agents of that provider move to the new account right away, an idle
+// one now and a working one as soon as its turn ends, and resume their conversation there. Stopped ones pick it up
+// on their next start.
+const accountMoves = new Map();
+function onAccountChange(provider) {
+  if (!operation) return;
+  // CLIs with one login per computer (Antigravity, OpenCode, ...) just signed in again: every running agent restarts.
+  const multi = accountsLib.PROVIDERS.includes(provider);
+  const target = multi ? accountFor(provider) : null; if (multi && !target) return;
+  notify('accounts-changed', provider);
+  for (const saved of operation.agents) {
+    if (saved.provider !== provider && saved.template?.provider !== provider) continue;
+    if (target) saved.accountId = target.id;
+    const agent = processes.get(saved.name);
+    if (!agent || saved.stopped || (target && agent.accountId === target.id)) continue;
+    clearInterval(accountMoves.get(saved.name));
+    let tries = 0;
+    const move = () => {
+      const now = processes.get(saved.name);
+      if (!now || now !== agent || saved.stopped || ++tries > 3600) { clearInterval(accountMoves.get(saved.name)); accountMoves.delete(saved.name); return; }
+      let busy = false; try { busy = isWorking(saved.name) || agent.answering || agent.submitting; } catch {}
+      if (busy) return;
+      clearInterval(accountMoves.get(saved.name)); accountMoves.delete(saved.name);
+      try { agentAction(saved.name, 'restart'); } catch (e) { console.error('account switch restart', saved.name, e); }
+    };
+    accountMoves.set(saved.name, setInterval(move, 1000));
+    move();
+  }
+  saveOperation();
+}
+return { init, dispose, status, telegramIn, telegramButton, teamStatus, onTelegramChange, onUsage, onAccountChange, workspace: () => workspace, needsFolder: () => needsFolder, owner: () => tgOwner(), chatMediaRoots: chatImageRoots };
 };
 
 
