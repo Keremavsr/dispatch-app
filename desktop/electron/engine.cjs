@@ -1163,7 +1163,8 @@ ipcMain.handle('operations:resume', async (_e, id) => {
   const op = attached ? operation : listOperations().find(o => o.id === id); if (!op) throw new Error('Operation not found');
   if (!attached) { finishOperation(); stopAgents(); }
   let log = null; try { log = await fs.promises.readFile(logPath()); } catch {}
-  const messages = log ? (op.segments || []).flatMap(s => log.subarray(s.start, s.end ?? log.length).toString('utf8').split('\n').map(parseMessage).filter(Boolean)) : [];
+  // Commands to Dispatch itself (dispatch tool restart, spawn, kill …) are logged too, but they are no chat messages.
+  const messages = log ? (op.segments || []).flatMap(s => log.subarray(s.start, s.end ?? log.length).toString('utf8').split('\n').map(parseMessage).filter(m => m && m.to !== 'orchestrator')) : [];
   const byId = new Map(messages.map(m => [m.id, m]));
   messages.forEach(noteSent);
   for (const a of op.agents) {
