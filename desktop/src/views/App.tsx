@@ -32,7 +32,7 @@ import {
   UserGroupIcon,
   ChatBubbleLeftEllipsisIcon,
 } from "@heroicons/react/16/solid";
-import { ToolPage, useCustomTools } from "./CustomTools";
+import { ToolPage, useCustomTools, useToolStatus, getToolStatus, toolCommand } from "./CustomTools";
 import { ArrowDownIcon } from "@heroicons/react/20/solid";
 import { Skills } from "./Skills";
 import { Share } from "./Share";
@@ -74,7 +74,21 @@ const RAIL_ART: Record<string, string> = { agent: "chat", tools: "extensions" };
 /** A tool's rail icon: a word icon, else its page's own favicon (favicon.svg, then .png, then .ico). Dispatch keeps a copy
  * (cached: the last one loaded, or a favicon in the tool's folder) so a stopped tool keeps its icon; the globe only when there is none. */
 const WORD_ICONS: Record<string, React.ComponentType<React.SVGProps<SVGSVGElement>>> = { tool: WrenchScrewdriverIcon, wrench: WrenchScrewdriverIcon, cube: CubeIcon, code: CodeBracketIcon, beaker: BeakerIcon, phone: DevicePhoneMobileIcon, link: LinkIcon, folder: FolderIcon, search: MagnifyingGlassIcon, globe: GlobeAltIcon, grid: Squares2X2Icon };
+/** During a call in a tool (Wolf), its rail icon becomes the faces of who is talking, so you see it from any page. */
+function ToolCallFaces({ id }: { id: string }) {
+  const st = useToolStatus(id);
+  if (!st?.live && !st?.ringing) return st?.unread || st?.pending ? <span className="rail-count" aria-label={`${(st.unread || 0) + (st.pending || 0)} new`}>{Math.min(99, (st.unread || 0) + (st.pending || 0))}</span> : null;
+  const people = st.people || [];
+  const talking = people.filter(p => p.speaking);
+  const shown = (talking.length ? talking : people.filter(p => !p.muted).length ? people.filter(p => !p.muted) : people).slice(0, 2);
+  return <span className={"rail-call" + (st.ringing && !st.live ? " is-ringing" : "") + (talking.length ? " is-talking" : "")} aria-label={st.ringing && !st.live ? `${st.ringing} is calling` : `In a call: ${talking.length ? talking.map(p => p.name).join(", ") + " talking" : people.length + " people"}`}>
+    {shown.map((p, i) => <span key={p.id} className={"rail-face" + (p.speaking ? " is-speaking" : "") + (i ? " is-second" : "")}>{p.avatar ? <img src={p.avatar} alt="" draggable={false} /> : <b>{(p.name || "?").slice(0, 1).toUpperCase()}</b>}</span>)}
+    {people.length > 2 && <span className="rail-call-n">{people.length}</span>}
+  </span>;
+}
+
 function ToolRailIcon({ id, page, icon, cached }: { id: string; page: string; icon?: string; cached?: string }) {
+  const st = useToolStatus(id);
   const [live, setLive] = useState<string | null>(null);
   const wordIcon = icon ? WORD_ICONS[icon.toLowerCase()] : undefined;
   const src = live || cached || null;
@@ -96,9 +110,11 @@ function ToolRailIcon({ id, page, icon, cached }: { id: string; page: string; ic
     tryAt(0);
     return () => { alive = false; clearTimeout(timer); };
   }, [id, page, icon, wordIcon]);
-  if (wordIcon) { const W = wordIcon; return <W aria-hidden="true" />; }
-  if (!src) return <GlobeAltIcon aria-hidden="true" />;
-  return <img className="rail-tool-icon" src={src} alt="" aria-hidden="true" draggable={false} />;
+  const faces = <ToolCallFaces id={id} />;
+  if (st?.live || st?.ringing) return faces;
+  if (wordIcon) { const W = wordIcon; return <><W aria-hidden="true" />{faces}</>; }
+  if (!src) return <><GlobeAltIcon aria-hidden="true" />{faces}</>;
+  return <><img className="rail-tool-icon" src={src} alt="" aria-hidden="true" draggable={false} />{faces}</>;
 }
 /** Files waiting in the message box: images in one row, other files as chips. */
 function AttachmentList({ files, remove }: { files: File[]; remove: (file: File) => void }) {
@@ -339,6 +355,8 @@ export function App() {
   const [selected, setSelected] = useState("boss");
   const [view, setView] = useState("agent");
   const toolPages = useCustomTools().items.filter(t => t.pageUrl);
+  // Tools marked keepAlive (Wolf: calls) stay loaded behind other pages, so a call goes on and the rail can show who talks.
+  const keepTools = toolPages.filter(t => t.keepAlive);
   const [overviewTab, setOverviewTab] = useState<"team" | "tasks" | "messages">("team");
   const [toolsTab, setToolsTab] = useState<"tools" | "plugins">("tools");
   const [brainTab, setBrainTab] = useState<"skills" | "memory" | "second">("skills");
@@ -1067,6 +1085,7 @@ export function App() {
   const showHome = view === "home" || (agents.length === 0 && view === "agent");
   const [agentSeen, setAgentSeen] = useState(false);
   const onAgentPage = !showHome && view === "agent";
+  const keepView = !showHome ? keepTools.find(t => "tool:" + t.id === view) : undefined;
   useEffect(() => { if (onAgentPage) setAgentSeen(true); }, [onAgentPage]);
   useEffect(() => { if (onAgentPage && pinned.current) requestAnimationFrame(() => toBottom()); }, [onAgentPage]);
   useEffect(() => {
@@ -1128,7 +1147,7 @@ export function App() {
           return <>
             <div className="rail-main">{NAV.filter(n => n[0] !== "settings").map(navItem)}</div>
             {toolPages.length > 0 && <hr className="rail-divider" />}
-            {toolPages.length > 0 ? <RailTools tools={toolPages} current={showHome ? "" : view} go={go} icon={t => <ToolRailIcon id={t.id} page={t.pageUrl!} icon={t.pageIcon} cached={t.iconData} />} /> : <div className="rail-tools" />}
+            {toolPages.length > 0 ? <RailTools tools={toolPages} current={showHome ? "" : view} go={v => { go(v); const t = v.startsWith("tool:") ? v.slice(5) : ""; const st = t ? getToolStatus(t) : undefined; if (st?.live || st?.ringing) toolCommand(t, "open-call"); }} icon={t => <ToolRailIcon id={t.id} page={t.pageUrl!} icon={t.pageIcon} cached={t.iconData} />} /> : <div className="rail-tools" />}
             <hr className="rail-divider" />
             <div className="rail-bottom">
               <RemoteRailButton />
@@ -1147,7 +1166,8 @@ export function App() {
       <ServerApprovals />
       <RailServers open={id => { setServerFocus({ id, n: Date.now() }); setView("servers"); }} />
       <main className="main">
-        {!onAgentPage && <div className="view" key={showHome ? "home" : view}>
+        {keepTools.map(t => <div key={t.id} className="view tool-keep" hidden={keepView?.id !== t.id}><ToolPage tool={t} /></div>)}
+        {!onAgentPage && !keepView && <div className="view" key={showHome ? "home" : view}>
           {showHome ? (
             <div className="page home">
               <section className="home-start">

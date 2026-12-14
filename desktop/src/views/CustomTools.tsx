@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { CommandLineIcon, FolderIcon, PencilSquareIcon, TrashIcon, WrenchScrewdriverIcon } from "@heroicons/react/16/solid";
 import { Button, StatusDot } from "../components/common";
 import { Dialog } from "../components/Dialog";
@@ -106,6 +106,26 @@ export { EMPTY as EMPTY_TOOL };
 export type { Draft as ToolDraft };
 
 /** A tool's own web page, shown as a view of its own (rail tab under Servers). */
+/** What a tool page reports about itself with postMessage({type:"dispatch:tool-status", status}) (Wolf: who is talking in a
+ * call, unread count, ringing). Shown on its rail icon. Only messages from that tool's own iframe count. */
+export type ToolStatus = { live?: boolean; title?: string; people?: { id: string; name: string; avatar?: string | null; speaking?: boolean; muted?: boolean }[]; speaking?: string[]; unread?: number; ringing?: string | null; pending?: number };
+const frames = new Map<Window, string>();
+let statuses: Record<string, ToolStatus> = {};
+const statusSubs = new Set<() => void>();
+if (typeof window !== "undefined") window.addEventListener("message", e => {
+  const id = e.source ? frames.get(e.source as Window) : undefined;
+  if (!id || e.data?.type !== "dispatch:tool-status" || typeof e.data.status !== "object") return;
+  statuses = { ...statuses, [id]: e.data.status }; statusSubs.forEach(f => f());
+});
+export const getToolStatus = (id: string): ToolStatus | undefined => statuses[id];
+export function useToolStatus(id: string): ToolStatus | undefined {
+  return useSyncExternalStore(cb => { statusSubs.add(cb); return () => { statusSubs.delete(cb); }; }, () => statuses[id]);
+}
+/** Ask a tool page to do something (e.g. "open-call" when its rail icon is clicked during a call). */
+export function toolCommand(id: string, command: string) {
+  for (const [win, t] of frames) if (t === id) win.postMessage({ type: "dispatch:tool-command", command }, "*");
+}
+
 export function ToolPage({ tool }: { tool: CustomTool }) {
   const [up, setUp] = useState<boolean | null>(null);
   const [n, setN] = useState(0);
@@ -123,5 +143,7 @@ export function ToolPage({ tool }: { tool: CustomTool }) {
   </div></div>;
   // The page gets Dispatch's interface language so it can follow it (?lang=en|tr).
   const src = (() => { try { const u = new URL(tool.pageUrl!); u.searchParams.set("lang", getLang()); return u.toString(); } catch { return tool.pageUrl; } })();
-  return <iframe className="tool-page" title={tool.name} src={src} key={n} allow="clipboard-read; clipboard-write; fullscreen; autoplay" />;
+  // Calls and screen share (Wolf) need the microphone, camera, screen capture and picture-in-picture inside the frame.
+  return <iframe ref={el => { for (const [w, t] of frames) if (t === tool.id && w !== el?.contentWindow) frames.delete(w); if (el?.contentWindow) frames.set(el.contentWindow, tool.id); }}
+    className="tool-page" title={tool.name} src={src} key={n} allow="clipboard-read; clipboard-write; fullscreen; autoplay; microphone; camera; display-capture; picture-in-picture" />;
 }

@@ -109,7 +109,7 @@ function create({ dir, spawn, platform = process.platform, fetchImpl = (...a) =>
     const oldPorts = old ? portsOf(old) : [];
     const samePort = !!old && oldPorts[0] === nextPorts[0] && oldPorts.join(',') === nextPorts.join(',');
     const keepDetected = samePort && !page && !!old.detectedPage;
-    const tool = { id, name, command, cwd, note, ...(page ? { page } : {}), ...(keepDetected ? { detectedPage: old.detectedPage, ...(old.detectedIcon ? { detectedIcon: old.detectedIcon } : {}) } : {}), ...(input.hidden ? { hidden: true } : {}), ...(old?.iconData && samePort ? { iconData: old.iconData } : {}), autostart: !!input.autostart && !!command, agents: input.agents !== false, ...(old?.stopped ? { stopped: true } : {}) };
+    const tool = { id, name, command, cwd, note, ...(page ? { page } : {}), ...(keepDetected ? { detectedPage: old.detectedPage, ...(old.detectedIcon ? { detectedIcon: old.detectedIcon } : {}) } : {}), ...(input.hidden ? { hidden: true } : {}), ...(old?.iconData && samePort ? { iconData: old.iconData } : {}), autostart: !!input.autostart && !!command, agents: input.agents !== false, ...(old?.stopped ? { stopped: true } : {}), ...((input.keepAlive ?? old?.keepAlive) ? { keepAlive: true } : {}) };
     write(old ? items.map(t => t.id === id ? tool : t) : [...items, tool]);
     const r = running.get(id);
     detect(id, { retry: !!r && r.exitCode == null });

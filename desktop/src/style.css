@@ -2029,3 +2029,17 @@ button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
 .composer-tag { color: var(--focus); }
 .composer-tag-at { position: relative; color: transparent; }
 .composer-tag-icon { position: absolute; left: 50%; top: 50%; width: 0.95em; height: 0.95em; transform: translate(-50%, -50%); }
+
+/* Keep-alive tool pages (Wolf) and the live call faces on their rail icon. */
+.view.tool-keep[hidden] { display: none; }
+.rail-call { position: relative; width: 30px; height: 22px; display: block; }
+.rail-face { position: absolute; top: 0; left: 4px; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; background: var(--raised); box-shadow: 0 0 0 2px var(--surface); display: grid; place-items: center; transition: box-shadow var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out); }
+.rail-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rail-face b { font-size: 10px; color: var(--text); }
+.rail-face.is-second { left: 13px; top: 3px; transform: scale(.82); }
+.rail-call:has(.is-second) .rail-face:first-child { left: 0; }
+.rail-face.is-speaking { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px #f2763a, 0 0 10px 1px rgba(242, 118, 58, .55); z-index: 1; }
+.rail-call-n { position: absolute; right: -6px; bottom: -5px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--text); color: var(--bg); font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; }
+.rail-call.is-ringing .rail-face { animation: rail-ring 1.1s var(--ease-out) infinite; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--status-working); }
+@keyframes rail-ring { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(-14deg); } 85% { transform: rotate(14deg); } }
+@media (prefers-reduced-motion: reduce) { .rail-call.is-ringing .rail-face { animation: none; } }
