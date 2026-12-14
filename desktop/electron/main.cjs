@@ -246,7 +246,15 @@ function createTab(folder, { defer = false } = {}) {
   tabs.push(tab);
   win.contentView.addChildView(view);
   view.webContents.on('did-finish-load', () => { try { view.webContents.setZoomFactor(zoomNow()); } catch {} if (win && !win.isDestroyed()) sendTo(tab, 'window-fullscreen', win.isFullScreen()); });
-  view.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  view.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    // A tool's pop-out (Wolf's call window): a blank window its page fills itself, resizable like any window and on top.
+    // It gets an empty preload, so it never sees Dispatch's own API.
+    if (frameName === 'dispatch-popout' && (!url || url === 'about:blank')) {
+      return { action: 'allow', overrideBrowserWindowOptions: { width: 720, height: 440, minWidth: 260, minHeight: 170, alwaysOnTop: true, autoHideMenuBar: true, backgroundColor: '#08090a', title: 'Wolf', webPreferences: { preload: path.join(__dirname, 'popout-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } } };
+    }
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
   // The tab's page died (out of memory on a huge project, a GPU hiccup): draw it again instead of leaving a black
   // window. Three deaths within two minutes means it dies on load: show a plain page with a way out.
   view.webContents.on('render-process-gone', (_e, details) => {
