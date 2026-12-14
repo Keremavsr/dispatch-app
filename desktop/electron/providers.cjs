@@ -88,6 +88,23 @@ function filterClaudeModels(ids) {
 }
 
 /** Read known current-generation Claude model IDs from the installed CLI bundle, cached once per app start. */
+// Claude Code's own model list: what its /model menu shows, fetched from Anthropic and cached per account in
+// <config dir>/cache/model-catalog/<org>-<user>-cc.json. The newest one of all accounts wins; main models first.
+function claudeCatalogModels(dirs) {
+  const roots = dirs || [path.join(os.homedir(), '.claude'), ...(() => { const base = path.join(os.homedir(), '.dispatch', 'accounts', 'claude'); try { return fs.readdirSync(base).map(d => path.join(base, d)); } catch { return []; } })()];
+  let best = null;
+  for (const root of roots) {
+    const dir = path.join(root, 'cache', 'model-catalog');
+    let files = []; try { files = fs.readdirSync(dir).filter(f => /-cc\.json$/.test(f) && !f.endsWith('.badges.json')); } catch { continue; }
+    for (const f of files) {
+      try { const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); const models = j?.catalog?.config?.models; if (Array.isArray(models) && models.length && (!best || (j.fetchedAt || 0) > best.at)) best = { at: j.fetchedAt || 0, models }; } catch {}
+    }
+  }
+  if (!best) return [];
+  const ids = m => typeof m?.id === 'string' && /^claude-/.test(m.id) ? [m.id] : [];
+  return [...best.models.filter(m => m.section === 'main').flatMap(ids), ...best.models.filter(m => m.section !== 'main').flatMap(ids)];
+}
+
 function claudeBundleModels(binPath) {
   if (!binPath && _claudeBundleCache !== null) return _claudeBundleCache;
   const candidates = binPath ? [binPath] : [
@@ -195,7 +212,8 @@ async function check(resolveCommand, id, opts = {}) {
   const cache = readCache();
   const cachedCodex = id === 'codex' ? codexCachedModels(opts.accountDir) : [];
   const baseModels = cache[id]?.models?.length ? cache[id].models : (cachedCodex.length ? cachedCodex : p.known);
-  let models = withKnown(p, id === 'claude' ? [...claudeBundleModels(), ...baseModels] : baseModels);
+  const catalog = id === 'claude' ? claudeCatalogModels() : [];
+  let models = catalog.length ? catalog : withKnown(p, id === 'claude' ? [...claudeBundleModels(), ...baseModels] : baseModels);
   if (a.auth === 'signed-in' && p.models) models = await refreshModels(resolveCommand, id, id === 'antigravity' ? status : undefined, opts);
   return { id, name: p.name, installed: true, version, path: spec.args.at(-1) || spec.file, ...a, models, canLogout: !!p.logout || (id === 'antigravity' && WIN) };
 }
@@ -204,7 +222,7 @@ async function refreshModels(resolveCommand, id, recorded, opts = {}) {
   const p = PROVIDERS.find(x => x.id === id);
   let models = [];
   if (id === 'codex') models = codexCachedModels(opts.accountDir);
-  if (id === 'claude') models = withKnown(p, claudeBundleModels());
+  if (id === 'claude') { const cat = claudeCatalogModels(); models = cat.length ? cat : withKnown(p, claudeBundleModels()); }
   if (!models.length && p.models) {
     try { const r = recorded || await run(resolveCommand(p.bin), [...(opts.args || []), ...p.models], 20000, opts.env); models = parseModels(id, r); } catch {}
   }
@@ -281,9 +299,10 @@ function allModels() {
   const out = {};
   for (const p of PROVIDERS) {
     const cached = c[p.id]?.models?.length ? c[p.id].models : (p.id === 'codex' && codexCachedModels().length ? codexCachedModels() : p.known);
-    out[p.id] = withKnown(p, p.id === 'claude' ? [...claudeBundleModels(), ...cached] : cached);
+    const catalog = p.id === 'claude' ? claudeCatalogModels() : [];
+    out[p.id] = catalog.length ? catalog : withKnown(p, p.id === 'claude' ? [...claudeBundleModels(), ...cached] : cached);
   }
   return out;
 }
 
-module.exports = { PROVIDERS, EFFORTS, PERMISSIONS, check, refreshModels, actionSpec, allModels, updateInfo, parseAuth, parseModels, filterClaudeModels, claudeBundleModels };
+module.exports = { PROVIDERS, EFFORTS, PERMISSIONS, check, refreshModels, actionSpec, allModels, updateInfo, parseAuth, parseModels, filterClaudeModels, claudeBundleModels, claudeCatalogModels };

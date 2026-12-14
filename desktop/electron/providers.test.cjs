@@ -60,9 +60,10 @@ test('Claude known models include Mythos 5.2 and 5.1 newest first', () => {
   assert.ok(claude.known.includes('claude-mythos-5-2'));
   assert.ok(claude.known.includes('claude-mythos-5-1'));
   assert.ok(claude.known.indexOf('claude-mythos-5-2') < claude.known.indexOf('claude-mythos-5-1'));
-  const list = allModels().claude;
-  assert.ok(list.includes('claude-mythos-5-2'));
-  assert.ok(list.includes('claude-mythos-5-1'));
+  // Without Claude Code's catalog on this computer the known list fills in; with it, the list is exactly /model's.
+  const list = allModels().claude, catalog = require('./providers.cjs').claudeCatalogModels();
+  if (catalog.length) assert.deepEqual(list, catalog);
+  else { assert.ok(list.includes('claude-mythos-5-2')); assert.ok(list.includes('claude-mythos-5-1')); }
 });
 
 test('actionSpec passes npm_config_allow_scripts for npm install/update actions', () => {
@@ -114,4 +115,17 @@ test('GitHub Copilot: verified commands, effort and modes, and sign-in from toke
 test('Antigravity has no separate effort setting (effort is part of the model id)', () => {
   const { EFFORTS } = require('./providers.cjs');
   assert.equal(EFFORTS.antigravity, undefined);
+});
+
+test('claude models come from Claude Code\'s own catalog (what /model shows), main ones first', () => {
+  const { claudeCatalogModels } = require('./providers.cjs');
+  const os = require('node:os'), path = require('node:path'), fs = require('node:fs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cat-')), old = path.join(root, 'old'), fresh = path.join(root, 'new');
+  for (const [dir, at, models] of [[old, 1, [{ id: 'claude-opus-4-6', section: 'main' }]], [fresh, 2, [{ id: 'claude-opus-4-7', section: 'overflow' }, { id: 'claude-opus-5-5', section: 'main' }, { id: 'claude-sonnet-5-5', section: 'main' }]]]) {
+    fs.mkdirSync(path.join(dir, 'cache', 'model-catalog'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'cache', 'model-catalog', 'a-b-cc.json'), JSON.stringify({ fetchedAt: at, catalog: { config: { models } } }));
+    fs.writeFileSync(path.join(dir, 'cache', 'model-catalog', 'a-b-cc.badges.json'), JSON.stringify({ fetchedAt: 9, catalog: { config: { models: [{ id: 'claude-x', section: 'main' }] } } }));
+  }
+  assert.deepEqual(claudeCatalogModels([old, fresh]), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-4-7']);
+  assert.deepEqual(claudeCatalogModels([path.join(root, 'none')]), []);
 });

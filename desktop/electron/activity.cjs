@@ -123,6 +123,39 @@ function askFrom(b) {
 }
 
 // One transcript line → { steps: [{ kind, text }], turn?: true|false, ask?, answered? }
+// What a Claude agent really runs with, as its transcript says: the permission mode (a 'permission-mode' line, or on
+// user lines), the model and effort of each reply, and the answer to /effort or /model typed in its terminal. The chat's
+// model, effort and permission pickers follow this, so they never show "default" while the terminal says otherwise.
+function claudeLive(o) {
+  if (!o || o.isSidechain) return null;
+  if (o.type === 'permission-mode' && o.permissionMode) return { permission: String(o.permissionMode) };
+  if (o.type === 'assistant' && o.message?.model && o.message.model !== '<synthetic>') return { model: String(o.message.model), ...(o.effort ? { effort: String(o.effort) } : {}) };
+  if (o.type === 'user') {
+    const c = o.message?.content, text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join(' ') : '';
+    const eff = /<local-command-stdout>[^<]*?Set effort level to (\w+)/.exec(text);
+    if (eff) return { effort: eff[1] };
+    const mod = /<local-command-stdout>[^<]*?Set model to[^<]*?\b(claude-[a-z0-9-]+)/i.exec(text);
+    if (mod) return { model: mod[1] };
+    if (o.permissionMode && !o.isMeta) return { permission: String(o.permissionMode) };
+  }
+  return null;
+}
+/** The latest of each live setting near the end of a transcript (a resumed agent starts reading at the end). */
+function lastLive(file) {
+  const out = {};
+  try {
+    const size = fs.statSync(file).size, len = Math.min(size, 600000), buf = Buffer.alloc(len), fd = fs.openSync(file, 'r'); fs.readSync(fd, buf, 0, len, size - len); fs.closeSync(fd);
+    for (const l of buf.toString('utf8').split('\n').reverse()) {
+      if (!/permission|"model"|local-command-stdout/.test(l)) continue;
+      let o; try { o = JSON.parse(l); } catch { continue; }
+      const v = claudeLive(o); if (!v) continue;
+      for (const [k, x] of Object.entries(v)) if (!(k in out)) out[k] = x;
+      if ('permission' in out && 'model' in out && 'effort' in out) break;
+    }
+  } catch {}
+  return Object.keys(out).length ? out : null;
+}
+
 function parseClaude(o) {
   const out = { steps: [] };
   const c = o.message?.content;
@@ -468,7 +501,7 @@ function lastUsage(provider, file) {
 }
 
 /** Follow one agent's transcript. onEvent({ steps, turn }) fires for new lines only; onSession(id) when a new Codex session is found. Returns stop(). */
-function watch({ provider, cwd, session, name, accountDir, onEvent, onSession, onUsage }) {
+function watch({ provider, cwd, session, name, accountDir, onEvent, onSession, onUsage, onLive }) {
   if (provider === 'antigravity') return watchAgy({ cwd, session, name, accountDir, onEvent, onSession, onUsage });
   if (provider === 'opencode' || provider === 'local' || provider.startsWith('local:')) return watchOpencode({ cwd, session, name, onEvent, onSession, onUsage });
   if (!['claude', 'codex'].includes(provider) || (provider === 'claude' && !session)) return () => {};
@@ -484,12 +517,12 @@ function watch({ provider, cwd, session, name, accountDir, onEvent, onSession, o
     // A new session has no transcript until its first message: when the file shows up later, read it from the top,
     // or the first turn (and its reply) would be skipped.
     let size; try { size = fs.statSync(file).size; } catch { if (pos === null && provider === 'claude') pos = 0; if (provider === 'codex') file = null; return; }
-    if (pos === null) { pos = size; const u = onUsage && lastUsage(provider, file); if (u) onUsage(u); return; } // resumed session: start at the end, only new activity
+    if (pos === null) { pos = size; const u = onUsage && lastUsage(provider, file); if (u) onUsage(u); const l = onLive && provider === 'claude' && lastLive(file); if (l) onLive(l); return; } // resumed session: start at the end, only new activity
     if (size < pos) pos = 0;
     if (size === pos) return;
     const fd = fs.openSync(file, 'r'); const buf = Buffer.alloc(size - pos); fs.readSync(fd, buf, 0, buf.length, pos); fs.closeSync(fd); pos = size;
     const lines = (rest + buf.toString('utf8')).split('\n'); rest = lines.pop();
-    for (const line of lines) { if (!line.trim()) continue; let o; try { o = JSON.parse(line); } catch { continue; } const e = parse(o); if (e.usage) onUsage?.(e.usage); if (e.steps.length || e.turn !== undefined || e.answered || e.results?.length) onEvent(e); }
+    for (const line of lines) { if (!line.trim()) continue; let o; try { o = JSON.parse(line); } catch { continue; } if (onLive && provider === 'claude') { const l = claudeLive(o); if (l) onLive(l); } const e = parse(o); if (e.usage) onUsage?.(e.usage); if (e.steps.length || e.turn !== undefined || e.answered || e.results?.length) onEvent(e); }
     // Claude's tool_use turns end with stop_reason tool_use; only a plain user prompt or end_turn moves the turn state.
   };
   const timer = setInterval(() => { try { tick(); } catch {} }, 700);
@@ -571,4 +604,4 @@ function readSteps({ provider, cwd, session, accountDir, limit = 120 }) {
   return out.slice(-Math.max(1, limit));
 }
 
-module.exports = { describeTool, toolStep, watch, readSteps, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys, newCodexFile };
+module.exports = { claudeLive, lastLive, describeTool, toolStep, watch, readSteps, parseOpencode, opencodeHas, opencodeDb, pbNumber, parseClaude, parseCodex, parseAgyStep, agyMatchesAgent, agyMetaHasFolder, agyFile, antigravityWorking, claudeFile, questionKeys, newCodexFile };

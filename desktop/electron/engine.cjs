@@ -844,7 +844,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   };
   // A new agy conversation has no id until its file appears; a resumed one (--conversation) goes on in its own file.
   const watchSession = (provider === 'antigravity' || openCode) && !resumeSession ? null : session;
-  if (!demo) agent.stopActivity = activity.watch({ provider: cli, cwd: workspace, session: watchSession, name, accountDir: account?.dir, onUsage: u => setContext(name, agent, u, 'transcript'), onSession: id => { if (saved && (!saved.sessionId || provider === 'antigravity' || openCode)) { saved.sessionId = id; agent.session = id; saveOperation(); const chat = saved.chatId && readChat(name, saved.chatId); if (chat) { chat.sessionId = id; writeChat(name, chat); } } }, onEvent: e => {
+  if (!demo) agent.stopActivity = activity.watch({ provider: cli, cwd: workspace, session: watchSession, name, accountDir: account?.dir, onUsage: u => setContext(name, agent, u, 'transcript'), onLive: l => applyLive(name, agent, l), onSession: id => { if (saved && (!saved.sessionId || provider === 'antigravity' || openCode)) { saved.sessionId = id; agent.session = id; saveOperation(); const chat = saved.chatId && readChat(name, saved.chatId); if (chat) { chat.sessionId = id; writeChat(name, chat); } } }, onEvent: e => {
     if (processes.get(name) !== agent) return;
     agent.eventAt = Date.now();
     if (provider === 'antigravity') agyEvent(agent, e); else onTurn(e);
@@ -2496,6 +2496,23 @@ ipcMain.handle('agent:set-permission', (_e, name, permission) => {
   saved.template = { ...saved.template, permission }; saveOperation();
   return runAgentSwitch(name, saved, 'permission', permission);
 });
+// The model, effort and permission mode the agent's transcript says it runs with (also after /effort, /model or
+// Shift+Tab typed in its terminal) become the saved ones, so the chat's pickers show the truth. A change the user asked
+// for and that still waits in the queue is left alone until it went in.
+function applyLive(name, agent, live) {
+  const saved = operation?.agents.find(a => a.name === name);
+  if (!saved || processes.get(name) !== agent || saved.template?.provider !== 'claude') return;
+  const pending = agent.pendingSwitches || {}, t = saved.template, next = {};
+  if (live.permission !== undefined && !('permission' in pending)) {
+    const v = live.permission === 'default' ? '' : live.permission;
+    if ((v === '' || (providersLib.PERMISSIONS.claude || []).includes(v)) && (t.permission || '') !== v) next.permission = v;
+  }
+  if (live.effort && !('effort' in pending) && (providersLib.EFFORTS.claude || []).includes(live.effort) && (t.effort || '') !== live.effort) next.effort = live.effort;
+  if (live.model && !('model' in pending) && /^claude-/.test(live.model) && t.model !== live.model) next.model = live.model;
+  if (!Object.keys(next).length) return;
+  saved.template = { ...t, ...next }; if (next.model) saved.model = next.model; saveOperation();
+  for (const [field, value] of Object.entries(next)) notify('agent-setting-applied', { name, field, value });
+}
 function runAgentSwitch(name, saved, field, value) {
   const agent = processes.get(name);
   return liveSwitch.applyAgentSwitch({

@@ -218,3 +218,26 @@ test('tool rows: an opencode tool part gives its step first, then its result onc
  assert.deepEqual(done.steps, []); assert.deepEqual(done.results, [{ id: 'p1', ok: true, output: 'a.txt' }]);
  assert.equal(parseOpencode({}, [{ id: 'p1', data: { type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'ls' }, output: 'a.txt' } } }], seen).results, undefined);
 });
+
+test('claude: the transcript says which model, effort and permission mode the agent really runs with', () => {
+  const { claudeLive } = require('./activity.cjs');
+  assert.deepEqual(claudeLive({ type: 'permission-mode', permissionMode: 'bypassPermissions' }), { permission: 'bypassPermissions' });
+  assert.deepEqual(claudeLive({ type: 'assistant', effort: 'high', message: { model: 'claude-opus-5-5', content: [] } }), { model: 'claude-opus-5-5', effort: 'high' });
+  assert.equal(claudeLive({ type: 'assistant', message: { model: '<synthetic>', content: [] } }), null);
+  assert.deepEqual(claudeLive({ type: 'user', message: { content: '<local-command-stdout>Set effort level to xhigh (saved as your default for new sessions)</local-command-stdout>' } }), { effort: 'xhigh' });
+  assert.deepEqual(claudeLive({ type: 'user', message: { content: '<local-command-stdout>Set model to Sonnet 5.5 (claude-sonnet-5-5)</local-command-stdout>' } }), { model: 'claude-sonnet-5-5' });
+  assert.equal(claudeLive({ type: 'assistant', isSidechain: true, message: { model: 'claude-haiku-5-5', content: [] } }), null);
+});
+
+test('claude: a resumed agent reads the newest of each setting from the end of its transcript', () => {
+  const { lastLive } = require('./activity.cjs');
+  const os = require('node:os'), path = require('node:path'), fs = require('node:fs');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'live-')), 't.jsonl');
+  fs.writeFileSync(file, [
+    { type: 'permission-mode', permissionMode: 'default' },
+    { type: 'assistant', effort: 'medium', message: { model: 'claude-sonnet-5-5', content: [] } },
+    { type: 'permission-mode', permissionMode: 'bypassPermissions' },
+    { type: 'user', message: { content: '<local-command-stdout>Set effort level to high (saved)</local-command-stdout>' } },
+  ].map(x => JSON.stringify(x)).join('\n') + '\n');
+  assert.deepEqual(lastLive(file), { effort: 'high', permission: 'bypassPermissions', model: 'claude-sonnet-5-5' });
+});
