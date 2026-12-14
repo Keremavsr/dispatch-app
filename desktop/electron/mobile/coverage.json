@@ -1,6 +1,7 @@
 {
   "$comment": "Every desktop IPC channel, classified for Dispatch Mobile: mobile = the phone uses it (mobile/api.cjs), todo = should come to the phone, desktop-only = never. A new channel fails mobile-protocol.test.cjs until it is listed here.",
   "channels": {
+    "share-picker:sources": "desktop-only",
     "accounts:activate": "desktop-only",
     "accounts:add": "desktop-only",
     "accounts:list": "desktop-only",
