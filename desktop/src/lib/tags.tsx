@@ -111,7 +111,9 @@ export function TagIcon({ tag, className = "tag-icon" }: { tag: Pick<TagItem, "i
   if (mark && "src" in mark) return <span className={className} aria-hidden="true"><img src={mark.src} alt="" /></span>;
   if (mark) return <span className={className} aria-hidden="true"><svg viewBox="0 0 24 24" style={mark.color ? { color: mark.color } : undefined}><path d={mark.d} fill="currentColor" /></svg></span>;
   // Single-color marks of our own (no fill: they would draw black on the dark theme) take the text color.
-  if (MONO_MARK.test(tag.icon)) return <span className={className + " is-glyph"} aria-hidden="true"><i className="tag-mask" style={{ ["--mask" as string]: `url("${tag.icon}")` }} /></span>;
+  // The address must be absolute: a relative url() in a custom property resolves against the bundled stylesheet
+  // (assets/), not the page, so the mask found nothing and the icon disappeared.
+  if (MONO_MARK.test(tag.icon)) return <span className={className + " is-glyph"} aria-hidden="true"><i className="tag-mask" style={{ ["--mask" as string]: `url("${new URL(tag.icon, document.baseURI).href}")` }} /></span>;
   if (/^(data:|\.\/|https?:|\/)/.test(tag.icon)) return <span className={className} aria-hidden="true"><img src={tag.icon} alt="" /></span>;
   const Glyph = KIND_GLYPH[tag.kind];
   return <span className={className + " is-glyph"} aria-hidden="true"><Glyph /></span>;
