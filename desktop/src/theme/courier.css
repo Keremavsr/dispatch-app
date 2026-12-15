@@ -81,6 +81,10 @@
   transition: background var(--dur-slow) var(--ease-out), padding var(--dur-slow) var(--ease-out), transform var(--dur) var(--ease-out), filter var(--dur) var(--ease-out);
 }
 :root[data-theme="courier"] .team-row .agent.button:hover:not(:disabled) { background: var(--card); transform: translateY(-3px); filter: brightness(1.05); }
+/* The buttons on the card (Switch, Start, the menu) are siblings of the card button: lift them with it. */
+:root[data-theme="courier"] .team-row .row-actions, :root[data-theme="courier"] .team-row .row-more { transition: transform var(--dur-fast, .15s) ease; }
+:root[data-theme="courier"] .team-row:hover .agent.button:not(:disabled) { background: var(--card); transform: translateY(-3px); filter: brightness(1.05); }
+:root[data-theme="courier"] .team-row:hover .row-actions, :root[data-theme="courier"] .team-row:hover .row-more { transform: translateY(-3px); }
 :root[data-theme="courier"] .team-row:nth-child(6n+2) { --card: var(--card-1); }
 :root[data-theme="courier"] .team-row:nth-child(6n+3) { --card: var(--card-2); }
 :root[data-theme="courier"] .team-row:nth-child(6n+4) { --card: var(--card-3); }
@@ -174,7 +178,7 @@
 @keyframes courier-in { from { opacity: 0; transform: translateY(8px) scale(.995); } }
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme="courier"] .view { animation: fade var(--dur) linear; }
-  :root[data-theme="courier"] .team-row:hover { transform: none; }
+  :root[data-theme="courier"] .team-row:hover, :root[data-theme="courier"] .team-row:hover .agent.button, :root[data-theme="courier"] .team-row:hover .row-actions, :root[data-theme="courier"] .team-row:hover .row-more { transform: none; }
 }
 
 /* Colourful pixel light under the message box (PixelBeam): clipped to the box, never catches the pointer */
