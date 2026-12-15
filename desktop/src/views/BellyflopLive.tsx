@@ -4,7 +4,7 @@ import { Visualizer } from "../voice/Visualizer";
 import "./bellyflop-live.css";
 
 type Live = { listen?: boolean; mic?: "always" | "hold"; talk?: boolean; job?: string; doing?: string; queued?: string; done?: string; error?: string; note?: string };
-type Bubble = { id: number; text: string; tone: "done" | "error" | "info" };
+type Bubble = { id: number; text: string; tone: "done" | "error" | "info" | "think" };
 const army = () => (window as any).army;
 /** Quiet this long after speaking = the sentence is over and goes to the job. */
 const SENTENCE_MS = 1300;
@@ -30,11 +30,12 @@ export function BellyflopLive() {
   const measure = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
 
+  // ms 0: stays until the next bubble replaces it (the "thinking" one, while a job runs).
   const say = (text: string, tone: Bubble["tone"], ms: number) => {
     timers.current.forEach(clearTimeout);
     setLeaving(false);
     setBubble({ id: Date.now(), text, tone });
-    timers.current = [window.setTimeout(() => setLeaving(true), ms), window.setTimeout(() => setBubble(null), ms + 320)];
+    timers.current = ms ? [window.setTimeout(() => setLeaving(true), ms), window.setTimeout(() => setBubble(null), ms + 320)] : [];
   };
 
   const quiet = () => { window.clearInterval(tick.current); dict.current?.cancel(); dict.current = null; setAnalyser(null); setHeard(""); said.current = ""; };
@@ -73,9 +74,9 @@ export function BellyflopLive() {
       if (p.listen === false) quiet();
       if (p.talk === true && hold.current) void listen(true);
       if (p.talk === false && hold.current) void release();
-      if (p.job) { setBusy(true); setQueued(0); setLine(p.job); }
+      if (p.job) { setBusy(true); setQueued(0); setLine(p.job); say("Thinking…", "think", 0); }
       if (p.doing) setLine(p.doing);
-      if (p.queued) { setQueued(q => q + 1); say("Got it, adding: " + p.queued, "info", 3500); }
+      if (p.queued) { setQueued(q => q + 1); say("Got it, adding: " + p.queued, "think", 0); }
       if (p.done) { setBusy(false); setQueued(0); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); say(p.done, "done", 7000); }
       if (p.error) { setBusy(false); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); say(p.error, "error", 7000); }
       if (p.note) say(p.note, "info", 3500);
@@ -121,6 +122,6 @@ export function BellyflopLive() {
   return <div className="bf-live-stage">
     <div className="bf-live-measure" ref={measure} aria-hidden="true">{inner}</div>
     <div className={"bf-live" + (busy ? " busy" : "")} style={width ? { width } : undefined} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{inner}</div>
-    {bubble && <div key={bubble.id} ref={bubbleRef} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{bubble.text}</div>}
+    {bubble && <div key={bubble.id} ref={bubbleRef} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{bubble.tone === "think" && <span className="bf-live-spin" aria-hidden="true" />}{bubble.text}</div>}
   </div>;
 }
