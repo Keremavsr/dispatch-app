@@ -102,3 +102,20 @@ fn post(route: &str, body: &str, timeout_s: u64) -> Result<Value, String> {
     let json_part = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
     serde_json::from_str(json_part).map_err(|_| "Dispatch's answer could not be read.".to_string())
 }
+
+// Live mode: Dispatch drops what the user says into an inbox next to the settings; every step reads it, so the agent
+// hears a new wish without stopping. Bellyflop also leaves what it is doing beside it for Dispatch's top strip.
+fn beside(name: &str) -> PathBuf { file().with_file_name(name) }
+
+/// What the user said since the last step, taken out of the inbox. "[stop]" on a line of its own means stop.
+pub fn inbox() -> Option<String> {
+    let path = beside("bellyflop-inbox.txt");
+    let text = std::fs::read_to_string(&path).ok()?;
+    if text.trim().is_empty() { return None; }
+    let _ = std::fs::write(&path, "");
+    Some(text.trim().to_string())
+}
+
+pub fn report(status: &str) {
+    let _ = std::fs::write(beside("bellyflop-status.txt"), status);
+}

@@ -1,0 +1,80 @@
+import { useEffect, useRef, useState } from "react";
+import { Dictation, joinSpoken } from "../voice/dictation";
+import { Visualizer } from "../voice/Visualizer";
+import "./bellyflop-live.css";
+
+type Live = { listen?: boolean; mic?: "always" | "hold"; talk?: boolean; job?: string; doing?: string; queued?: string; done?: string; error?: string; note?: string };
+const army = () => (window as any).army;
+/** Quiet this long after speaking = the sentence is over and goes to the job. */
+const SENTENCE_MS = 1300;
+
+/** The strip at the top of the screen in Bellyflop's live mode: it keeps listening and shows what Bellyflop does. */
+export function BellyflopLive() {
+  const [heard, setHeard] = useState("");
+  const [line, setLine] = useState("Listening. Say what to do.");
+  const [busy, setBusy] = useState(false);
+  const [queued, setQueued] = useState(0);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  const dict = useRef<Dictation | null>(null);
+  const said = useRef("");
+  const tick = useRef(0);
+  const hold = useRef(false);
+
+  const quiet = () => { window.clearInterval(tick.current); dict.current?.cancel(); dict.current = null; setAnalyser(null); setHeard(""); said.current = ""; };
+  const listen = async (pushToTalk = false) => {
+    quiet();
+    const mic = await army().voice.status().then((s: { mic: string }) => s.mic).catch(() => "");
+    const d = new Dictation({
+      partial: t => setHeard(said.current + joinSpoken(said.current, t)),
+      commit: t => { said.current += joinSpoken(said.current, t); setHeard(said.current); },
+      error: m => setLine(/not installed/i.test(m) ? "Voice typing is not installed (Settings, Voice)." : "The voice engine stopped: " + m),
+    }, mic);
+    dict.current = d;
+    try { await d.start(); setAnalyser(d.analyser); }
+    catch (e) { setLine("Microphone: " + String(e)); return; }
+    if (pushToTalk) return; // push to talk: what was said goes out when the key is let go
+    // A sentence goes out once the user has been quiet a moment, not at every short pause.
+    tick.current = window.setInterval(() => {
+      const text = said.current.trim();
+      if (!text || dict.current !== d || d.quiet().ms < SENTENCE_MS) return;
+      said.current = ""; setHeard("");
+      army().bellyflop.said(text);
+    }, 200);
+  };
+
+  const release = async () => {
+    const d = dict.current; if (!d) return;
+    await d.stop();
+    const text = said.current.trim();
+    quiet();
+    if (text) army().bellyflop.said(text);
+  };
+
+  useEffect(() => {
+    for (const el of [document.documentElement, document.body]) el.style.background = "transparent";
+    const off = army().on("bellyflop-live", (p: Live) => {
+      if (p.listen === true) { hold.current = p.mic === "hold"; quiet(); setLine(hold.current ? "Hold Right Ctrl and say what to do." : "Listening. Say what to do."); if (!hold.current) void listen(); }
+      if (p.talk === true && hold.current) void listen(true);
+      if (p.talk === false && hold.current) void release();
+      if (p.listen === false) quiet();
+      if (p.job) { setBusy(true); setQueued(0); setLine(p.job); }
+      if (p.doing) setLine(p.doing);
+      if (p.queued) { setQueued(q => q + 1); setLine("Got it, adding: " + p.queued); }
+      if (p.done) { setBusy(false); setQueued(0); setLine("Done. " + p.done); }
+      if (p.error) { setBusy(false); setLine(p.error); }
+      if (p.note) setLine(p.note);
+    });
+    army().bellyflop.liveReady();
+    return () => { off(); quiet(); };
+  }, []);
+
+  return <div className={"bf-live" + (busy ? " busy" : "")}>
+    <img className="bf-live-icon" src="./tools/bellyflop.png" alt="" />
+    <div className="bf-live-wave"><Visualizer analyser={analyser} width={48} height={18} /></div>
+    <div className="bf-live-text" title={heard || line}>{heard ? <span className="heard">{heard}</span> : line}</div>
+    {queued > 0 && <span className="bf-live-queue" title="Said while it works; it takes these in without stopping">+{queued}</span>}
+    <button className="bf-live-close" onClick={() => army().bellyflop.liveClose()} aria-label="Hide live mode (Ctrl+Alt+B)" title="Hide (Ctrl+Alt+B)">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+    </button>
+  </div>;
+}

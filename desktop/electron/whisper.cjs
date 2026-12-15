@@ -117,11 +117,22 @@ async function ensure(lang) {
 function touch() { clearTimeout(idle); idle = setTimeout(stop, IDLE_MS); }
 function stop() { clearTimeout(idle); if (server) { try { server.child.kill(); } catch {} server = null; } }
 
-// Whisper's well-known inventions on silence or noise (subtitle credits from its training data).
-const HALLUCINATION = /^(altyaz[Ä±i].*|.*izledi[ÄŸg]iniz i[Ã§c]in te[ÅŸs]ekk[Ã¼u]r.*|thank(s| you) for watching.*|abone ol.*|\[.*\]|\(.*\)|\.+|-)$/i;
+// Whisper's well-known inventions on silence or noise (subtitle credits and outros from its training data). Written
+// with \u escapes: this file once lost its Turkish letters to a wrong encoding and the filter quietly stopped matching.
+const INVENTED = [
+  /altyaz[ıiI][\s\S]*$/giu,
+  /[^.!?\n]*[iİ]zlediğiniz için teşekkür[^.!?\n]*[.!?]*/giu,
+  /[^.!?\n]*abone ol(mayı unutmayın|un)?[^.!?\n]*[.!?]*/giu,
+  /[^.!?\n]*bir sonraki videoda görüşmek üzere[^.!?\n]*[.!?]*/giu,
+  /[^.!?\n]*thank(s| you) for watching[^.!?\n]*[.!?]*/giu,
+  /[^.!?\n]*subtitles? by[\s\S]*$/giu,
+  /\[[^\]]*\]|\([^)]*\)|\u266a+/gu,
+];
 function clean(text) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
-  return HALLUCINATION.test(t) ? '' : t;
+  let t = String(text || '');
+  for (const re of INVENTED) t = t.replace(re, ' ');
+  t = t.replace(/\s+/g, ' ').trim();
+  return /^[\s.,!?\-]*$/.test(t) ? '' : t;
 }
 
 async function transcribe(wav, lang) {

@@ -1,0 +1,11 @@
+/* Bellyflop live strip: the whole window is the pill. */
+.bf-live { position: fixed; inset: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 10px; background: var(--voice-pill, #0d0d0f); border: 1px solid var(--voice-pill-line, rgba(255,255,255,.12)); border-radius: 9999px; color: #f4f4f5; font: 500 13px var(--font-ui, system-ui); overflow: hidden; user-select: none; }
+.bf-live-icon { width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; }
+.bf-live.busy .bf-live-icon { animation: bf-live-bob 1.4s ease-in-out infinite; }
+@keyframes bf-live-bob { 50% { transform: translateY(-2px) rotate(-6deg); } }
+.bf-live-wave { flex-shrink: 0; display: flex; align-items: center; opacity: .9; }
+.bf-live-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c9c9cf; }
+.bf-live-text .heard { color: #fff; }
+.bf-live-queue { flex-shrink: 0; font: 600 12px var(--font-mono, monospace); color: #ff8a3d; }
+.bf-live-close { flex-shrink: 0; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: #9a9aa2; cursor: pointer; }
+.bf-live-close:hover { background: rgba(255,255,255,.08); color: #fff; }

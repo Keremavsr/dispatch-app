@@ -491,6 +491,7 @@ function onVoiceKey(forceOverlay = false) {
 function registerVoiceKey() {
   const { globalShortcut } = require('electron');
   clearTimeout(voiceRetry); globalShortcut.unregisterAll();
+  try { require('./bellyflop-live.cjs').register(globalShortcut, rendererUrl); } catch {}
   if (voiceCapture) return; // Settings is listening for the new key
   if (process.env.DISPATCH_TEST_HOME && !process.env.DISPATCH_TEST_VOICE_KEY) { voiceKeyOk = true; return; }
   try { voiceKeyOk = globalShortcut.register(voiceKey(), () => onVoiceKey()); } catch { voiceKeyOk = false; }

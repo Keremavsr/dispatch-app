@@ -4,7 +4,7 @@ import { ModelPicker } from "../components/ModelPicker";
 import { labels } from "../lib/data";
 import type { CustomTool } from "../lib/types";
 
-type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; helper: string; helperProvider: string };
+type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; helper: string; helperProvider: string };
 type Test = { busy?: boolean; text?: string; error?: string; ms?: number; name?: string };
 const army = () => (window as any).army;
 // Tested on Evren (2026-12): reads pictures and gives accurate click spots in about 3 seconds.
@@ -52,9 +52,26 @@ export function BellyflopSettings() {
             <option value="helper">A helper agent (cheaper)</option>
           </select>
         </div>
-        {s.driver === "helper" && <div className="setting-row">
+        {(s.driver === "helper" || s.live === "on") && <div className="setting-row">
           <div><b>Helper</b><p>Any of your providers, with only Bellyflop's tools. Claude Haiku did a whole Notepad job for under a cent in our tests; slow providers make every step slow.</p></div>
           <div className="bf-picker"><ModelPicker label="Helper model" value={toChoice(s.helperProvider, s.helper)} providers={providers} models={models} onChange={v => { const c = fromChoice(v); if (c.model) save({ helperProvider: c.provider, helper: c.model }); }} /></div>
+        </div>}
+      </section>
+      <section className="settings-group">
+        <h2 className="label">Live mode</h2>
+        <div className="setting-row">
+          <div><b>Live mode</b><p>Press Ctrl+Alt+B anywhere and a strip opens at the top of the screen and keeps listening. Say a job and the helper agent above starts it; say more while it works ("and also…") and it takes that in at its next step, without stopping. Say "dur" or "stop" to stop. Esc and moving your mouse still stop it too.</p></div>
+          <select aria-label="Live mode" value={s.live || "off"} onChange={e => save({ live: e.target.value as Settings["live"] })}>
+            <option value="off">Off</option>
+            <option value="on">On (Ctrl+Alt+B)</option>
+          </select>
+        </div>
+        {s.live === "on" && <div className="setting-row">
+          <div><b>Microphone</b><p>Always on: it listens the whole time the strip is open and sends a sentence when you pause. Hold to talk: it listens only while you hold Right Ctrl and sends when you let go.</p></div>
+          <select aria-label="Microphone" value={s.mic || "always"} onChange={e => save({ mic: e.target.value as Settings["mic"] })}>
+            <option value="always">Always on</option>
+            <option value="hold">Hold Right Ctrl to talk</option>
+          </select>
         </div>}
       </section>
       <section className="settings-group">

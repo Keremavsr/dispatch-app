@@ -1904,7 +1904,7 @@ require('./bellyflop.cjs').onFailure(text => notify('send-error', text));
 require('./bellyflop.cjs').setRunner({ resolve: resolveCommand, exe: require('./mcp.cjs').PRESETS?.bellyflop?.command || 'bellyflop' });
 require('./bellyflop.cjs').url();
 ipcMain.handle('bellyflop:get', () => ({ settings: require('./bellyflop.cjs').get(), models: localAI.list().map(item => ({ model: item.model, name: localAI.label(item.model) || item.name, group: item.name || 'Local AI', local: localAI.isLocal(item.baseURL) })) }));
-ipcMain.handle('bellyflop:set', (_e, patch) => require('./bellyflop.cjs').set(patch));
+ipcMain.handle('bellyflop:set', (_e, patch) => { const r = require('./bellyflop.cjs').set(patch); if (patch && ('live' in patch || 'mic' in patch)) try { host.registerVoiceKey(); } catch {} return r; });
 ipcMain.handle('bellyflop:test', async (e, model, provider) => {
   const img = await e.sender.capturePage();
   const small = img.getSize().width > 1280 ? img.resize({ width: 1280 }) : img;

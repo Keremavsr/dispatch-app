@@ -19,8 +19,8 @@ const bridgeFile = () => path.join(path.dirname(file()), 'bellyflop-bridge.json'
 // visionProvider and helperProvider: 'claude' or 'codex' (their CLIs, on the user's own sign-in) or a custom provider's
 // name (Evren, ...), whose models are called with the key Dispatch keeps.
 const CLI = ['claude', 'codex'];
-const DEFAULTS = Object.freeze({ pointer: 'own', speed: 'normal', typing: 'normal', vision: '', visionProvider: '', pictures: 'vision', driver: 'self', helper: 'claude-haiku-5-5', helperProvider: 'claude' });
-const CHOICES = { pointer: ['own', 'real'], speed: ['slow', 'normal', 'fast'], typing: ['careful', 'normal', 'fast'], pictures: ['vision', 'agent'], driver: ['self', 'helper'] };
+const DEFAULTS = Object.freeze({ pointer: 'own', speed: 'normal', typing: 'normal', vision: '', visionProvider: '', pictures: 'vision', driver: 'self', helper: 'claude-haiku-5-5', helperProvider: 'claude', live: 'off', mic: 'always' });
+const CHOICES = { pointer: ['own', 'real'], speed: ['slow', 'normal', 'fast'], typing: ['careful', 'normal', 'fast'], pictures: ['vision', 'agent'], driver: ['self', 'helper'], live: ['off', 'on'], mic: ['always', 'hold'] };
 const TEXT = ['vision', 'visionProvider', 'helper', 'helperProvider'];
 
 function get() {
@@ -139,6 +139,9 @@ function pilotPrompt() {
   catch { return 'You operate the user\'s Windows computer with the Bellyflop tools. Start with look, act by element number, and reply in one or two short lines with what you did and the result.'; }
 }
 /** Runs a CLI to the end. prompt goes in on stdin when given (a long prompt through codex.cmd's cmd.exe breaks). */
+// The helper's processes, so live mode can stop a job (the whole tree: a .cmd shim starts the real CLI).
+const running = new Set();
+function stopTask() { for (const c of running) { try { if (process.platform === 'win32') spawn('taskkill', ['/pid', String(c.pid), '/T', '/F'], { windowsHide: true }); else c.kill(); } catch {} } }
 function runCli(cmd, args, { prompt, env, timeoutMs = 15 * 60 * 1000 } = {}) {
   const dir = path.dirname(file());
   fs.mkdirSync(dir, { recursive: true });
@@ -146,6 +149,7 @@ function runCli(cmd, args, { prompt, env, timeoutMs = 15 * 60 * 1000 } = {}) {
   return new Promise((resolve, reject) => {
     let out = '', err = '';
     const child = spawn(bin.file, [...bin.args, ...args], { cwd: dir, env: { ...process.env, ...(env || {}) }, stdio: [prompt ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    running.add(child); child.on('close', () => running.delete(child));
     const timer = setTimeout(() => { try { child.kill(); } catch {} }, timeoutMs);
     if (prompt) { child.stdin.on('error', () => {}); child.stdin.end(prompt); }
     child.stdout.on('data', d => { out += d; if (out.length > 4e6) out = out.slice(-2e6); });
@@ -260,4 +264,5 @@ function url() {
 /** What bellyflop.exe needs to find its settings and the bridge. */
 const env = () => { url(); return { DISPATCH_BELLYFLOP_SETTINGS: file() }; };
 
-module.exports = { onFailure, setRunner, runTask,  file, bridgeFile, get, set, see, url, env, DEFAULTS, CHOICES };
+const exe = () => runner.exe;
+module.exports = { exe, stopTask, onFailure, setRunner, runTask,  file, bridgeFile, get, set, see, url, env, DEFAULTS, CHOICES };

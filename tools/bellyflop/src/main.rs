@@ -474,6 +474,7 @@ fn serve() {
                     Ok(v) => v,
                     Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
                 };
+                let result = live(result);
                 let chars: usize = result["content"].as_array().map(|a| a.iter().map(|c| c["text"].as_str().map(|s| s.len()).unwrap_or(0)).sum()).unwrap_or(0);
                 let image = result["content"].as_array().map(|a| a.iter().any(|c| c["type"] == "image")).unwrap_or(false);
                 eprintln!("bellyflop: {name} {}ms ~{} tokens{}", t.elapsed().as_millis(), chars / 4, if image { " + image" } else { "" });
@@ -484,6 +485,18 @@ fn serve() {
         let _ = writeln!(out, "{reply}");
         let _ = out.flush();
     }
+}
+
+/// Live mode: what the user said while the agent worked rides along with this step's answer.
+fn live(mut result: Value) -> Value {
+    let Some(said) = settings::inbox() else { return result };
+    if said.lines().any(|l| l.trim() == "[stop]") {
+        overlay::status("Stopped: you said stop.");
+        return json!({ "content": [{ "type": "text", "text": "STOPPED: the user said stop. Do nothing more on the computer; report in one line what you did." }], "isError": true });
+    }
+    let note = format!("\n\nThe user just said, live while you work: \"{}\". Take it into the job now without stopping or asking: add it to what you are doing, or change course if it replaces the job.", said.replace('\n', " / "));
+    if let Some(c) = result["content"].as_array_mut() { c.push(json!({ "type": "text", "text": note })); }
+    result
 }
 
 fn init() {
@@ -509,6 +522,31 @@ fn main() {
                 Ok(s) => { println!("{s}"); eprintln!("({} ms, {} chars, ~{} tokens)", t.elapsed().as_millis(), s.len(), s.len() / 4); }
                 Err(e) => { eprintln!("{e}"); std::process::exit(1); }
             }
+        }
+        // Push to talk for Dispatch's live mode: prints "down" and "up" as the key (a virtual-key code) is held and let go.
+        Some("hold") => {
+            let vk = args.get(1).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0xA3);
+            let mut was = false;
+            let mut out = std::io::stdout();
+            loop {
+                let down = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
+                if down != was { was = down; if writeln!(out, "{}", if down { "down" } else { "up" }).and_then(|_| out.flush()).is_err() { break; } }
+                sleep(Duration::from_millis(15));
+            }
+        }
+        // Renders the on-screen layers through a short scripted job into BELLYFLOP_OVERLAY_DUMP (for checking the design).
+        Some("overlay-demo") => {
+            let Ok(dir) = std::env::var("BELLYFLOP_OVERLAY_DUMP") else { eprintln!("set BELLYFLOP_OVERLAY_DUMP"); return };
+            let snap = |tag: &str| { for n in ["chip", "frame", "label", "ring"] { let _ = std::fs::copy(format!("{dir}/{n}.png"), format!("{dir}/{tag}-{n}.png")); let _ = std::fs::remove_file(format!("{dir}/{n}.png")); } };
+            overlay::start();
+            overlay::ACTING.store(true, Ordering::SeqCst);
+            overlay::status("Clicking \u{201c}Kerem\u{201d} in PeachCord");
+            overlay::target(RECT { left: 600, top: 400, right: 860, bottom: 444 }, "Kerem");
+            sleep(Duration::from_millis(900)); snap("1-act");
+            overlay::ring(POINT { x: 730, y: 422 }); sleep(Duration::from_millis(120)); snap("2-click");
+            overlay::ACTING.store(false, Ordering::SeqCst); overlay::clear_target();
+            sleep(Duration::from_millis(1600)); snap("3-think");
+            overlay::stopped(); sleep(Duration::from_millis(600)); snap("4-stopped");
         }
         Some("--version") | Some("-V") => println!("bellyflop {VERSION}"),
         _ => {
