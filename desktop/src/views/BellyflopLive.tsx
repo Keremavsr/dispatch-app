@@ -81,8 +81,16 @@ export function BellyflopLive() {
       if (p.error) { setBusy(false); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); say(p.error, "error", 7000); }
       if (p.note) say(p.note, "info", 3500);
     });
+    let over = false;
+    const move = (e: MouseEvent) => {
+      const now = !!(document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest(".bf-live, .bf-live-bubble");
+      if (now !== over) { over = now; army().bellyflop.liveMouse?.(now); }
+    };
+    const leave = () => { if (over) { over = false; army().bellyflop.liveMouse?.(false); } };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseleave", leave);
     army().bellyflop.liveReady();
-    return () => { off(); quiet(); timers.current.forEach(clearTimeout); };
+    return () => { off(); quiet(); timers.current.forEach(clearTimeout); document.removeEventListener("mousemove", move); document.removeEventListener("mouseleave", leave); };
   }, []);
 
   const text = heard || line;
@@ -107,7 +115,6 @@ export function BellyflopLive() {
     const pad = parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).paddingRight) + 2;
     el.style.width = Math.ceil(right - left + pad) + "px";
   }, [bubble?.id]);
-  const hover = (on: boolean) => army().bellyflop.liveMouse?.(on);
 
   const inner = <>
     <img className="bf-live-icon" src="./tools/bellyflop.png" alt="" />
@@ -121,7 +128,7 @@ export function BellyflopLive() {
 
   return <div className="bf-live-stage">
     <div className="bf-live-measure" ref={measure} aria-hidden="true">{inner}</div>
-    <div className={"bf-live" + (busy ? " busy" : "")} style={width ? { width } : undefined} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{inner}</div>
-    {bubble && <div key={bubble.id} ref={bubbleRef} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{bubble.tone === "think" && <span className="bf-live-spin" aria-hidden="true" />}{bubble.text}</div>}
+    <div className={"bf-live" + (busy ? " busy" : "")} style={width ? { width } : undefined}>{inner}</div>
+    {bubble && <div key={bubble.id} ref={bubbleRef} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`}>{bubble.tone === "think" && <span className="bf-live-spin" aria-hidden="true" />}{bubble.text}</div>}
   </div>;
 }
