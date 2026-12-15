@@ -28,7 +28,7 @@ function watchHold(start) {
 const beside = name => path.join(path.dirname(bf.file()), name);
 const inbox = () => beside('bellyflop-inbox.txt');
 const statusFile = () => beside('bellyflop-status.txt');
-// While the strip is open Bellyflop leaves the top of the screen to it (no second pill in the same place).
+// While the strip runs a job Bellyflop leaves the top of the screen to it (no second pill in the same place).
 // The flag is touched every few seconds; Bellyflop ignores one older than 15 s, so a crash never hides its pill for good.
 const flagFile = () => beside('bellyflop-live.flag');
 let flagTimer = null;
@@ -72,7 +72,6 @@ function show() {
   s.setIgnoreMouseEvents(true, { forward: true });
   s.showInactive();
   on = true;
-  flag(true);
   watchStatus(true);
   watchHold(true);
   send({ listen: true, mic: bf.get().mic });
@@ -100,12 +99,13 @@ function said(text) {
   void run(text);
 }
 async function run(text) {
-  busy = true; lastStatus = '';
+  // Only a job the strip shows hides Bellyflop's own pill; an agent working on its own keeps its pill on screen.
+  busy = true; lastStatus = ''; flag(true);
   try { fs.writeFileSync(inbox(), ''); } catch {}
   send({ job: text });
   try { const r = await bf.runTask(text); send({ done: r.text }); }
   catch (e) { send({ error: String(e.message || e) }); }
-  busy = false;
+  busy = false; flag(false);
   // Said after the helper's last step: it becomes the next job.
   let left = ''; try { left = fs.readFileSync(inbox(), 'utf8').replace(/^\[stop\]$/gm, '').trim(); fs.writeFileSync(inbox(), ''); } catch {}
   if (left && on) void run(left);

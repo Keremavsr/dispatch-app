@@ -357,12 +357,14 @@ impl Agent {
         };
         let vs = win::virtual_screen();
         let area = RECT { left: area.left.max(vs.left), top: area.top.max(vs.top), right: area.right.min(vs.right), bottom: area.bottom.min(vs.bottom) };
-        let max = if args["id"].is_u64() { 640 } else { 1280 };
+        let s = settings::get();
+        // Image models behind an API often shrink a big picture before they look, and then give x,y in the shrunk
+        // picture, which land in the wrong place. A picture no wider than 768 is read as sent.
+        let max = if args["id"].is_u64() { 640 } else if s.vision && !s.pictures_to_agent { 768 } else { 1280 };
         let (png, w, h) = win::capture(area, max)?;
         self.shot = Some(Shot { area, w, h });
         let b64 = base64::engine::general_purpose::STANDARD.encode(png);
         let question = args["question"].as_str().unwrap_or("Describe what is on screen: the app, the main controls and any text that matters.");
-        let s = settings::get();
         if s.vision && !s.pictures_to_agent {
             // the chosen image model looks; the agent only reads its answer
             overlay::status("Reading the screen with the image model");
