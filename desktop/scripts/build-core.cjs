@@ -8,6 +8,7 @@ const result = spawnSync('go', ['build', '-o', path.join(dir, process.platform =
 if (result.status === 0) fs.copyFileSync(path.join(dir, process.platform === 'win32' ? 'dispatch.exe' : 'dispatch'), path.join(dir, process.platform === 'win32' ? 'myarmy.exe' : 'myarmy'));
 if (result.status === 0) fetchAgentBrowser();
 if (result.status === 0) buildMediaRemote();
+if (result.status === 0) buildBellyflop();
 process.exit(result.status ?? 1);
 
 // Browser automation CLI for agents (vercel-labs/agent-browser, Apache-2.0), shipped next to dispatch.exe.
@@ -48,4 +49,14 @@ function buildMediaRemote() {
   fs.copyFileSync(path.join(work, 'src', 'LICENSE'), path.join(out, 'LICENSE'));
   fs.writeFileSync(stamp, TAG);
   fs.rmSync(work, { recursive: true, force: true });
+}
+
+// Bellyflop (tools/bellyflop): computer use for agents, a small Rust MCP server shipped next to dispatch.exe.
+// Windows only for now; without cargo the build goes on and the tool shows as not in this build.
+function buildBellyflop() {
+  if (process.platform !== 'win32') return;
+  const src = path.join(root, 'tools/bellyflop');
+  const r = spawnSync('cargo', ['build', '--release', '--manifest-path', path.join(src, 'Cargo.toml')], { stdio: 'inherit' });
+  if (r.status !== 0) { console.warn('Bellyflop build failed (is Rust installed?); the build goes on without it.'); return; }
+  fs.copyFileSync(path.join(src, 'target/release/bellyflop.exe'), path.join(dir, 'bellyflop.exe'));
 }

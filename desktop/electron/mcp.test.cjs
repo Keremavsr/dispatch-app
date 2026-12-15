@@ -97,3 +97,9 @@ test('copilot receives stdio, HTTP, memory and connected MCP servers in its mcp-
  assert.equal(configure('copilot', { extra: {} }, resolver).copilotConfig, null);
  assert.equal(configure('claude', { extra: { dispatch_mcp: 'ddgs' } }, resolver).copilotConfig, null);
 });
+test('bellyflop runs its bundled exe as an MCP server', () => {
+ const passthrough = cmd => ({ file: cmd, args: [] });
+ const servers = JSON.parse(configure('claude', { extra: { dispatch_mcp: 'bellyflop' } }, passthrough).args[1]).mcpServers;
+ assert.deepEqual(servers.dispatch_bellyflop.args, ['mcp']);
+ assert.match(servers.dispatch_bellyflop.command, /bellyflop(\.exe)?$/);
+});

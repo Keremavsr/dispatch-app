@@ -1,0 +1,104 @@
+//! Settings from Dispatch's Bellyflop screen (~/.dispatch/bellyflop.json), reread whenever the
+//! file changes so a new choice applies to the very next step. Also the client for Dispatch's
+//! image-model bridge, whose address Dispatch writes next to the settings.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy)]
+pub struct Settings {
+    /// Draw Bellyflop's own pointer (true) or move yours.
+    pub own_pointer: bool,
+    /// Multiplies how long a pointer move takes.
+    pub pace: f64,
+    /// Pause after each typed character.
+    pub typing_ms: u64,
+    /// An image model is chosen in Dispatch.
+    pub vision: bool,
+    /// Send pictures to the agent even when an image model is chosen.
+    pub pictures_to_agent: bool,
+    /// Computer work goes to Dispatch's helper agent (a cheaper model) through the task tool.
+    pub helper: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self { Settings { own_pointer: true, pace: 1.0, typing_ms: 14, vision: false, pictures_to_agent: false, helper: false } }
+}
+
+fn file() -> PathBuf {
+    if let Ok(p) = std::env::var("DISPATCH_BELLYFLOP_SETTINGS") { return PathBuf::from(p); }
+    let home = std::env::var("DISPATCH_HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    PathBuf::from(home).join(".dispatch").join("bellyflop.json")
+}
+
+static CACHE: Mutex<Option<(SystemTime, Settings)>> = Mutex::new(None);
+
+pub fn get() -> Settings {
+    let path = file();
+    let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) else { return env_overrides(Settings::default()) };
+    let mut c = CACHE.lock().unwrap();
+    if let Some((t, s)) = *c { if t == modified { return env_overrides(s); } }
+    let v: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let s = Settings {
+        own_pointer: v["pointer"].as_str() != Some("real"),
+        pace: match v["speed"].as_str() { Some("slow") => 1.6, Some("fast") => 0.55, _ => 1.0 },
+        typing_ms: match v["typing"].as_str() { Some("careful") => 24, Some("fast") => 9, _ => 14 },
+        vision: v["vision"].as_str().map(|m| !m.is_empty()).unwrap_or(false),
+        pictures_to_agent: v["pictures"].as_str() == Some("agent"),
+        helper: v["driver"].as_str() == Some("helper"),
+    };
+    *c = Some((modified, s));
+    env_overrides(s)
+}
+
+fn env_overrides(mut s: Settings) -> Settings {
+    if let Ok(v) = std::env::var("BELLYFLOP_CURSOR") { s.own_pointer = v != "real"; }
+    if inner() { s.helper = false; }
+    s
+}
+
+/// This Bellyflop is the helper agent's own (Dispatch started it for a task), so it never hands work on.
+pub fn inner() -> bool { std::env::var("BELLYFLOP_INNER").is_ok() }
+
+/// Hands a whole job to Dispatch's helper agent and waits for its one-line report.
+pub fn task(job: &str) -> Result<String, String> {
+    let v = post("task", &json!({ "task": job }).to_string(), 20 * 60)?;
+    if let Some(e) = v["error"].as_str() { return Err(e.to_string()); }
+    let who = v["model"].as_str().unwrap_or("the helper agent");
+    let cost = v["cost"].as_f64().map(|c| format!(", ${c:.4}")).unwrap_or_default();
+    Ok(format!("{}\n(Done by {who}{cost}.)", v["text"].as_str().unwrap_or("").trim()))
+}
+
+/// Asks Dispatch's image model about a PNG. Returns its text answer.
+pub fn see(png_b64: &str, question: &str, w: u32, h: u32) -> Result<String, String> {
+    let body = json!({ "image": png_b64, "question": question, "width": w, "height": h }).to_string();
+    let v = post("see", &body, 100)?;
+    if let Some(e) = v["error"].as_str() { return Err(e.to_string()); }
+    let name = v["name"].as_str().or(v["model"].as_str()).unwrap_or("image model");
+    Ok(format!("{}\n(Answer from {name}.)", v["text"].as_str().unwrap_or("").trim()))
+}
+
+/// POSTs JSON to Dispatch's bridge and returns its JSON answer.
+fn post(route: &str, body: &str, timeout_s: u64) -> Result<Value, String> {
+    let bridge = file().with_file_name("bellyflop-bridge.json");
+    let info: Value = std::fs::read_to_string(&bridge).ok().and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or("Dispatch is not running, so the image model cannot be reached.")?;
+    let url = info["url"].as_str().ok_or("bad bridge file")?;
+    let rest = url.strip_prefix("http://").ok_or("bad bridge address")?;
+    let (host, path) = rest.split_once('/').ok_or("bad bridge address")?;
+    let mut s = TcpStream::connect(host).map_err(|_| "Dispatch is not running, so the image model cannot be reached.".to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(timeout_s))).ok();
+    // HTTP/1.0: the answer comes whole and the connection closes, no chunking to undo
+    let req = format!("POST /{path}/{route} HTTP/1.0\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
+    s.write_all(req.as_bytes()).and_then(|_| s.write_all(body.as_bytes())).map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).map_err(|e| format!("Dispatch took too long to answer ({e})"))?;
+    let text = String::from_utf8_lossy(&raw);
+    let json_part = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+    serde_json::from_str(json_part).map_err(|_| "Dispatch's answer could not be read.".to_string())
+}

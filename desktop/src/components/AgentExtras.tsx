@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { CheckIcon } from "@heroicons/react/16/solid";
 
 export const AGENT_TOOLS = [
+  { id: "bellyflop", name: "Bellyflop", description: "Use this computer: open apps, click, type and read any window (Windows)" },
   { id: "rustxng", name: "RustXNG", description: "Web search and page reading" },
   { id: "ddgs", name: "DDGS", description: "Images, videos and news" },
   { id: "comfyui", name: "ComfyUI", description: "Generate images, video, audio, music and 3D with local workflows" },

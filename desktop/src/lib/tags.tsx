@@ -24,6 +24,7 @@ const BUILT_IN: TagItem[] = [
 ];
 // Dispatch's own MCP servers, for the trail only.
 const DISPATCH_SERVERS: Record<string, TagItem> = {
+  dispatch_bellyflop: { name: "Bellyflop", kind: "tool", icon: "./tools/bellyflop.svg" },
   dispatch_memory: { name: "Memory", kind: "tool", icon: "./tools/memory.svg" },
   dispatch_rustxng: { name: "Web search", kind: "tool", icon: "./tools/rustxng.svg" },
   dispatch_ddgs: { name: "Web search", kind: "tool", icon: "./tools/ddgs.svg" },
@@ -100,7 +101,7 @@ export function splitTags(text: string, re: RegExp | null, items: TagItem[]): (s
   return out;
 }
 
-const MONO_MARK = /^\.\/tools\/(memory|rustxng|ddgs|blender|unreal|telegram)\.svg$/;
+const MONO_MARK = /^\.\/tools\/(memory|rustxng|ddgs|blender|unreal|telegram|bellyflop)\.svg$/;
 const KIND_GLYPH: Record<TagKind, typeof WrenchIcon> = { app: PuzzlePieceIcon, tool: WrenchIcon, skill: SparklesIcon };
 
 /** The app's or tool's own mark; its kind's glyph when it has none. */

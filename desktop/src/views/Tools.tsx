@@ -5,6 +5,7 @@ import memorySvg from "../../public/tools/memory.svg?raw";
 import rustSvg from "../../public/tools/rustxng.svg?raw";
 import ddgsSvg from "../../public/tools/ddgs.svg?raw";
 import blenderSvg from "../../public/tools/blender.svg?raw";
+import bellyflopSvg from "../../public/tools/bellyflop.svg?raw";
 import { ArrowTopRightOnSquareIcon, FolderArrowDownIcon, FolderIcon, MicrophoneIcon, PlusIcon, XMarkIcon, BuildingStorefrontIcon, ChevronLeftIcon } from "@heroicons/react/16/solid";
 import { Button, Console, StatusDot } from "../components/common";
 import { ScheduleTool, TelegramTool } from "./ToolsExtra";
@@ -16,13 +17,13 @@ type Comfy = { installed: boolean; running: boolean; url: string; path: string; 
 const MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 const army = () => (window as any).army;
 // Single-color brand marks (simple-icons), inlined so they take the theme's text color.
-const MARKS: Record<string, string> = { blender: blenderSvg, unreal: unrealSvg, memory: memorySvg, rustxng: rustSvg, ddgs: ddgsSvg };
+const MARKS: Record<string, string> = { bellyflop: bellyflopSvg, blender: blenderSvg, unreal: unrealSvg, memory: memorySvg, rustxng: rustSvg, ddgs: ddgsSvg };
 // Each mark in its own brand colour (the user wants real colours, not monochrome); Unreal's brand is black and white.
-const BRAND: Record<string, string> = { blender: "#EA7600", unreal: "#F5F5F7", memory: "#F5F5F7", rustxng: "#E0642F", ddgs: "#DE5833" };
+const BRAND: Record<string, string> = { bellyflop: "#FF5A1F", blender: "#EA7600", unreal: "#F5F5F7", memory: "#F5F5F7", rustxng: "#E0642F", ddgs: "#DE5833" };
 const Mark = ({ id }: { id: string }) => <span className="prov-icon tool-mark" style={{ ["--mark" as string]: BRAND[id], color: BRAND[id] }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: MARKS[id].replace("<svg", '<svg fill="currentColor"') }} />;
 
 /** Local tools agents can use. Enable a tool per agent in Agent templates > Tools. */
-export function Tools({ openMemory }: { openMemory?: () => void }) {
+export function Tools({ openMemory, openBellyflop }: { openMemory?: () => void; openBellyflop?: () => void }) {
   const [comfy, setComfy] = useState<Comfy | null>(null);
   const [mcp, setMcp] = useState<Record<string, boolean> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -180,6 +181,15 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
           </div>
           <div className="prov-actions">{openMemory && <Button className="secondary" onClick={openMemory}>Open</Button>}</div>
         </div>
+        {!MAC && <div className="prov-row">
+          <Mark id="bellyflop" />
+          <div className="prov-main">
+            <div className="prov-title"><b>Bellyflop</b><StatusDot tone={mcp?.bellyflop ? "working" : "idle"} label={mcp === null ? "Checking…" : mcp.bellyflop ? "Built in" : "Not in this build"} /></div>
+            <small>Lets an agent use this computer: open apps, click, type and read any window. It reads the screen as a short list instead of screenshots, so even cheap models can do it.</small>
+            <small>Its own pointer glides to each target while yours stays put. Move your mouse or press Esc to take over. Turn it on for an agent in Agent templates, under Tools, or use the pilot template.</small>
+          </div>
+          <div className="prov-actions">{mcp?.bellyflop && openBellyflop && <Button className="secondary" onClick={openBellyflop}>Settings</Button>}</div>
+        </div>}
         {[{ id: "rustxng", name: "RustXNG", desc: "Web search and page reading", how: MAC ? "No macOS build yet" : "Official Windows release, checksum verified" }, { id: "ddgs", name: "DDGS", desc: "Image, video and news search", how: "Installed with Python in its own environment" }].map(t => (
           <div className="prov-row" key={t.id}>
             <Mark id={t.id} />

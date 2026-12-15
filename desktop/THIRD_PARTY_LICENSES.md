@@ -110,3 +110,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Bellyflop dependencies (resources/bin/bellyflop.exe, built from tools/bellyflop)
+Rust crates compiled into bellyflop.exe, each under a permissive license (the first listed option applies):
+- MIT OR Apache-2.0: windows, windows-core and the other windows-* crates (Microsoft), image, png, serde_json, base64, flate2, crc32fast, fdeflate, bitflags, cfg-if, itoa, num-traits, proc-macro2, quote, syn, serde_core
+- MIT OR Apache-2.0 OR Zlib: miniz_oxide, bytemuck
+- BSD-3-Clause OR Apache-2.0: moxcms, pxfm
+- MIT: simd-adler32, zmij; MIT OR Unlicense: memchr, byteorder-lite; 0BSD OR MIT OR Apache-2.0: adler2
+- (MIT OR Apache-2.0) AND Unicode-3.0: unicode-ident
+Full texts: https://github.com/microsoft/windows-rs, https://github.com/image-rs/image and each crate's page on crates.io.

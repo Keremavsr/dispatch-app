@@ -49,6 +49,7 @@ import { ask, AskHost } from "../components/ask";
 import { Templates } from "./Templates";
 import { Providers } from "./Providers";
 import { Tools } from "./Tools";
+import { BellyflopPage, useBellyflopRail, BELLYFLOP_RAIL_ICON } from "./BellyflopSettings";
 import { Memory, MemorySettings } from "./Memory";
 import { SecondBrain } from "./SecondBrain";
 import { MemoryBubble } from "../components/MemoryBubble";
@@ -355,6 +356,8 @@ export function App() {
   const [selected, setSelected] = useState("boss");
   const [view, setView] = useState("agent");
   const toolPages = useCustomTools().items.filter(t => t.pageUrl);
+  const bellyflopRail = useBellyflopRail();
+  const railTools = bellyflopRail ? [...toolPages, bellyflopRail] : toolPages;
   // Tools marked keepAlive (Wolf: calls) stay loaded behind other pages, so a call goes on and the rail can show who talks.
   const keepTools = toolPages.filter(t => t.keepAlive);
   const [overviewTab, setOverviewTab] = useState<"team" | "tasks" | "messages">("team");
@@ -1106,7 +1109,7 @@ export function App() {
   const SUB_VIEWS: [string, string][] = [["tasks", "Tasks"], ["comms", "Messages"], ["plugins", "Plugins"], ["templates", "Templates"], ["skills", "Skills"], ["memory", "Memory"]];
   const searchItems = [...agents.map(a => ({ id: a, label: a, hint: "Agent" })), ...NAV.map(([id, , label]) => ({ id: "view:" + id, label, hint: "View" })), ...SUB_VIEWS.map(([id, label]) => ({ id: "view:" + id, label, hint: "View" }))].filter(x => x.label.toLowerCase().includes(query.toLowerCase()));
   const pickSearch = (id: string) => { if (id.startsWith("view:")) go(id.slice(5)); else { setSelected(id); setView("agent"); } setSearch(false); setQuery(""); };
-  const viewTitle = showHome ? "New operation" : NAV.find(n => n[0] === view)?.[2] ?? toolPages.find(t => "tool:" + t.id === view)?.name;
+  const viewTitle = showHome ? "New operation" : NAV.find(n => n[0] === view)?.[2] ?? railTools.find(t => "tool:" + t.id === view)?.name;
 
   if (needsFolder) return (
     <div className="folder-gate">
@@ -1146,8 +1149,8 @@ export function App() {
           // Fixed views on top, then the tools in a scroll area of their own (folders like Discord), Settings pinned at the bottom.
           return <>
             <div className="rail-main">{NAV.filter(n => n[0] !== "settings").map(navItem)}</div>
-            {toolPages.length > 0 && <hr className="rail-divider" />}
-            {toolPages.length > 0 ? <RailTools tools={toolPages} current={showHome ? "" : view} go={v => { go(v); const t = v.startsWith("tool:") ? v.slice(5) : ""; const st = t ? getToolStatus(t) : undefined; if (st?.live || st?.ringing) toolCommand(t, "open-call"); }} icon={t => <ToolRailIcon id={t.id} page={t.pageUrl!} icon={t.pageIcon} cached={t.iconData} />} /> : <div className="rail-tools" />}
+            {railTools.length > 0 && <hr className="rail-divider" />}
+            {railTools.length > 0 ? <RailTools tools={railTools} current={showHome ? "" : view} go={v => { go(v); const t = v.startsWith("tool:") ? v.slice(5) : ""; const st = t ? getToolStatus(t) : undefined; if (st?.live || st?.ringing) toolCommand(t, "open-call"); }} icon={t => t.id === "bellyflop" && t.page === "builtin" ? <img className="rail-tool-icon" src={BELLYFLOP_RAIL_ICON} alt="" aria-hidden="true" draggable={false} /> : <ToolRailIcon id={t.id} page={t.pageUrl!} icon={t.pageIcon} cached={t.iconData} />} /> : <div className="rail-tools" />}
             <hr className="rail-divider" />
             <div className="rail-bottom">
               <RemoteRailButton />
@@ -1247,9 +1250,10 @@ export function App() {
           : view === "tools" ? (
             <>
               <PageSwitch label="Tools section" value={toolsTab} onChange={setToolsTab} options={[["tools", "Tools"], ["plugins", "Plugins"]]} />
-              {toolsTab === "tools" ? <Tools openMemory={() => go("memory")} /> : <Connectors />}
+              {toolsTab === "tools" ? <Tools openMemory={() => go("memory")} openBellyflop={() => go("tool:bellyflop")} /> : <Connectors />}
             </>
           ) : view === "servers" ? <Servers focus={serverFocus} />
+          : view === "tool:bellyflop" && bellyflopRail ? <BellyflopPage />
           : view.startsWith("tool:") && toolPages.some(t => "tool:" + t.id === view) ? <ToolPage tool={toolPages.find(t => "tool:" + t.id === view)!} />
           : view === "share" ? <Share workspace={workspace} openFile={packFile} clearFile={() => setPackFile(null)} openWorkspace={target => openWorkspace(target)} openSettingsFile={file => { setMoveFile(file); setView("settings"); }} />
           : view === "agents" ? (

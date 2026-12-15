@@ -1,0 +1,544 @@
+//! Bellyflop: computer use for any model. It reads the screen as a short numbered list
+//! of elements instead of screenshots, reports only what changed after each action, and
+//! moves a visible pointer you can take back at any moment.
+
+mod cursor;
+mod input;
+mod overlay;
+mod settings;
+mod uia;
+mod win;
+
+use std::io::{BufRead, Write};
+use std::sync::atomic::Ordering;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde_json::{Value, json};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+
+use uia::{Res, Snapshot, Uia};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const INSTRUCTIONS: &str = "Bellyflop controls this Windows computer for the user. It shows the screen as a numbered list of elements (buttons, fields, menu items, list items) read from Windows itself, not as pictures, so it is exact and cheap.\n\
+How to work:\n\
+1. Call look first. Act on elements by their [number] with click, type, scroll. Numbers stay the same for the same element between calls.\n\
+2. Every action answers with only what changed: '+' new, '-' gone, '~' changed, or '(no visible change)'. Read it to confirm the action worked before the next step. If a new window came to the front you get its full list.\n\
+3. Prefer the fastest sure path: open apps with open, use keyboard shortcuts with key (ctrl+s, ctrl+l, alt+f4, win+r), type into fields with type.\n\
+4. Use see only when the list lacks what you need (a canvas, a game, an image, unlabeled icons), with a precise question. Crop it to an element with id when you can.\n\
+5. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.\n\
+6. If a call answers STOPPED, the user took over the mouse or keyboard. Stop and wait for the user. Do not repeat the action.\n\
+Elements shown as '(no label)' have no name; call see with their id if you need to know what they are.\n\
+When the user set Bellyflop to use a helper agent, call task with the whole job in one message instead (what to do and what to report back); a cheaper model does the steps and answers with the result.";
+
+struct Shot { area: RECT, w: u32, h: u32 }
+
+struct Agent {
+    uia: Uia,
+    last: Option<Snapshot>,
+    wins: Vec<HWND>,
+    shot: Option<Shot>,
+}
+
+fn label_of(line: &str) -> String {
+    // 'button "Save" focused' -> 'Save', else the kind
+    if let Some(a) = line.find('"') {
+        if let Some(b) = line[a + 1..].find('"') { return line[a + 1..a + 1 + b].to_string(); }
+    }
+    line.split_whitespace().next().unwrap_or("element").to_string()
+}
+
+fn short(s: &str, n: usize) -> String { if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>()) } else { s.to_string() } }
+
+/// The front-most open window that belongs to what `open` was asked for ("notepad", "calc", a path).
+fn matching_window(app: &str) -> Option<HWND> {
+    let stem = app.rsplit(['\\', '/']).next().unwrap_or(app).to_lowercase();
+    let stem = stem.strip_suffix(".exe").unwrap_or(&stem).to_string();
+    let alias = match stem.as_str() { "calc" => "calculator", "mspaint" => "paint", "explorer" => "file explorer", "control" => "control panel", s => s };
+    win::listed().into_iter().find(|h| {
+        let exe = win::exe(*h).to_lowercase();
+        let title = win::title(*h).to_lowercase();
+        exe.trim_end_matches(".exe") == stem || title.contains(&stem) || title.contains(alias)
+    })
+}
+
+fn center(r: &RECT) -> POINT { POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } }
+
+impl Agent {
+    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None }) }
+
+    /// Reads the screen. With a baseline of the same window, answers with the changes.
+    fn observe(&mut self, full: bool, settle: bool) -> Res<String> {
+        if settle { sleep(Duration::from_millis(350)); }
+        let mut retry = settle;
+        let mut waited = false;
+        loop {
+            let fg = win::foreground();
+            let roots = win::roots();
+            if roots.is_empty() { self.last = None; return Ok("No window is in front (desktop).".into()); }
+            let mut snap = self.uia.snapshot(&roots, win::header(fg))?;
+            if snap.nodes.len() < 8 && !waited {
+                // Chromium and Electron switch accessibility on after the first read
+                waited = true;
+                sleep(Duration::from_millis(450));
+                continue;
+            }
+            let same = !full && self.last.as_ref().map(|o| o.hwnd == snap.hwnd).unwrap_or(false);
+            let text = if same {
+                let old = self.last.as_ref().unwrap();
+                self.uia.rematch(old, &mut snap);
+                match uia::diff(old, &snap) {
+                    Some(d) if d.starts_with("(no visible change)") && retry => {
+                        // slow apps: give it a moment before saying nothing happened
+                        retry = false;
+                        sleep(Duration::from_millis(700));
+                        continue;
+                    }
+                    Some(d) => format!("{}\n{}", snap.header, d),
+                    None => format!("Most of the window changed. Current list:\n{}", snap.render()),
+                }
+            } else if !full && self.last.is_some() {
+                format!("A different window is in front now:\n{}", snap.render())
+            } else {
+                snap.render()
+            };
+            self.last = Some(snap);
+            return Ok(text);
+        }
+    }
+
+    /// Runs a step with the overlay on, stops cleanly if the user takes over.
+    fn act(&mut self, status: &str, f: impl FnOnce(&mut Self) -> Result<Result<(), input::Stopped>, String>) -> Res<String> {
+        // let the user finish whatever they are doing
+        let t = Instant::now();
+        while input::now_ms().saturating_sub(input::LAST_USER_INPUT.load(Ordering::SeqCst)) < 700 {
+            if t.elapsed() > Duration::from_secs(4) { return Ok("BUSY: the user is using the mouse or keyboard right now. Wait a moment and try again, or ask the user.".into()); }
+            sleep(Duration::from_millis(100));
+        }
+        input::TOOK_OVER.store(false, Ordering::SeqCst);
+        overlay::ACTING.store(true, Ordering::SeqCst);
+        overlay::status(status);
+        let r = f(self);
+        overlay::ACTING.store(false, Ordering::SeqCst);
+        let stopped = input::TOOK_OVER.swap(false, Ordering::SeqCst) || matches!(r, Ok(Err(_)));
+        if stopped {
+            overlay::stopped();
+            return Ok("STOPPED: the user took over the mouse or keyboard (or pressed Esc). Stop now, tell the user, and wait for new instructions.".into());
+        }
+        let _ = r?;
+        sleep(Duration::from_millis(120));
+        overlay::clear_target();
+        self.observe(false, true)
+    }
+
+    fn node_rect(&mut self, id: u32) -> Res<(RECT, String)> {
+        let last = self.last.as_ref().ok_or("Call look first.")?;
+        let node = last.get(id).ok_or_else(|| format!("There is no [{id}] in the current list. Call look to see the screen again."))?;
+        let rect = self.uia.current_rect(&node.elem).ok_or_else(|| format!("[{id}] is no longer on screen. Call look."))?;
+        Ok((rect, node.line.clone()))
+    }
+
+    /// A point inside the element that really lands on it (not on something covering it).
+    fn aim(&mut self, id: u32, rect: RECT) -> Res<POINT> {
+        let vs = win::virtual_screen();
+        let r = RECT { left: rect.left.max(vs.left), top: rect.top.max(vs.top), right: rect.right.min(vs.right), bottom: rect.bottom.min(vs.bottom) };
+        if r.right <= r.left || r.bottom <= r.top { return Err(format!("[{id}] is outside the screen. Scroll to it first.")); }
+        let c = center(&r);
+        let candidates = [c, POINT { x: r.left + ((r.right - r.left) / 5).min(14), y: c.y }, POINT { x: c.x, y: r.top + (r.bottom - r.top) / 3 }];
+        let node = self.last.as_ref().and_then(|s| s.get(id)).ok_or("gone")?;
+        let mut blocker = String::new();
+        for p in candidates {
+            match self.uia.hits(node, p) {
+                Ok(None) | Err(_) => return Ok(p),
+                Ok(Some(other)) => blocker = other,
+            }
+        }
+        Err(format!("[{id}] is covered by {blocker}. Close or move that first, then try again."))
+    }
+
+    fn click(&mut self, args: &Value) -> Res<Value> {
+        let button = match args["button"].as_str().unwrap_or("left") { "right" => input::Button::Right, "middle" => input::Button::Middle, _ => input::Button::Left };
+        let double = args["double"].as_bool().unwrap_or(false);
+        let verb = match (button, double) { (input::Button::Right, _) => "Right-clicking", (_, true) => "Double-clicking", _ => "Clicking" };
+        let (pt, rect, name) = if let Some(id) = args["id"].as_u64() {
+            let (rect, line) = self.node_rect(id as u32)?;
+            let pt = self.aim(id as u32, rect)?;
+            (pt, Some(rect), label_of(&line))
+        } else if let (Some(x), Some(y)) = (args["x"].as_f64(), args["y"].as_f64()) {
+            let s = self.shot.as_ref().ok_or("x and y are pixels of the last screenshot; take one first, or use an element id.")?;
+            let sx = s.area.left + (x * (s.area.right - s.area.left) as f64 / s.w as f64).round() as i32;
+            let sy = s.area.top + (y * (s.area.bottom - s.area.top) as f64 / s.h as f64).round() as i32;
+            (POINT { x: sx, y: sy }, None, format!("{x:.0},{y:.0}"))
+        } else {
+            return Err("Give id, or x and y from the last screenshot.".into());
+        };
+        let label = format!("{verb} “{}”", short(&name, 48));
+        let out = self.act(&label, |_| {
+            if let Some(r) = rect { overlay::target(r, &label); }
+            Ok(input::glide(pt.x, pt.y).and_then(|_| { overlay::ring(pt); demo_shot(&label); input::click_at(pt, button, double) }))
+        })?;
+        Ok(text(out))
+    }
+
+    fn type_(&mut self, args: &Value) -> Res<Value> {
+        let t = args["text"].as_str().ok_or("text is required")?.to_string();
+        let clear = args["clear"].as_bool().unwrap_or(false);
+        let enter = args["enter"].as_bool().unwrap_or(false);
+        let target = match args["id"].as_u64() {
+            Some(id) => { let (rect, line) = self.node_rect(id as u32)?; let pt = self.aim(id as u32, rect)?; Some((rect, pt, label_of(&line))) }
+            None => None,
+        };
+        let label = match &target { Some((_, _, n)) => format!("Typing into “{}”", short(n, 40)), None => format!("Typing “{}”", short(&t, 40)) };
+        let out = self.act(&label, |_| {
+            let mut step = Ok(());
+            if let Some((r, pt, _)) = target {
+                overlay::target(r, &label);
+                step = input::glide(pt.x, pt.y).and_then(|_| { overlay::ring(pt); demo_shot(&label); input::click_at(pt, input::Button::Left, false) });
+                sleep(Duration::from_millis(120));
+            }
+            if step.is_ok() && clear {
+                step = input::combo(&[0x11, 0x41]).and_then(|_| input::combo(&[0x2E]));
+            }
+            if step.is_ok() { step = input::type_text(&t); }
+            if step.is_ok() && enter { sleep(Duration::from_millis(80)); step = input::combo(&[0x0D]); }
+            Ok(step)
+        })?;
+        if out.starts_with("STOPPED") || out.starts_with("BUSY") { return Ok(text(out)); }
+        // check that every character arrived; fix the field when it can be written directly
+        let mut note = String::new();
+        if let Some(id) = args["id"].as_u64() {
+            let el = self.last.as_ref().and_then(|s| s.get(id as u32)).map(|n| n.elem.clone());
+            if let Some(el) = el {
+                if let Some(v) = self.uia.value(&el) {
+                    let norm = |s: &str| s.split_whitespace().collect::<String>();
+                    if !norm(&v).contains(&norm(&t)) {
+                        if clear && self.uia.set_value(&el, &t) {
+                            note = "\nNote: some typed characters did not arrive; the field was set to the exact text directly.".into();
+                        } else {
+                            note = format!("\nWarning: the field now shows \"{}\", which is not exactly what was typed. Check it.", short(&v, 200));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(text(out + &note))
+    }
+
+    fn key(&mut self, args: &Value) -> Res<Value> {
+        let keys = args["keys"].as_str().ok_or("keys is required, like ctrl+s or enter")?;
+        let vks = input::parse_combo(keys)?;
+        let n = args["repeat"].as_u64().unwrap_or(1).clamp(1, 50);
+        let pretty: Vec<String> = keys.split('+').map(|k| { let mut c = k.trim().chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect();
+        let label = format!("Pressing {}{}", pretty.join("+"), if n > 1 { format!(" ×{n}") } else { String::new() });
+        let out = self.act(&label, |_| {
+            for _ in 0..n { if let Err(s) = input::combo(&vks) { return Ok(Err(s)); } sleep(Duration::from_millis(60)); }
+            Ok(Ok(()))
+        })?;
+        Ok(text(out))
+    }
+
+    fn scroll(&mut self, args: &Value) -> Res<Value> {
+        let dir = args["direction"].as_str().unwrap_or("down");
+        let amount = args["amount"].as_i64().unwrap_or(5).clamp(1, 30) as i32;
+        let (notches, horiz) = match dir { "up" => (amount, false), "left" => (-amount, true), "right" => (amount, true), _ => (-amount, false) };
+        let (pt, rect, name) = match args["id"].as_u64() {
+            Some(id) => { let (r, line) = self.node_rect(id as u32)?; (center(&r), Some(r), label_of(&line)) }
+            None => (center(&win::rect(win::foreground())), None, "window".into()),
+        };
+        let label = format!("Scrolling {dir} in “{}”", short(&name, 40));
+        let out = self.act(&label, |_| {
+            if let Some(r) = rect { overlay::target(r, &label); }
+            Ok(input::glide(pt.x, pt.y).and_then(|_| input::wheel_at(pt, notches, horiz)))
+        })?;
+        Ok(text(out))
+    }
+
+    fn drag(&mut self, args: &Value) -> Res<Value> {
+        let from = args["from"].as_u64().ok_or("from (element id) is required")? as u32;
+        let to = args["to"].as_u64().ok_or("to (element id) is required")? as u32;
+        let (fr, fl) = self.node_rect(from)?;
+        let (tr, tl) = self.node_rect(to)?;
+        let (a, b) = (self.aim(from, fr)?, center(&tr));
+        let label = format!("Dragging “{}” to “{}”", short(&label_of(&fl), 30), short(&label_of(&tl), 30));
+        let out = self.act(&label, |_| {
+            overlay::target(fr, &label);
+            Ok(input::glide(a.x, a.y).and_then(|_| { overlay::target(tr, &label); input::drag(a, b) }))
+        })?;
+        Ok(text(out))
+    }
+
+    fn windows(&mut self) -> Res<Value> {
+        self.wins = win::listed();
+        let fg = win::foreground();
+        let mut s = String::from("Open windows (front to back):\n");
+        for (i, h) in self.wins.iter().enumerate() {
+            s.push_str(&format!("[w{}] \"{}\" ({}){}\n", i + 1, short(&win::title(*h), 80), win::exe(*h), if *h == fg { " in front" } else { "" }));
+        }
+        Ok(text(s))
+    }
+
+    fn focus(&mut self, args: &Value) -> Res<Value> {
+        let q = args["window"].as_str().ok_or("window is required: w2 from windows, or part of its title or program name")?.trim().to_string();
+        if self.wins.is_empty() || !q.starts_with('w') { self.wins = win::listed(); }
+        let h = if let Some(n) = q.strip_prefix('w').and_then(|n| n.parse::<usize>().ok()) {
+            self.wins.get(n.wrapping_sub(1)).copied()
+        } else {
+            let l = q.to_lowercase();
+            self.wins.iter().copied().find(|h| win::title(*h).to_lowercase().contains(&l) || win::exe(*h).to_lowercase().contains(&l))
+        }.ok_or_else(|| format!("No open window matches '{q}'. Call windows to see them."))?;
+        let name = win::title(h);
+        overlay::status(&format!("Switching to “{}”", short(&name, 40)));
+        if !win::focus(h) { return Err(format!("Windows did not let me bring '{name}' to the front.")); }
+        sleep(Duration::from_millis(250));
+        Ok(text(self.observe(true, false)?))
+    }
+
+    fn open(&mut self, args: &Value) -> Res<Value> {
+        let app = args["app"].as_str().ok_or("app is required: a program name, file, folder or URL")?.trim().to_string();
+        let before = win::foreground();
+        let label = format!("Opening “{}”", short(&app, 40));
+        let shelled = win::shell_open(&app);
+        let r = self.act(&label, |_| {
+            if shelled { return Ok(Ok(())); }
+            // not a known program name: search for it in Start, like a person would
+            Ok(input::combo(&[0x5B]).and_then(|_| { sleep(Duration::from_millis(900)); input::type_text(&app) }).and_then(|_| { sleep(Duration::from_millis(1300)); input::combo(&[0x0D]) }))
+        })?;
+        if r.starts_with("STOPPED") || r.starts_with("BUSY") { return Ok(text(r)); }
+        let t = Instant::now();
+        let mut nudged = false;
+        while t.elapsed() < Duration::from_secs(8) {
+            let fg = win::foreground();
+            if fg != before && !fg.0.is_null() && !win::title(fg).is_empty() && !matches!(win::exe(fg).to_lowercase().as_str(), "searchhost.exe" | "startmenuexperiencehost.exe") { break; }
+            // Windows often keeps an app that was already running in the background: bring its window forward
+            if !nudged && t.elapsed() > Duration::from_millis(2500) {
+                nudged = true;
+                if let Some(h) = matching_window(&app) { win::focus(h); }
+            }
+            sleep(Duration::from_millis(150));
+        }
+        sleep(Duration::from_millis(700));
+        Ok(text(self.observe(true, false)?))
+    }
+
+    fn read(&mut self, args: &Value) -> Res<Value> {
+        let id = args["id"].as_u64().ok_or("id is required")? as u32;
+        let last = self.last.as_ref().ok_or("Call look first.")?;
+        let node = last.get(id).ok_or_else(|| format!("There is no [{id}] in the current list."))?;
+        let max = args["max_chars"].as_u64().unwrap_or(6000).clamp(100, 50_000) as usize;
+        let t = self.uia.read(&node.elem, max);
+        Ok(text(if t.is_empty() { "(empty)".into() } else { t }))
+    }
+
+    fn see(&mut self, args: &Value) -> Res<Value> {
+        let area = if let Some(id) = args["id"].as_u64() {
+            let (r, _) = self.node_rect(id as u32)?;
+            let pad = 24;
+            RECT { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad }
+        } else if args["screen"].as_bool().unwrap_or(false) {
+            win::virtual_screen()
+        } else {
+            win::rect(win::foreground())
+        };
+        let vs = win::virtual_screen();
+        let area = RECT { left: area.left.max(vs.left), top: area.top.max(vs.top), right: area.right.min(vs.right), bottom: area.bottom.min(vs.bottom) };
+        let max = if args["id"].is_u64() { 640 } else { 1280 };
+        let (png, w, h) = win::capture(area, max)?;
+        self.shot = Some(Shot { area, w, h });
+        let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+        let question = args["question"].as_str().unwrap_or("Describe what is on screen: the app, the main controls and any text that matters.");
+        let s = settings::get();
+        if s.vision && !s.pictures_to_agent {
+            // the chosen image model looks; the agent only reads its answer
+            overlay::status("Reading the screen with the image model");
+            return match settings::see(&b64, question, w, h) {
+                Ok(answer) => Ok(text(format!("{answer}\nThe picture was {w}x{h}. To click a spot named above, call click with that x and y."))),
+                Err(e) => Err(format!("The image model could not read the screen: {e}")),
+            };
+        }
+        Ok(json!({ "content": [
+            { "type": "image", "data": b64, "mimeType": "image/png" },
+            { "type": "text", "text": format!("Screenshot {w}x{h} (question: {question}). To click a spot in it, call click with x and y in this image's pixels.") }
+        ]}))
+    }
+
+    fn call(&mut self, name: &str, args: &Value) -> Res<Value> {
+        match name {
+            "look" => {
+                if let Some(wn) = args["window"].as_str() { return self.focus(&json!({ "window": wn })); }
+                Ok(text(self.observe(true, false)?))
+            }
+            "click" => self.click(args),
+            "type" => self.type_(args),
+            "key" => self.key(args),
+            "scroll" => self.scroll(args),
+            "drag" => self.drag(args),
+            "windows" => self.windows(),
+            "focus" => self.focus(args),
+            "open" => self.open(args),
+            "read" => self.read(args),
+            "see" | "screenshot" => self.see(args),
+            "wait" => {
+                let s = args["seconds"].as_f64().unwrap_or(1.5).clamp(0.1, 20.0);
+                sleep(Duration::from_secs_f64(s));
+                Ok(text(self.observe(false, false)?))
+            }
+            _ => Err(format!("unknown tool {name}")),
+        }
+    }
+}
+
+/// For demos: BELLYFLOP_SNAP_DIR saves a picture of the screen with the overlay at each aim.
+pub fn demo_shot(tag: &str) {
+    let Ok(dir) = std::env::var("BELLYFLOP_SNAP_DIR") else { return };
+    sleep(Duration::from_millis(110));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok((png, _, _)) = win::capture(win::monitor_of(input::cursor()), 1800) {
+        let safe: String = tag.chars().filter(|c| c.is_alphanumeric() || *c == ' ').take(40).collect::<String>().trim().replace(' ', "-");
+        let _ = std::fs::write(format!("{dir}/{n:02}-{safe}.png"), png);
+    }
+}
+
+fn text(s: String) -> Value { json!({ "content": [{ "type": "text", "text": s }] }) }
+
+fn tools() -> Value {
+    let id = json!({ "type": "integer", "description": "Element number from the list" });
+    json!([
+        { "name": "look", "description": "Read the window in front as a numbered list of elements. Call this first, and whenever you are unsure what is on screen.",
+          "inputSchema": { "type": "object", "properties": { "window": { "type": "string", "description": "Optional: bring this window to the front first (w2, or part of its title)" } } } },
+        { "name": "click", "description": "Click an element by its number. Answers with what changed. x and y are only for spots in the last screenshot.",
+          "inputSchema": { "type": "object", "properties": { "id": id, "button": { "type": "string", "enum": ["left", "right", "middle"] }, "double": { "type": "boolean" }, "x": { "type": "number" }, "y": { "type": "number" } } } },
+        { "name": "type", "description": "Type text. With id, clicks that field first. clear replaces what is in it; enter presses Enter after.",
+          "inputSchema": { "type": "object", "properties": { "text": { "type": "string" }, "id": id, "clear": { "type": "boolean" }, "enter": { "type": "boolean" } }, "required": ["text"] } },
+        { "name": "key", "description": "Press a key or shortcut: enter, esc, tab, ctrl+s, ctrl+shift+t, alt+f4, win+r, down, f5. repeat presses it several times.",
+          "inputSchema": { "type": "object", "properties": { "keys": { "type": "string" }, "repeat": { "type": "integer" } }, "required": ["keys"] } },
+        { "name": "scroll", "description": "Scroll inside an element (or the window in front).",
+          "inputSchema": { "type": "object", "properties": { "id": id, "direction": { "type": "string", "enum": ["up", "down", "left", "right"] }, "amount": { "type": "integer", "description": "Wheel notches, default 5" } }, "required": ["direction"] } },
+        { "name": "drag", "description": "Drag one element onto another.",
+          "inputSchema": { "type": "object", "properties": { "from": id, "to": id }, "required": ["from", "to"] } },
+        { "name": "windows", "description": "List open windows with w-numbers.", "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "focus", "description": "Bring a window to the front and read it.",
+          "inputSchema": { "type": "object", "properties": { "window": { "type": "string", "description": "w2 from windows, or part of the title or program name" } }, "required": ["window"] } },
+        { "name": "open", "description": "Open a program, file, folder or URL (notepad, calc, ms-settings:, https://…, C:\\path). Unknown names are searched in Start. Answers with the new window's list.",
+          "inputSchema": { "type": "object", "properties": { "app": { "type": "string" } }, "required": ["app"] } },
+        { "name": "read", "description": "Full text of an element: a document, a long field, or everything inside a container.",
+          "inputSchema": { "type": "object", "properties": { "id": id, "max_chars": { "type": "integer" } }, "required": ["id"] } },
+        { "name": "see", "description": "Look at the screen when the list lacks what you need (a canvas, a video, an image, unlabeled icons). Ask a precise question. When the user chose an image model in Dispatch, that model looks and you get its text answer with x,y spots to click; otherwise you get the picture. With id, only that element (much cheaper). screen=true for all monitors.",
+          "inputSchema": { "type": "object", "properties": { "question": { "type": "string", "description": "What you need to know, e.g. 'Where is the play button?'" }, "id": id, "screen": { "type": "boolean" } }, "required": ["question"] } },
+        { "name": "task", "description": "Hand a whole computer job to Bellyflop's helper agent (a cheaper model the user chose) and get its short report. Describe the goal and what to report back. Only works when the user set Bellyflop to use a helper; otherwise do the steps yourself.",
+          "inputSchema": { "type": "object", "properties": { "task": { "type": "string", "description": "The whole job, e.g. 'Open Notepad in a new tab, type the poem below, save it as poem.txt on the Desktop, report the path.'" } }, "required": ["task"] } },
+        { "name": "wait", "description": "Wait for something to load, then answer with what changed.",
+          "inputSchema": { "type": "object", "properties": { "seconds": { "type": "number" } } } }
+    ])
+}
+
+fn serve() {
+    overlay::start();
+    let mut agent = match Agent::new() { Ok(a) => a, Err(e) => { eprintln!("bellyflop: cannot start UI Automation: {e}"); std::process::exit(1); } };
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() { continue; }
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(id) = msg.get("id").cloned() else { continue }; // notifications
+        let method = msg["method"].as_str().unwrap_or("");
+        let reply = match method {
+            "initialize" => json!({ "jsonrpc": "2.0", "id": id, "result": {
+                "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "bellyflop", "version": VERSION },
+                "instructions": INSTRUCTIONS } }),
+            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+            "tools/list" => {
+                // the helper agent's own Bellyflop does the steps itself and never sees task
+                let mut list = tools();
+                if settings::inner() { if let Some(a) = list.as_array_mut() { a.retain(|t| t["name"] != "task"); } }
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": list } })
+            }
+            "tools/call" => {
+                let name = msg["params"]["name"].as_str().unwrap_or("");
+                let args = msg["params"]["arguments"].clone();
+                let t = Instant::now();
+                // Who drives is a live setting: in helper mode the steps go through task, otherwise task is refused.
+                let helper = settings::get().helper;
+                let routed = if name == "task" {
+                    if !helper { Some(Err("Bellyflop is set to let you do the steps yourself: call look and go on step by step.".to_string())) }
+                    else { Some(settings::task(args["task"].as_str().unwrap_or("")).map(|t| text(t))) }
+                } else if helper {
+                    Some(Err("The user set Bellyflop to hand computer work to its helper agent: call task once with the whole job instead of doing the steps.".to_string()))
+                } else { None };
+                let result = match routed.unwrap_or_else(|| agent.call(name, if args.is_null() { &Value::Null } else { &args })) {
+                    Ok(v) => v,
+                    Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+                };
+                let chars: usize = result["content"].as_array().map(|a| a.iter().map(|c| c["text"].as_str().map(|s| s.len()).unwrap_or(0)).sum()).unwrap_or(0);
+                let image = result["content"].as_array().map(|a| a.iter().any(|c| c["type"] == "image")).unwrap_or(false);
+                eprintln!("bellyflop: {name} {}ms ~{} tokens{}", t.elapsed().as_millis(), chars / 4, if image { " + image" } else { "" });
+                json!({ "jsonrpc": "2.0", "id": id, "result": result })
+            }
+            _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("method not found: {method}") } }),
+        };
+        let _ = writeln!(out, "{reply}");
+        let _ = out.flush();
+    }
+}
+
+fn init() {
+    unsafe {
+        let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        windows::Win32::Media::timeBeginPeriod(1);
+    }
+    input::now_ms();
+}
+
+fn main() {
+    init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(|s| s.as_str()) {
+        Some("mcp") | None => serve(),
+        Some("look") => {
+            let delay = args.get(1).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            sleep(Duration::from_secs_f64(delay));
+            let mut a = Agent::new().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let t = Instant::now();
+            match a.observe(true, false) {
+                Ok(s) => { println!("{s}"); eprintln!("({} ms, {} chars, ~{} tokens)", t.elapsed().as_millis(), s.len(), s.len() / 4); }
+                Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+            }
+        }
+        Some("--version") | Some("-V") => println!("bellyflop {VERSION}"),
+        _ => {
+            println!("bellyflop {VERSION}\n\nUsage:\n  bellyflop mcp        run as an MCP server on stdin/stdout\n  bellyflop look [s]   print the window in front as text (after s seconds)");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_come_from_the_quoted_name() {
+        assert_eq!(label_of("button \"Save\" focused"), "Save");
+        assert_eq!(label_of("edit #searchBox"), "edit");
+    }
+
+    #[test]
+    fn shortcuts_parse_to_virtual_keys() {
+        assert_eq!(input::parse_combo("ctrl+s").unwrap(), vec![0x11, 0x53]);
+        assert_eq!(input::parse_combo("Alt+F4").unwrap(), vec![0x12, 0x73]);
+        assert_eq!(input::parse_combo("win+r").unwrap(), vec![0x5B, 0x52]);
+        assert_eq!(input::parse_combo("enter").unwrap(), vec![0x0D]);
+        assert!(input::parse_combo("ctrl+nosuchkey").is_err());
+    }
+
+    #[test]
+    fn short_cuts_long_text() {
+        assert_eq!(short("abcdef", 3), "abc…");
+        assert_eq!(short("abc", 3), "abc");
+    }
+}

@@ -3,7 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 // builtin: an MCP server shipped with Dispatch, run with Electron's own Node (no PATH lookup).
-const PRESETS = Object.freeze({ rustxng: { name: 'RustXNG', command: 'rustxng', args: ['mcp'] }, ddgs: { name: 'DDGS', command: 'ddgs', args: ['mcp'] }, comfyui: { name: 'ComfyUI', builtin: path.join(__dirname, 'mcp-comfy.cjs'), args: [] }, voicestudio: { name: 'VoiceStudio', builtin: path.join(__dirname, 'mcp-voice.cjs'), args: [] }, memory: { name: 'Memory', builtin: path.join(__dirname, 'mcp-memory.cjs'), args: [], bossOnly: true }, unreal: { name: 'Unreal', remote: true }, blender: { name: 'Blender', builtin: path.join(__dirname, 'mcp-blender.cjs'), args: [] }, servers: { name: 'Servers', builtin: path.join(__dirname, 'mcp-servers.cjs'), args: [], auto: true } });
+// Bellyflop (tools/bellyflop, Rust) ships next to dispatch.exe in resources/bin; Windows only.
+const bellyflopExe = () => { const name = process.platform === 'win32' ? 'bellyflop.exe' : 'bellyflop'; for (const dir of [process.resourcesPath && path.join(process.resourcesPath, 'bin'), path.join(__dirname, '..', 'resources', 'bin')]) { if (dir && fs.existsSync(path.join(dir, name))) return path.join(dir, name); } return 'bellyflop'; };
+const PRESETS = Object.freeze({ bellyflop: { name: 'Bellyflop', command: bellyflopExe(), args: ['mcp'], env: true }, rustxng: { name: 'RustXNG', command: 'rustxng', args: ['mcp'] }, ddgs: { name: 'DDGS', command: 'ddgs', args: ['mcp'] }, comfyui: { name: 'ComfyUI', builtin: path.join(__dirname, 'mcp-comfy.cjs'), args: [] }, voicestudio: { name: 'VoiceStudio', builtin: path.join(__dirname, 'mcp-voice.cjs'), args: [] }, memory: { name: 'Memory', builtin: path.join(__dirname, 'mcp-memory.cjs'), args: [], bossOnly: true }, unreal: { name: 'Unreal', remote: true }, blender: { name: 'Blender', builtin: path.join(__dirname, 'mcp-blender.cjs'), args: [] }, servers: { name: 'Servers', builtin: path.join(__dirname, 'mcp-servers.cjs'), args: [], auto: true } });
 const SUPPORTED = ['claude', 'codex', 'opencode', 'local', 'antigravity', 'gemini', 'copilot'];
 let builtinEnv = () => ({});
 function setBuiltinEnv(fn) { builtinEnv = fn; }
@@ -29,7 +31,7 @@ function configure(provider, template, resolve, localConfig, options = {}) {
     if (preset.remote) { servers[`dispatch_${id}`] = { url: remoteUrl(id) }; continue; }
     if (preset.builtin) { servers[`dispatch_${id}`] = { command: process.execPath, args: [preset.builtin], env: { ELECTRON_RUN_AS_NODE: '1', ...(options.builtinEnv || builtinEnv)(id, options) } }; continue; }
     let spec; try { spec = resolve(preset.command); } catch { throw new Error(`${preset.name} MCP is not installed or not in PATH.`); }
-    servers[`dispatch_${id}`] = { command: spec.file, args: [...spec.args, ...preset.args] };
+    servers[`dispatch_${id}`] = { command: spec.file, args: [...spec.args, ...preset.args], ...(preset.env ? { env: (options.builtinEnv || builtinEnv)(id, options) } : {}) };
   }
   // Connectors (MCP page): every agent on a supported CLI gets them; other CLIs simply go without.
   const connected = [];

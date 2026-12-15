@@ -48,3 +48,8 @@
 .tools-page .prov-row:is(:hover, :focus-within) { height: auto; min-height: 100%; z-index: 4; transition-delay: 0s, 0s, 0s, 160ms; }
 /* The text stays clipped by the card while it grows, so it slides into view with the card instead of jumping ahead */
 @media (prefers-reduced-motion: reduce) { .tools-page .prov-row { transition: none; } }
+
+/* Bellyflop settings: plain settings rows, not the card grid */
+.tools-page .prov-list.bf-list { display: block; }
+.bf-model { display: flex; gap: 10px; align-items: end; flex-shrink: 0; }
+.bf-model select { min-width: 190px; }

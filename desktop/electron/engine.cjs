@@ -1773,7 +1773,7 @@ ipcMain.handle('memory:reveal', (_e, scope) => { const m = memoryStore(); if (m.
 // Brain > Second brain panel (vault-ui.cjs): browse, edit, archive and audit the vault's notes.
 require('./vault-ui.cjs').register(ipcMain, { memory: memoryStore, shell, notify, workspace: () => workspace, home: process.env.DISPATCH_TEST_HOME || os.homedir() });
 ipcMain.handle('memory:clear-activity', () => { try { fs.writeFileSync(path.join(workspace, '.dispatch', 'memory-log.jsonl'), ''); } catch {} return true; });
-const builtinEnv = (id, opts = {}) => id === 'blender' ? { DISPATCH_BLENDER_EXE: require('./blender.cjs').exe() } : id === 'servers' ? { DISPATCH_SERVERS_URL: serversBridge.url, DISPATCH_AGENT: opts.agent || 'agent' } : id === 'memory' ? { DISPATCH_MEMORY_GLOBAL_DIR: globalDir(), DISPATCH_MEMORY_PROJECT_DIR: path.join(workspace, '.dispatch'), DISPATCH_MEMORY_LOG: path.join(workspace, '.dispatch', 'memory-log.jsonl'), DISPATCH_AGENT: 'boss', ...(opts.memorySession ? { DISPATCH_MEMORY_SESSION: String(opts.memorySession).replace(/\W/g, '').slice(0, 8) } : {}) } : id === 'comfyui' ? { COMFY_URL: tools.comfyConfig().url, COMFY_ROOT: tools.comfyConfig().layout?.root || '', DISPATCH_OUTPUTS: outputsFile() } : id === 'voicestudio' ? { VOICE_URL: tools.voiceUrl(), DISPATCH_OUTPUTS: outputsFile() } : {};
+const builtinEnv = (id, opts = {}) => id === 'bellyflop' ? require('./bellyflop.cjs').env() : id === 'blender' ? { DISPATCH_BLENDER_EXE: require('./blender.cjs').exe() } : id === 'servers' ? { DISPATCH_SERVERS_URL: serversBridge.url, DISPATCH_AGENT: opts.agent || 'agent' } : id === 'memory' ? { DISPATCH_MEMORY_GLOBAL_DIR: globalDir(), DISPATCH_MEMORY_PROJECT_DIR: path.join(workspace, '.dispatch'), DISPATCH_MEMORY_LOG: path.join(workspace, '.dispatch', 'memory-log.jsonl'), DISPATCH_AGENT: 'boss', ...(opts.memorySession ? { DISPATCH_MEMORY_SESSION: String(opts.memorySession).replace(/\W/g, '').slice(0, 8) } : {}) } : id === 'comfyui' ? { COMFY_URL: tools.comfyConfig().url, COMFY_ROOT: tools.comfyConfig().layout?.root || '', DISPATCH_OUTPUTS: outputsFile() } : id === 'voicestudio' ? { VOICE_URL: tools.voiceUrl(), DISPATCH_OUTPUTS: outputsFile() } : {};
 let outputsWatcher = null, galleryWatcher = null, outputsOffset = 0;
 function readOutputs(onlyNew = false) { let lines = []; try { lines = fs.readFileSync(outputsFile(), 'utf8').split('\n').filter(Boolean); } catch {} const start = onlyNew ? Math.min(outputsOffset, lines.length) : 0; outputsOffset = lines.length; return lines.slice(start).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); }
 function appendOutput(event) { try { fs.mkdirSync(path.dirname(outputsFile()), { recursive: true }); fs.appendFileSync(outputsFile(), JSON.stringify({ time: Date.now(), ...event }) + '\n'); } catch {} }
@@ -1899,6 +1899,19 @@ ipcMain.handle('media:watch', (_e, on) => {
 });
 ipcMain.handle('media:control', (_e, cmd) => mediaLib.send(String(cmd)));
 ipcMain.handle('outputs:reveal', (_e, file) => { const full = file ? path.resolve(String(file)) : ''; if (full && outputAllowed(full) && fs.existsSync(full)) { shell.showItemInFolder(full); return true; } fs.mkdirSync(outputsDir(), { recursive: true }); void shell.openPath(outputsDir()); return false; });
+// Bellyflop settings (the Bellyflop screen under Tools). test: asks the chosen image model about a picture of this window.
+require('./bellyflop.cjs').onFailure(text => notify('send-error', text));
+require('./bellyflop.cjs').setRunner({ resolve: resolveCommand, exe: require('./mcp.cjs').PRESETS?.bellyflop?.command || 'bellyflop' });
+require('./bellyflop.cjs').url();
+ipcMain.handle('bellyflop:get', () => ({ settings: require('./bellyflop.cjs').get(), models: localAI.list().map(item => ({ model: item.model, name: localAI.label(item.model) || item.name, group: item.name || 'Local AI', local: localAI.isLocal(item.baseURL) })) }));
+ipcMain.handle('bellyflop:set', (_e, patch) => require('./bellyflop.cjs').set(patch));
+ipcMain.handle('bellyflop:test', async (e, model, provider) => {
+  const img = await e.sender.capturePage();
+  const small = img.getSize().width > 1280 ? img.resize({ width: 1280 }) : img;
+  const t = Date.now();
+  const r = await require('./bellyflop.cjs').see({ image: small.toPNG().toString('base64'), question: 'Which app is this, and what is the main thing on screen? Answer in one sentence.', width: small.getSize().width, height: small.getSize().height }, model, provider);
+  return { ...r, ms: Date.now() - t };
+});
 ipcMain.handle('tools:can-uninstall', () => Object.fromEntries(['comfyui', 'voicestudio', 'rustxng', 'ddgs', 'whisper', 'blender'].map(id => [id, tools.canUninstall(id)])));
 ipcMain.handle('tools:unreal-disable', () => unreal.disablePlugins());
 ipcMain.handle('tools:install', (_e, id = 'comfyui', mode = 'install') => {

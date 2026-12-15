@@ -141,7 +141,7 @@ function ImportDialog({ opened, onClose }: { opened: MoveOpened; onClose: () => 
 }
 
 // Managed tools Dispatch can install only on Windows and macOS today.
-const WINDOWS_ONLY = new Set(["comfyui", "blender", "voicestudio", "whisper", "rustxng", "ddgs"]);
+const WINDOWS_ONLY = new Set(["bellyflop", "comfyui", "blender", "voicestudio", "whisper", "rustxng", "ddgs"]);
 
 function SetupList({ list, onClose, openProvider, openTools }: { list: MoveChecklist | null; onClose: () => void; openProvider: (id: string) => void; openTools: () => void }) {
   if (!list) return <Dialog title="Setup on this computer" size="md" onClose={onClose}><p className="empty-line">Checking this computer…</p></Dialog>;
