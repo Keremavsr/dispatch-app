@@ -24,7 +24,9 @@ const WHITE: [f32; 3] = [255.0, 255.0, 255.0];
 const WM_REDRAW: u32 = WM_APP + 1;
 /// After the last step the pill says "Thinking…" (the agent is deciding), and leaves once the job is clearly over.
 const THINK_AFTER: Duration = Duration::from_millis(900);
-const IDLE_HIDE: Duration = Duration::from_secs(15);
+/// A helper job's Bellyflop lives only as long as the job, so its pill stays until the job ends (the process exits);
+/// an agent that keeps Bellyflop open lets the pill go after a long quiet spell, when it is clearly done.
+fn idle_hide() -> Duration { if std::env::var_os("BELLYFLOP_INNER").is_some() { Duration::from_secs(600) } else { Duration::from_secs(45) } }
 
 #[derive(Default)]
 struct State {
@@ -348,7 +350,7 @@ impl View {
             let (status, target, ring) = with(|st| {
                 if let Some(t) = st.stopped { if t.elapsed() > Duration::from_millis(2600) { st.stopped = None; st.status = None; } }
                 if st.stopped.is_none() && !acting {
-                    if let Some(t) = st.status_at { if t.elapsed() > IDLE_HIDE { st.status = None; st.target = None; } }
+                    if let Some(t) = st.status_at { if t.elapsed() > idle_hide() { st.status = None; st.target = None; } }
                 }
                 if let Some((_, t)) = st.ring { if t.elapsed() > Duration::from_millis(520) { st.ring = None; } }
                 // the pointer leaves a few seconds after the last step
