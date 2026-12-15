@@ -8,6 +8,8 @@ type Bubble = { id: number; text: string; tone: "done" | "error" | "info" | "thi
 const army = () => (window as any).army;
 /** Quiet this long after speaking = the sentence is over and goes to the job. */
 const SENTENCE_MS = 1300;
+/** The pill never gets wider than this; longer text wraps and the pill grows down. */
+const MAX_W = () => Math.min(560, window.innerWidth - 24);
 
 /**
  * Bellyflop's live mode at the top of the screen: a pill only as wide as what it says (listening, what you say,
@@ -21,13 +23,14 @@ export function BellyflopLive() {
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [bubble, setBubble] = useState<Bubble | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState<{ w: number; h: number; wrap: boolean } | null>(null);
   const dict = useRef<Dictation | null>(null);
   const said = useRef("");
   const tick = useRef(0);
   const hold = useRef(false);
   const timers = useRef<number[]>([]);
   const measure = useRef<HTMLDivElement>(null);
+  const measureWrap = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
 
   // ms 0: stays until the next bubble replaces it (the "thinking" one, while a job runs).
@@ -35,7 +38,7 @@ export function BellyflopLive() {
     timers.current.forEach(clearTimeout);
     setLeaving(false);
     setBubble({ id: Date.now(), text, tone });
-    timers.current = ms ? [window.setTimeout(() => setLeaving(true), ms), window.setTimeout(() => setBubble(null), ms + 320)] : [];
+    timers.current = ms ? [window.setTimeout(() => setLeaving(true), ms), window.setTimeout(() => setBubble(null), ms + 420)] : [];
   };
 
   const quiet = () => { window.clearInterval(tick.current); dict.current?.cancel(); dict.current = null; setAnalyser(null); setHeard(""); said.current = ""; };
@@ -96,14 +99,23 @@ export function BellyflopLive() {
   const text = heard || line;
   // The pill is as wide as its text; it glides to a new width instead of jumping.
   // (measured on every size change of a hidden copy, so a late web font or a new word never cuts the text)
+  // Text longer than one line does not get cut: the pill grows down to fit it (up to six lines, newest words shown).
   useLayoutEffect(() => {
-    const el = measure.current; if (!el) return;
-    const fit = () => setWidth(Math.ceil(el.getBoundingClientRect().width) + 2);
+    const one = measure.current, many = measureWrap.current; if (!one || !many) return;
+    const fit = () => {
+      const w = Math.ceil(one.getBoundingClientRect().width) + 2;
+      const wrap = w > MAX_W();
+      setSize({ w: Math.min(w, MAX_W()), h: wrap ? Math.ceil(many.getBoundingClientRect().height) : 40, wrap });
+    };
     fit();
-    const ro = new ResizeObserver(fit); ro.observe(el);
+    const ro = new ResizeObserver(fit); ro.observe(one); ro.observe(many);
     return () => ro.disconnect();
   }, []);
-  useLayoutEffect(() => { if (measure.current) setWidth(Math.ceil(measure.current.getBoundingClientRect().width) + 2); }, [text, queued, analyser]);
+  useLayoutEffect(() => {
+    const one = measure.current, many = measureWrap.current; if (!one || !many) return;
+    const w = Math.ceil(one.getBoundingClientRect().width) + 2, wrap = w > MAX_W();
+    setSize({ w: Math.min(w, MAX_W()), h: wrap ? Math.ceil(many.getBoundingClientRect().height) : 40, wrap });
+  }, [text, queued, analyser]);
   // A wrapped bubble would keep the empty space at the end of its lines: shrink it to its longest line.
   useLayoutEffect(() => {
     const el = bubbleRef.current; if (!el) return;
@@ -119,7 +131,7 @@ export function BellyflopLive() {
   const inner = <>
     <img className="bf-live-icon" src="./tools/bellyflop.png" alt="" />
     {analyser && <span className="bf-live-wave"><Visualizer analyser={analyser} width={40} height={16} /></span>}
-    <span className={"bf-live-text" + (heard ? " heard" : "")}>{text}</span>
+    <span className={"bf-live-text" + (heard ? " heard" : "")}><span>{text}</span></span>
     {queued > 0 && <span className="bf-live-queue" title="Said while it works; it takes these in without stopping">+{queued}</span>}
     <button className="bf-live-close" onClick={() => army().bellyflop.liveClose()} aria-label="Hide live mode (Ctrl+Alt+B)" title="Hide (Ctrl+Alt+B)">
       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -128,7 +140,13 @@ export function BellyflopLive() {
 
   return <div className="bf-live-stage">
     <div className="bf-live-measure" ref={measure} aria-hidden="true">{inner}</div>
-    <div className={"bf-live" + (busy ? " busy" : "")} style={width ? { width } : undefined}>{inner}</div>
-    {bubble && <div key={bubble.id} ref={bubbleRef} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`}>{bubble.tone === "think" && <span className="bf-live-spin" aria-hidden="true" />}{bubble.text}</div>}
+    <div className="bf-live-measure wrap" ref={measureWrap} aria-hidden="true">{inner}</div>
+    <div className={"bf-live" + (busy ? " busy" : "") + (size?.wrap ? " wrap" : "")} style={size ? { width: size.w, height: size.h } : undefined}>{inner}</div>
+    {/* the slot opens and closes its height smoothly, so the bubble slides in and out instead of popping */}
+    <div className={"bf-live-slot" + (bubble && !leaving ? " open" : "")}>
+      <div className="bf-live-slot-in">
+        {bubble && <div key={bubble.id} ref={bubbleRef} className={`bf-live-bubble ${bubble.tone}`}>{bubble.tone === "think" && <span className="bf-live-spin" aria-hidden="true" />}{bubble.text}</div>}
+      </div>
+    </div>
   </div>;
 }

@@ -114,7 +114,7 @@ impl Agent {
         // let the user finish whatever they are doing
         let t = Instant::now();
         while input::now_ms().saturating_sub(input::LAST_USER_INPUT.load(Ordering::SeqCst)) < 700 {
-            if t.elapsed() > Duration::from_secs(4) { return Ok("BUSY: the user is using the mouse or keyboard right now. Wait a moment and try again, or ask the user.".into()); }
+            if t.elapsed() > Duration::from_secs(4) { settings::log(&format!("busy before \"{status}\": the user kept using the mouse or keyboard")); return Ok("BUSY: the user is using the mouse or keyboard right now. Wait a moment and try again, or ask the user.".into()); }
             sleep(Duration::from_millis(100));
         }
         // just after the user took the controls back, keep hands off instead of starting again (and flashing again)
@@ -123,10 +123,12 @@ impl Agent {
         }
         // one step at a time across every agent using this computer
         let Some(_screen) = settings::lock_screen(Duration::from_secs(25)) else {
+            settings::log(&format!("busy before \"{status}\": another Bellyflop held the screen for 25 s"));
             return Ok("BUSY: another agent is using this computer right now. Wait a little and try again, or tell the user.".into());
         };
         settings::claim_screen();
         input::TOOK_OVER.store(false, Ordering::SeqCst);
+        if let Ok(mut g) = overlay::TOOK_OVER_WHY.lock() { *g = None; }
         overlay::ACTING.store(true, Ordering::SeqCst);
         overlay::status(status);
         let r = f(self);
@@ -134,6 +136,8 @@ impl Agent {
         let stopped = input::TOOK_OVER.swap(false, Ordering::SeqCst) || matches!(r, Ok(Err(_)));
         if stopped {
             STOPPED_AT.store(input::now_ms(), Ordering::SeqCst);
+            let why = overlay::TOOK_OVER_WHY.lock().ok().and_then(|mut g| g.take()).unwrap_or_else(|| "Esc or a stop from the user".into());
+            settings::log(&format!("stopped during \"{status}\": {why}"));
             overlay::stopped();
             return Ok("STOPPED: the user took over the mouse or keyboard (or pressed Esc). Stop now, tell the user, and wait for new instructions.".into());
         }

@@ -40,6 +40,14 @@ static HWND_OVERLAY: AtomicIsize = AtomicIsize::new(0);
 /// True while an action runs; your input only counts as taking over then.
 pub static ACTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_PT: Mutex<Option<POINT>> = Mutex::new(None);
+/// What made the last step stop (for the log), set by the hooks.
+pub static TOOK_OVER_WHY: Mutex<Option<String>> = Mutex::new(None);
+fn took_over(why: String) {
+    if ACTING.load(Ordering::SeqCst) {
+        TOOK_OVER.store(true, Ordering::SeqCst);
+        if let Ok(mut g) = TOOK_OVER_WHY.try_lock() { if g.is_none() { *g = Some(why); } }
+    }
+}
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut g = STATE.lock().unwrap();
@@ -69,16 +77,20 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
     unsafe {
         if code >= 0 {
             let m = &*(l.0 as *const windows::Win32::UI::WindowsAndMessaging::MSLLHOOKSTRUCT);
-            if m.dwExtraInfo != TAG {
+            // Input another program sends (a browser starting, remote control, another tool) is never the user's
+            // hand: only real mouse and keyboard input counts as taking the controls back.
+            let injected = m.flags & 0x1 != 0; // LLMHF_INJECTED
+            if m.dwExtraInfo != TAG && !injected {
                 let mut moved_far = true;
                 if w.0 as u32 == WM_MOUSEMOVE {
                     let mut last = LAST_PT.lock().unwrap();
-                    moved_far = match *last { Some(p) => (p.x - m.pt.x).abs() + (p.y - m.pt.y).abs() > 3, None => false };
-                    *last = Some(m.pt);
+                    // a hand resting on the mouse jitters a few pixels: that is not taking over
+                    moved_far = match *last { Some(p) => (p.x - m.pt.x).abs() + (p.y - m.pt.y).abs() > 8, None => false };
+                    if moved_far || last.is_none() { *last = Some(m.pt); }
                 }
                 if moved_far {
                     LAST_USER_INPUT.store(now_ms(), Ordering::SeqCst);
-                    if ACTING.load(Ordering::SeqCst) { TOOK_OVER.store(true, Ordering::SeqCst); }
+                    took_over(format!("mouse message 0x{:x} at {},{}", w.0, m.pt.x, m.pt.y));
                 }
             } else {
                 *LAST_PT.lock().unwrap() = Some(m.pt);
@@ -95,9 +107,10 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             // a modifier on its own (Right Ctrl held to talk in live mode, Ctrl+Alt+B) is not taking the controls back
             let modifier = matches!(k.vkCode, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C);
-            if k.dwExtraInfo != TAG && down && !modifier {
+            let injected = k.flags.0 & 0x10 != 0; // LLKHF_INJECTED
+            if k.dwExtraInfo != TAG && down && !modifier && !injected {
                 LAST_USER_INPUT.store(now_ms(), Ordering::SeqCst);
-                if ACTING.load(Ordering::SeqCst) || k.vkCode == 0x1B { TOOK_OVER.store(ACTING.load(Ordering::SeqCst), Ordering::SeqCst); }
+                took_over(format!("key 0x{:x}", k.vkCode));
                 if k.vkCode == 0x1B && ACTING.load(Ordering::SeqCst) {
                     // Esc stops the action and must not reach the app underneath
                     return LRESULT(1);

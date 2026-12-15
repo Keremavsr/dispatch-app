@@ -183,3 +183,14 @@ mod screen_tests {
         assert!(after, "the next driver gets the screen once the step ends");
     }
 }
+
+/// A short log next to the settings (bellyflop.log, kept under 64 KB) of why steps stopped, to find false stops.
+pub fn log(line: &str) {
+    use std::io::Write;
+    let path = beside("bellyflop.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 64 * 1024).unwrap_or(false) { let _ = std::fs::remove_file(&path); }
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{secs} pid {} {line}", std::process::id());
+    }
+}

@@ -3,21 +3,31 @@
 .bf-live, .bf-live-measure { display: inline-flex; align-items: center; gap: 9px; height: 40px; padding: 0 6px 0 6px; box-sizing: border-box; white-space: nowrap; }
 .bf-live-measure { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; border: 1px solid transparent; }
 .bf-live-measure .bf-live-text { overflow: visible; }
-.bf-live { max-width: 560px; overflow: hidden; background: rgba(16, 16, 20, .94); border: 1px solid rgba(255, 255, 255, .09); border-radius: 9999px; box-shadow: 0 6px 22px rgba(0, 0, 0, .35); color: #f4f4f5; transition: width 260ms cubic-bezier(.2, .8, .2, 1); animation: bf-live-in 260ms cubic-bezier(.2, .8, .2, 1); }
+.bf-live { max-width: min(560px, calc(100vw - 24px)); overflow: hidden; transition: width 260ms cubic-bezier(.2, .8, .2, 1), height 260ms cubic-bezier(.2, .8, .2, 1), border-radius 260ms ease; background: rgba(16, 16, 20, .94); border: 1px solid rgba(255, 255, 255, .09); border-radius: 9999px; box-shadow: 0 6px 22px rgba(0, 0, 0, .35); color: #f4f4f5; animation: bf-live-in 260ms cubic-bezier(.2, .8, .2, 1); }
 @keyframes bf-live-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
 .bf-live-icon { width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0; }
 .bf-live.busy .bf-live-icon { animation: bf-live-bob 1.4s ease-in-out infinite; }
 @keyframes bf-live-bob { 50% { transform: translateY(-1.5px) rotate(-5deg); } }
 .bf-live-wave { flex-shrink: 0; display: inline-flex; align-items: center; opacity: .9; }
 .bf-live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #c9c9cf; }
+/* Long text: the pill becomes a rounded box that grows down; icon and close stay at the top, the newest words show. */
+.bf-live.wrap, .bf-live-measure.wrap { white-space: normal; align-items: flex-start; padding-top: 5px; padding-bottom: 5px; border-radius: 20px; }
+.bf-live-measure.wrap { width: min(560px, calc(100vw - 24px)); height: auto; }
+.bf-live.wrap .bf-live-text, .bf-live-measure.wrap .bf-live-text { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; line-height: 19px; max-height: calc(19px * 6); padding-top: 5px; text-overflow: clip; }
+.bf-live.wrap .bf-live-wave, .bf-live-measure.wrap .bf-live-wave { margin-top: 6px; }
+.bf-live.wrap .bf-live-queue { margin-top: 6px; }
+.bf-live.wrap .bf-live-close { margin-top: 1px; }
 .bf-live-text.heard { color: #fff; }
 .bf-live-queue { flex-shrink: 0; font: 600 12px var(--font-mono, monospace); color: #ff8a3d; }
 .bf-live-close { flex-shrink: 0; width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: #8d8d95; cursor: pointer; }
 .bf-live-close:hover { background: rgba(255, 255, 255, .08); color: #fff; }
-.bf-live-bubble { max-width: 440px; padding: 9px 14px; background: rgba(16, 16, 20, .94); border: 1px solid rgba(255, 255, 255, .09); border-radius: 14px; box-shadow: 0 8px 26px rgba(0, 0, 0, .35); color: #ececef; line-height: 1.45; white-space: normal; box-sizing: border-box; width: fit-content; max-height: calc(1.45em * 4 + 18px); overflow: hidden; animation: bf-bubble-in 280ms cubic-bezier(.2, .8, .2, 1); transition: opacity 300ms ease, transform 300ms ease; }
+.bf-live-bubble { max-width: 440px; padding: 9px 14px; background: rgba(16, 16, 20, .94); border: 1px solid rgba(255, 255, 255, .09); border-radius: 14px; box-shadow: 0 8px 26px rgba(0, 0, 0, .35); color: #ececef; line-height: 1.45; white-space: normal; box-sizing: border-box; width: fit-content; max-height: calc(1.45em * 4 + 18px); overflow: hidden; }
 .bf-live-bubble.error { border-color: rgba(255, 106, 43, .55); }
-.bf-live-bubble.out { opacity: 0; transform: translateY(-6px) scale(.98); }
-@keyframes bf-bubble-in { from { opacity: 0; transform: translateY(-8px) scale(.97); } }
+/* The slot opens its height and fades the bubble in; closing runs the same way back. */
+.bf-live-slot { display: grid; grid-template-rows: 0fr; opacity: 0; transform: translateY(-6px); transition: grid-template-rows 320ms cubic-bezier(.2, .8, .2, 1), opacity 260ms ease, transform 320ms cubic-bezier(.2, .8, .2, 1), margin-top 320ms cubic-bezier(.2, .8, .2, 1); margin-top: -8px; }
+.bf-live-slot.open { grid-template-rows: 1fr; opacity: 1; transform: none; margin-top: 0; }
+.bf-live-slot-in { min-height: 0; overflow: hidden; display: flex; justify-content: center; padding: 0 16px 18px; }
+.bf-live-bubble { transition: max-height 300ms ease; }
 .bf-live-bubble.think { color: #b9b9c0; display: inline-flex; align-items: center; gap: 9px; }
 .bf-live-spin { flex-shrink: 0; width: 13px; height: 13px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .14); border-top-color: #ff6a2b; animation: bf-live-turn 800ms linear infinite; }
 @keyframes bf-live-turn { to { transform: rotate(360deg); } }
