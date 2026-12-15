@@ -431,6 +431,45 @@ func main() {
 			time.Sleep(200 * time.Millisecond)
 		}
 		fatal(fmt.Errorf("Dispatch did not answer; tools need the Dispatch app to be running"))
+	case "bellyflop":
+		// Hands a computer job to Bellyflop's helper agent (the model chosen in Dispatch's Bellyflop page) and prints
+		// its short report. Any agent or person can run it; it needs the Dispatch app to be running.
+		if len(args) < 2 || strings.TrimSpace(strings.Join(args[1:], " ")) == "" {
+			fatal(fmt.Errorf("usage: dispatch bellyflop \"<what to do on this computer>\""))
+		}
+		job := strings.TrimSpace(strings.Join(args[1:], " "))
+		var bridge struct{ URL string `json:"url"` }
+		var raw []byte
+		if home, e := os.UserHomeDir(); e == nil {
+			raw, _ = os.ReadFile(filepath.Join(home, ".dispatch", "bellyflop-bridge.json"))
+		}
+		if len(raw) == 0 || json.Unmarshal(raw, &bridge) != nil || bridge.URL == "" {
+			fatal(fmt.Errorf("Bellyflop needs the Dispatch app to be running"))
+		}
+		body, _ := json.Marshal(map[string]string{"task": job})
+		fmt.Fprintln(os.Stderr, "Bellyflop is working on it (hands off the mouse and keyboard; Esc stops)...")
+		client := &http.Client{Timeout: 20 * time.Minute}
+		resp, e := client.Post(bridge.URL+"/task", "application/json", strings.NewReader(string(body)))
+		if e != nil {
+			fatal(fmt.Errorf("Bellyflop needs the Dispatch app to be running (%v)", e))
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Text  string   `json:"text"`
+			Model string   `json:"model"`
+			Cost  *float64 `json:"cost"`
+			Error string   `json:"error"`
+		}
+		if e := json.NewDecoder(resp.Body).Decode(&out); e != nil {
+			fatal(fmt.Errorf("Bellyflop's answer could not be read: %v", e))
+		}
+		if out.Error != "" {
+			fatal(fmt.Errorf("%s", out.Error))
+		}
+		fmt.Println(out.Text)
+		if out.Cost != nil {
+			fmt.Fprintf(os.Stderr, "(done by %s, $%.4f)\n", out.Model, *out.Cost)
+		}
 	case "telegram":
 		// Boss only: send a message or a file to the user's Telegram chat (Dispatch checks access).
 		usage := fmt.Errorf("usage: dispatch telegram send --text <message> [--file <path>] | owner <agent> | profile [--photo <path>] [--name <name>] [--description <text>] [--about <text>]")

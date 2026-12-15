@@ -29,7 +29,7 @@ How to work:\n\
 3. Prefer the fastest sure path: open apps with open, use keyboard shortcuts with key (ctrl+s, ctrl+l, alt+f4, win+r), type into fields with type.\n\
 4. Use see only when the list lacks what you need (a canvas, a game, an image, unlabeled icons), with a precise question. Crop it to an element with id when you can.\n\
 5. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.\n\
-6. If a call answers STOPPED, the user took over the mouse or keyboard. Stop and wait for the user. Do not repeat the action.\n\
+6. If a call answers PAUSED, the user used the mouse or keyboard and has let go: call look, check, and carry on. If it answers STOPPED, the user pressed Esc: stop and wait for the user. Do not repeat the action.\n\
 Elements shown as '(no label)' have no name; call see with their id if you need to know what they are.\n\
 When the user set Bellyflop to use a helper agent, call task with the whole job in one message instead (what to do and what to report back); a cheaper model does the steps and answers with the result.";
 
@@ -111,16 +111,10 @@ impl Agent {
 
     /// Runs a step with the overlay on, stops cleanly if the user takes over.
     fn act(&mut self, status: &str, f: impl FnOnce(&mut Self) -> Result<Result<(), input::Stopped>, String>) -> Res<String> {
-        // let the user finish whatever they are doing
-        let t = Instant::now();
-        while input::now_ms().saturating_sub(input::LAST_USER_INPUT.load(Ordering::SeqCst)) < 700 {
-            if t.elapsed() > Duration::from_secs(4) { settings::log(&format!("busy before \"{status}\": the user kept using the mouse or keyboard")); return Ok("BUSY: the user is using the mouse or keyboard right now. Wait a moment and try again, or ask the user.".into()); }
-            sleep(Duration::from_millis(100));
-        }
-        // just after the user took the controls back, keep hands off instead of starting again (and flashing again)
-        if input::now_ms().saturating_sub(STOPPED_AT.load(Ordering::SeqCst)) < 6000 {
-            return Ok("STOPPED: the user took over a moment ago. Stop now, tell the user, and wait for new instructions.".into());
-        }
+        // The user touching the mouse or keyboard pauses Bellyflop, it does not end the job: it waits until they let go,
+        // then carries on. Only Esc ends the job.
+        overlay::TOUCH.store(settings::get().touch, Ordering::SeqCst);
+        if settings::get().touch == 0 { if let Some(r) = self.hands_off(status) { return Ok(r); } }
         // one step at a time across every agent using this computer
         let Some(_screen) = settings::lock_screen(Duration::from_secs(25)) else {
             settings::log(&format!("busy before \"{status}\": another Bellyflop held the screen for 25 s"));
@@ -128,23 +122,64 @@ impl Agent {
         };
         settings::claim_screen();
         input::TOOK_OVER.store(false, Ordering::SeqCst);
+        overlay::ESC.store(false, Ordering::SeqCst);
         if let Ok(mut g) = overlay::TOOK_OVER_WHY.lock() { *g = None; }
         overlay::ACTING.store(true, Ordering::SeqCst);
         overlay::status(status);
         let r = f(self);
         overlay::ACTING.store(false, Ordering::SeqCst);
-        let stopped = input::TOOK_OVER.swap(false, Ordering::SeqCst) || matches!(r, Ok(Err(_)));
-        if stopped {
-            STOPPED_AT.store(input::now_ms(), Ordering::SeqCst);
-            let why = overlay::TOOK_OVER_WHY.lock().ok().and_then(|mut g| g.take()).unwrap_or_else(|| "Esc or a stop from the user".into());
+        let interrupted = input::TOOK_OVER.swap(false, Ordering::SeqCst) || matches!(r, Ok(Err(_)));
+        if overlay::ESC.swap(false, Ordering::SeqCst) {
+            settings::log(&format!("stopped during \"{status}\": Esc"));
+            overlay::stopped();
+            return Ok("STOPPED: the user pressed Esc. Stop now, tell the user, and wait for new instructions.".into());
+        }
+        if interrupted && settings::get().touch == 2 {
+            let why = overlay::TOOK_OVER_WHY.lock().ok().and_then(|mut g| g.take()).unwrap_or_default();
             settings::log(&format!("stopped during \"{status}\": {why}"));
             overlay::stopped();
-            return Ok("STOPPED: the user took over the mouse or keyboard (or pressed Esc). Stop now, tell the user, and wait for new instructions.".into());
+            return Ok("STOPPED: the user took over the mouse or keyboard. Stop now, tell the user, and wait for new instructions.".into());
+        }
+        if interrupted {
+            let why = overlay::TOOK_OVER_WHY.lock().ok().and_then(|mut g| g.take()).unwrap_or_default();
+            settings::log(&format!("paused during \"{status}\": {why}"));
+            drop(_screen);
+            if let Some(r) = self.hands_off(status) { return Ok(r); }
+            overlay::clear_target();
+            return Ok(format!("PAUSED: the user used the mouse or keyboard during this step, so it may not have finished. Bellyflop waited until they let go. This is not a stop: call look, check where things are, and carry on with the task.\n{}", self.observe(true, false)?));
         }
         let _ = r?;
         sleep(Duration::from_millis(120));
         overlay::clear_target();
         self.observe(false, true)
+    }
+
+    /// Waits while the user is using the mouse or keyboard (paused, shown on screen). None: go on. Some: the answer
+    /// to give the agent instead (Esc, or a whole minute of the user working).
+    fn hands_off(&mut self, status: &str) -> Option<String> {
+        let idle = || input::now_ms().saturating_sub(input::LAST_USER_INPUT.load(Ordering::SeqCst)) >= 1500;
+        if idle() { return None; }
+        overlay::ESC.store(false, Ordering::SeqCst);
+        overlay::WAITING.store(true, Ordering::SeqCst);
+        overlay::status("Paused while you use the computer · Esc stops");
+        let t = Instant::now();
+        let out = loop {
+            if overlay::ESC.swap(false, Ordering::SeqCst) {
+                settings::log(&format!("stopped while waiting to \"{status}\": Esc"));
+                overlay::WAITING.store(false, Ordering::SeqCst);
+                overlay::stopped();
+                break Some("STOPPED: the user pressed Esc. Stop now, tell the user, and wait for new instructions.".into());
+            }
+            if idle() { break None; }
+            if t.elapsed() > Duration::from_secs(60) {
+                settings::log(&format!("busy before \"{status}\": the user kept working for a minute"));
+                break Some("BUSY: the user has been using the mouse and keyboard for a minute. Ask the user whether to go on.".into());
+            }
+            sleep(Duration::from_millis(100));
+        };
+        overlay::WAITING.store(false, Ordering::SeqCst);
+        if out.is_none() { overlay::status(status); }
+        out
     }
 
     fn node_rect(&mut self, id: u32) -> Res<(RECT, String)> {
@@ -514,9 +549,6 @@ fn live(mut result: Value) -> Value {
     if let Some(c) = result["content"].as_array_mut() { c.push(json!({ "type": "text", "text": note })); }
     result
 }
-
-/// When the user last took the controls back (ms), so the next steps keep hands off for a moment.
-static STOPPED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn init() {
     unsafe {

@@ -41,6 +41,14 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 static HWND_OVERLAY: AtomicIsize = AtomicIsize::new(0);
 /// True while an action runs; your input only counts as taking over then.
 pub static ACTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Bellyflop is waiting for the user to let go of the mouse and keyboard before it carries on.
+pub static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The user pressed Esc during a step or a wait: the only thing that ends the job.
+pub static ESC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The touch setting for the hooks (0 pause, 1 keep going, 2 stop), set at every step.
+pub static TOUCH: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Keys held down right now: a held key (push to talk in a voice chat) repeats, and only its first press counts.
+static HELD: Mutex<[bool; 256]> = Mutex::new([false; 256]);
 static LAST_PT: Mutex<Option<POINT>> = Mutex::new(None);
 /// What made the last step stop (for the log), set by the hooks.
 pub static TOOK_OVER_WHY: Mutex<Option<String>> = Mutex::new(None);
@@ -82,7 +90,9 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
             // Input another program sends (a browser starting, remote control, another tool) is never the user's
             // hand: only real mouse and keyboard input counts as taking the controls back.
             let injected = m.flags & 0x1 != 0; // LLMHF_INJECTED
-            if m.dwExtraInfo != TAG && !injected {
+            // the side buttons are push to talk in voice chats, not taking over; with "keep going" no mouse input counts
+            let side = matches!(w.0 as u32, 0x20B | 0x20C);
+            if m.dwExtraInfo != TAG && !injected && !side && TOUCH.load(Ordering::SeqCst) != 1 {
                 let mut moved_far = true;
                 if w.0 as u32 == WM_MOUSEMOVE {
                     let mut last = LAST_PT.lock().unwrap();
@@ -110,10 +120,19 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // a modifier on its own (Right Ctrl held to talk in live mode, Ctrl+Alt+B) is not taking the controls back
             let modifier = matches!(k.vkCode, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C);
             let injected = k.flags.0 & 0x10 != 0; // LLKHF_INJECTED
-            if k.dwExtraInfo != TAG && down && !modifier && !injected {
+            let fresh = {
+                let mut held = HELD.lock().unwrap();
+                let i = (k.vkCode & 0xFF) as usize;
+                let was = held[i];
+                held[i] = down;
+                down && !was
+            };
+            let counts = k.vkCode == 0x1B || TOUCH.load(Ordering::SeqCst) != 1;
+            if k.dwExtraInfo != TAG && fresh && !modifier && !injected && counts {
                 LAST_USER_INPUT.store(now_ms(), Ordering::SeqCst);
                 took_over(format!("key 0x{:x}", k.vkCode));
-                if k.vkCode == 0x1B && ACTING.load(Ordering::SeqCst) {
+                if k.vkCode == 0x1B && (ACTING.load(Ordering::SeqCst) || WAITING.load(Ordering::SeqCst)) {
+                    ESC.store(true, Ordering::SeqCst);
                     // Esc stops the action and must not reach the app underneath
                     return LRESULT(1);
                 }

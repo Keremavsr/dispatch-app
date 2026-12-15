@@ -24,10 +24,12 @@ pub struct Settings {
     pub pictures_to_agent: bool,
     /// Computer work goes to Dispatch's helper agent (a cheaper model) through the task tool.
     pub helper: bool,
+    /// When the user touches the mouse or keyboard during a job: 0 pause until they let go, 1 keep going, 2 stop.
+    pub touch: u8,
 }
 
 impl Default for Settings {
-    fn default() -> Self { Settings { own_pointer: true, pace: 1.0, typing_ms: 14, vision: false, pictures_to_agent: false, helper: false } }
+    fn default() -> Self { Settings { own_pointer: true, pace: 1.0, typing_ms: 14, vision: false, pictures_to_agent: false, helper: false, touch: 0 } }
 }
 
 fn file() -> PathBuf {
@@ -51,6 +53,7 @@ pub fn get() -> Settings {
         vision: v["vision"].as_str().map(|m| !m.is_empty()).unwrap_or(false),
         pictures_to_agent: v["pictures"].as_str() == Some("agent"),
         helper: v["driver"].as_str() == Some("helper"),
+        touch: match v["touch"].as_str() { Some("keep") => 1, Some("stop") => 2, _ => 0 },
     };
     *c = Some((modified, s));
     env_overrides(s)

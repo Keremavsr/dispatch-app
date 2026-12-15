@@ -4,7 +4,7 @@ import { ModelPicker } from "../components/ModelPicker";
 import { labels } from "../lib/data";
 import type { CustomTool } from "../lib/types";
 
-type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; helper: string; helperProvider: string };
+type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; touch?: "pause" | "keep" | "stop"; helper: string; helperProvider: string };
 type Test = { busy?: boolean; text?: string; error?: string; ms?: number; name?: string };
 const army = () => (window as any).army;
 // Tested on Evren (2026-12): reads pictures and gives accurate click spots in about 3 seconds.
@@ -124,7 +124,14 @@ export function BellyflopSettings() {
             <option value="fast">Fast</option>
           </select>
         </div>
-        <div className="setting-row"><div><b>Taking over</b><p>Move your mouse, press a key or press Esc while Bellyflop works and it stops at once. The agent is told you took over and waits for you.</p></div></div>
+        <div className="setting-row">
+          <div><b>When you touch the mouse or keyboard</b><p>Esc always stops the job. Holding a push-to-talk key or a mouse side button in a voice chat never counts.</p></div>
+          <select aria-label="When you touch the mouse or keyboard" value={s.touch || "pause"} onChange={e => save({ touch: e.target.value as Settings["touch"] })}>
+            <option value="pause">Pause, then carry on</option>
+            <option value="keep">Keep going</option>
+            <option value="stop">Stop the job</option>
+          </select>
+        </div>
       </section>
       {error && <p className="tpl-error">{error}</p>}
     </div>
