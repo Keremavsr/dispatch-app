@@ -49,6 +49,14 @@ pub static ESC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 pub static TOUCH: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// Keys held down right now: a held key (push to talk in a voice chat) repeats, and only its first press counts.
 static HELD: Mutex<[bool; 256]> = Mutex::new([false; 256]);
+/// The close button on the pill (screen pixels), while the pill is on screen. A click there ends the job.
+static CLOSE_AT: Mutex<Option<RECT>> = Mutex::new(None);
+static SWALLOW_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The user closed the pill: the agent's next step answers STOPPED.
+pub static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn on_close(p: POINT) -> bool {
+    CLOSE_AT.lock().ok().and_then(|g| *g).map(|r| p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom).unwrap_or(false)
+}
 static LAST_PT: Mutex<Option<POINT>> = Mutex::new(None);
 /// What made the last step stop (for the log), set by the hooks.
 pub static TOOK_OVER_WHY: Mutex<Option<String>> = Mutex::new(None);
@@ -90,6 +98,20 @@ unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
             // Input another program sends (a browser starting, remote control, another tool) is never the user's
             // hand: only real mouse and keyboard input counts as taking the controls back.
             let injected = m.flags & 0x1 != 0; // LLMHF_INJECTED
+            // a click on the pill's close button ends the job (the click does not reach the app underneath)
+            if !injected && m.dwExtraInfo != TAG {
+                if w.0 as u32 == WM_LBUTTONDOWN && on_close(m.pt) {
+                    CLOSED.store(true, Ordering::SeqCst);
+                    ESC.store(true, Ordering::SeqCst);
+                    if ACTING.load(Ordering::SeqCst) { TOOK_OVER.store(true, Ordering::SeqCst); }
+                    SWALLOW_UP.store(true, Ordering::SeqCst);
+                    crate::settings::report("");
+                    with(|s| { s.status = None; s.target = None; s.stopped = None; });
+                    redraw();
+                    return LRESULT(1);
+                }
+                if w.0 as u32 == WM_LBUTTONUP && SWALLOW_UP.swap(false, Ordering::SeqCst) { return LRESULT(1); }
+            }
             // the side buttons are push to talk in voice chats, not taking over; with "keep going" no mouse input counts
             let side = matches!(w.0 as u32, 0x20B | 0x20C);
             if m.dwExtraInfo != TAG && !injected && !side && TOUCH.load(Ordering::SeqCst) != 1 {
@@ -433,17 +455,34 @@ impl View {
                 // what it is doing, on the right: a turning arc while it acts, three soft dots while it thinks
                 let (ix, iy) = (m + self.chip_w - pad_r - ind / 2.0, m + h / 2.0);
                 let t = self.born.elapsed().as_secs_f32();
-                match self.mode {
+                let sw = GetSystemMetrics(SM_CXSCREEN);
+                let y = (10.0 * s - m - (1.0 - a) * 10.0 * s) as i32;
+                let (left, top) = ((sw - cw) / 2, y);
+                let hit = RECT { left: left + (ix - ind) as i32, top: top + m as i32, right: left + (m + self.chip_w) as i32, bottom: top + (m + h) as i32 };
+                if let Ok(mut g) = CLOSE_AT.lock() { *g = Some(hit); }
+                let mut cur = POINT::default();
+                let _ = GetCursorPos(&mut cur);
+                let hover = cur.x >= left + m as i32 && cur.x < hit.right && cur.y >= hit.top && cur.y < hit.bottom;
+                if hover {
+                    // a round button with an ×: click it to end the job
+                    let over = on_close(cur);
+                    c.rrect(ix - 11.0 * s, iy - 11.0 * s, 22.0 * s, 22.0 * s, 11.0 * s, WHITE, if over { 0.16 } else { 0.08 } * a, Shape::Fill);
+                    let xm = self.mask("\u{2715}", (12.0 * s).round() as i32) as *const Mask;
+                    c.text(&*xm, ix - (*xm).w as f32 / 2.0, iy - (*xm).h as f32 / 2.0, WHITE, 0.9 * a, 0, i32::MAX);
+                    moving = true;
+                } else { match self.mode {
                     Mode::Act => { c.ring(ix, iy, 6.0 * s, 1.0 * s, WHITE, 0.12 * a, None); c.ring(ix, iy, 6.0 * s, 1.8 * s, ACCENT, a, Some(((t * 6.0) % std::f32::consts::TAU, 4.2))); moving = true; }
                     Mode::Think => { c.ring(ix, iy, 6.0 * s, 1.0 * s, WHITE, 0.10 * a, None); c.ring(ix, iy, 6.0 * s, 1.4 * s, WHITE, 0.55 * a, Some(((t * 2.6) % std::f32::consts::TAU, 1.6 + 0.9 * (t * 1.7).sin()))); moving = true; }
                     Mode::Stop => {}
-                }
+                } }
                 // centered at the top of the main screen; it drops in a little as it appears
-                let sw = GetSystemMetrics(SM_CXSCREEN);
-                let y = (10.0 * s - m - (1.0 - a) * 10.0 * s) as i32;
                 let key = format!("{}|{}|{}|{}|{}|{:.2}|{}", cw, y, self.shown, self.prev, self.mode as u8, a, if moving { self.born.elapsed().as_nanos() } else { 0 });
+                let key = format!("{key}|{hover}");
                 self.chip.present((sw - cw) / 2, y, &c, key);
-            } else { self.chip.hide(); self.shown.clear(); self.prev.clear(); self.chip_w = 0.0; }
+            } else {
+                self.chip.hide(); self.shown.clear(); self.prev.clear(); self.chip_w = 0.0;
+                if let Ok(mut g) = CLOSE_AT.lock() { *g = None; }
+            }
 
             // ---- the frame around the element, and its label ----
             if let Some((r, label)) = &target {

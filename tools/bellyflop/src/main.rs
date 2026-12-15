@@ -113,6 +113,10 @@ impl Agent {
     fn act(&mut self, status: &str, f: impl FnOnce(&mut Self) -> Result<Result<(), input::Stopped>, String>) -> Res<String> {
         // The user touching the mouse or keyboard pauses Bellyflop, it does not end the job: it waits until they let go,
         // then carries on. Only Esc ends the job.
+        if overlay::CLOSED.swap(false, Ordering::SeqCst) {
+            settings::log(&format!("stopped before \"{status}\": the user closed the pill"));
+            return Ok("STOPPED: the user closed Bellyflop's bar to end this job. Stop now, tell the user, and wait for new instructions.".into());
+        }
         overlay::TOUCH.store(settings::get().touch, Ordering::SeqCst);
         if settings::get().touch == 0 { if let Some(r) = self.hands_off(status) { return Ok(r); } }
         // one step at a time across every agent using this computer
