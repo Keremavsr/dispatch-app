@@ -28,6 +28,17 @@ function watchHold(start) {
 const beside = name => path.join(path.dirname(bf.file()), name);
 const inbox = () => beside('bellyflop-inbox.txt');
 const statusFile = () => beside('bellyflop-status.txt');
+// While the strip is open Bellyflop leaves the top of the screen to it (no second pill in the same place).
+// The flag is touched every few seconds; Bellyflop ignores one older than 15 s, so a crash never hides its pill for good.
+const flagFile = () => beside('bellyflop-live.flag');
+let flagTimer = null;
+function flag(on) {
+  clearInterval(flagTimer); flagTimer = null;
+  if (!on) { try { fs.unlinkSync(flagFile()); } catch {} return; }
+  const touch = () => { try { fs.writeFileSync(flagFile(), String(Date.now())); } catch {} };
+  touch(); flagTimer = setInterval(touch, 5000);
+}
+try { require('electron').app.on('will-quit', () => flag(false)); } catch {}
 function send(patch) { if (strip && !strip.isDestroyed() && ready) strip.webContents.send('bellyflop-live', patch); }
 
 function stripWindow() {
@@ -57,12 +68,14 @@ function show() {
   s.setIgnoreMouseEvents(true, { forward: true });
   s.showInactive();
   on = true;
+  flag(true);
   watchStatus(true);
   watchHold(true);
   send({ listen: true, mic: bf.get().mic });
 }
 function hide() {
   on = false;
+  flag(false);
   watchStatus(false);
   watchHold(false);
   send({ listen: false });

@@ -354,7 +354,8 @@ impl View {
                 if t != self.shown { self.prev = std::mem::replace(&mut self.shown, t); self.changed = now; }
                 self.mode = *mode;
             }
-            moving |= approach(&mut self.chip_a, if status.is_some() { 1.0 } else { 0.0 }, if status.is_some() { 0.24 } else { 0.14 });
+            let show_chip = status.is_some() && !crate::settings::live_strip_on();
+            moving |= approach(&mut self.chip_a, if show_chip { 1.0 } else { 0.0 }, if show_chip { 0.24 } else { 0.14 });
             if self.chip_a > 0.01 {
                 let px = (13.5 * s).round() as i32;
                 let tw = { let shown = self.shown.clone(); self.mask(&shown, px).w as f32 };

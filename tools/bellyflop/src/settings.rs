@@ -119,3 +119,15 @@ pub fn inbox() -> Option<String> {
 pub fn report(status: &str) {
     let _ = std::fs::write(beside("bellyflop-status.txt"), status);
 }
+
+/// Dispatch's live strip is on screen (it touches this file every few seconds while open): Bellyflop then leaves the
+/// top of the screen to it instead of drawing its own pill in the same place.
+pub fn live_strip_on() -> bool {
+    static SEEN: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+    let mut g = SEEN.lock().unwrap();
+    if let Some((at, on)) = *g { if at.elapsed() < std::time::Duration::from_millis(500) { return on; } }
+    let on = std::fs::metadata(beside("bellyflop-live.flag")).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.elapsed().ok()).map(|age| age < std::time::Duration::from_secs(15)).unwrap_or(false);
+    *g = Some((std::time::Instant::now(), on));
+    on
+}
