@@ -16,6 +16,7 @@
 - **Boss memory.** Long-term project and global memory for the boss, based on the MCP Memory server, with an editor to see and fix what it remembers.
 - **Schedules.** The boss can schedule recurring or timed work ("every morning at 9, make the daily video"). Runs missed while Dispatch was closed run once when it opens.
 - **Telegram.** Connect your own bot in a minute and talk to the boss from your phone. Schedule results and "needs you" notices arrive there too.
+- **Computer use.** Agents can use your Windows computer with [Bellyflop](https://github.com/fatihacan1/bellyflop): it reads windows as text, so even cheap models can do it, and its own orange pointer shows what it does while yours stays put.
 - **Tools for agents.** One-click setup for ComfyUI (image, video, audio, 3D), Blender, Unreal Engine, VoiceStudio, web search and more, exposed to agents over MCP. Everything they generate shows up under Outputs. Add your own tool in Tools: a command Dispatch keeps running in a terminal of its own (answer anything it asks there, such as a sign-in) and a note that tells every agent what it is and how to use it.
 - **A browser for agents.** Every agent can drive a real Chrome through [agent-browser](https://github.com/vercel-labs/agent-browser), which ships with Dispatch: open pages, click, fill forms, read page text, take screenshots. It is there as a tool, used when you ask for it; plain search and reading stay with the cheaper web search tools. In a visible window the page shows who is at work: Dispatch's own cursor with the agent's provider icon and name, a faint smoke along the edges and a "Dispatch · agent" label. Agents work in Dispatch's own Chrome window (your installed Chrome with a profile of its own): sign in to a site there once and every agent can use it, each in its own tab. Not there yet: a live view of the agent's browser inside Dispatch, and macOS testing.
 - **Questions in the chat.** When a Claude agent asks you something with options, the question and its choices show up in the chat; click an answer or type one, no terminal needed.
@@ -29,9 +30,20 @@
 | ![Teams](docs/images/teams.png) | ![Tools](docs/images/tools.png) |
 | ![Boss memory](docs/images/memory.png) | ![Skills](docs/images/skills.png) |
 
+## Dispatch tools
+
+Our own tools, each in its own repository. Bellyflop ships with Dispatch for Windows; the others install from **Tools > Market** with one click and get a button on the left rail. Agents can use all of them.
+
+| | Tool | What it does |
+|---|---|---|
+| <a href="https://github.com/fatihacan1/bellyflop"><img src="https://raw.githubusercontent.com/fatihacan1/bellyflop/main/assets/icon.png" width="48" height="48" alt="Bellyflop"></a> | **[Bellyflop](https://github.com/fatihacan1/bellyflop)** | Computer use for any model. Agents open apps, click, type and read windows on Windows, from a short text list instead of screenshots; a cheap image model looks only when needed, and a helper agent can do the steps for an expensive one. |
+| <a href="https://github.com/fatihacan1/dispatch-grab"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-grab/master/public/favicon.svg" width="48" height="48" alt="Grab"></a> | **[Grab](https://github.com/fatihacan1/dispatch-grab)** | Paste a link, get the video, pictures or audio: Instagram, X, YouTube, TikTok, Reddit and about 1,800 more sites (yt-dlp + gallery-dl). |
+| <a href="https://github.com/fatihacan1/dispatch-wolf"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-wolf/main/web/public/icon-192.png" width="48" height="48" alt="Wolf"></a> | **[Wolf](https://github.com/fatihacan1/dispatch-wolf)** | Chat, calls and screen share with your friends, peer to peer: no server, no accounts, end-to-end encrypted. |
+| <a href="https://github.com/fatihacan1/dispatch-warden"><img src="https://raw.githubusercontent.com/fatihacan1/dispatch-warden/main/public/favicon.svg" width="48" height="48" alt="Warden"></a> | **[Warden](https://github.com/fatihacan1/dispatch-warden)** | The admin panels of your self-hosted [Warden](https://github.com/fatihacan1/Warden) sign-in servers, over SSH tunnels and already signed in. |
+
 ## Install
 
-Installers will be published under [Releases](https://github.com/fatihacan1/dispatch-app/releases), and Dispatch will update itself from there. Until the first release, build it from source (below).
+Download the installer from [Releases](https://github.com/fatihacan1/dispatch-app/releases/latest). Dispatch updates itself from there.
 
 You also need at least one agent CLI, for example [Claude Code](https://code.claude.com/docs/en/overview) or [Codex](https://github.com/openai/codex). The Providers page shows what is installed and can install, update and sign in to them for you.
 
