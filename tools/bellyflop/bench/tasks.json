@@ -1,0 +1,40 @@
+[
+  {
+    "name": "calc-multiply",
+    "prompt": "Open Calculator, compute 37 x 23, and reply with the result in one line.",
+    "expect": "851",
+    "after": ["kill:CalculatorApp"]
+  },
+  {
+    "name": "calc-add",
+    "prompt": "Open Calculator, compute 1234 + 5678, and reply with the result in one line.",
+    "expect": "6[,.]?912",
+    "after": ["kill:CalculatorApp"]
+  },
+  {
+    "name": "web-find-below",
+    "browser": "https://en.wikipedia.org/wiki/Ankara",
+    "prompt": "A Chrome window showing the Wikipedia page about Ankara is in front. Further down the page there is a link named 'History of Ankara': open it. Reply with the title of the page you end up on, in one line.",
+    "expect": "History of Ankara"
+  },
+  {
+    "name": "web-search-box",
+    "browser": "https://en.wikipedia.org/wiki/Main_Page",
+    "prompt": "A Chrome window showing Wikipedia is in front. Use Wikipedia's own search box to find the article about the 15 July Martyrs Bridge (the first Bosphorus bridge in Istanbul) and reply with the year it opened, in one line.",
+    "expect": "1973"
+  },
+  {
+    "name": "web-noisy-news",
+    "browser": "https://www.bbc.com/news",
+    "prompt": "A Chrome window showing BBC News is in front. Open the Sport section and then its first story. Reply with that story's headline, in one line.",
+    "expect": "\\w+\\s+\\w+\\s+\\w+"
+  },
+  {
+    "name": "blender-menu-ocr",
+    "needs": "blender",
+    "launch": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender\\blender.exe",
+    "prompt": "Blender is in front. Open its Edit menu and reply with the first item in that menu, in one line. Then close the menu with Esc.",
+    "expect": "Undo",
+    "after": ["kill:blender"]
+  }
+]

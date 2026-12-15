@@ -23,6 +23,8 @@ pub struct Node {
     pub rect: RECT,
     pub elem: IUIAutomationElement,
     pub key: Vec<i32>,
+    /// read from the window's picture (OCR), not from UI Automation: rect is fixed, elem is the window
+    pub ocr: bool,
 }
 
 #[derive(Clone)]
@@ -31,6 +33,8 @@ pub struct Snapshot {
     pub header: String,
     pub nodes: Vec<Node>,
     pub notes: Vec<String>,
+    /// the window draws its own interface; its text items come from OCR
+    pub drawn: bool,
 }
 
 impl Snapshot {
@@ -56,6 +60,8 @@ pub struct Uia {
     cache: IUIAutomationCacheRequest,
     ids: HashMap<Vec<i32>, u32>,
     next: u32,
+    /// look with find: list only what matches these words (lower case), on screen or not
+    pub find: Option<String>,
     /// Browser mode: list only the page (the document), not tabs, bookmarks and toolbar buttons.
     pub browser: bool,
     in_doc: bool,
@@ -138,6 +144,8 @@ fn container(ct: i32) -> bool {
 /// Items in long lists we fold after this many.
 const LIST_CAP: usize = 40;
 const LINE_CAP: usize = 450;
+/// look with find answers with at most this many matches
+const FIND_CAP: usize = 40;
 
 /// "https://www.site.com/a/b?x=1" -> "site.com"
 fn host_of(u: &str) -> &str {
@@ -195,7 +203,26 @@ impl Uia {
             }
             cache.SetTreeScope(TreeScope_Subtree).map_err(e)?;
             cache.SetTreeFilter(&auto.ControlViewCondition().map_err(e)?).map_err(e)?;
-            Ok(Uia { auto, cache, ids: HashMap::new(), next: 1, browser: false, in_doc: false, main: false, hidden: 0, below: vec![], below_n: 0, page_host: String::new(), ad_seen: false, ads: 0 })
+            Ok(Uia { auto, cache, ids: HashMap::new(), next: 1, find: None, browser: false, in_doc: false, main: false, hidden: 0, below: vec![], below_n: 0, page_host: String::new(), ad_seen: false, ads: 0 })
+        }
+    }
+
+    /// Adds text read from the window's picture to a window that lists almost nothing (Blender, games, canvases).
+    pub fn add_text(&mut self, snap: &mut Snapshot, items: Vec<(String, RECT)>) {
+        snap.drawn = true;
+        if items.is_empty() { return; }
+        let Ok(root) = (unsafe { self.auto.ElementFromHandle(HWND(snap.hwnd as _)) }) else { return };
+        let mut used: std::collections::HashSet<u32> = snap.nodes.iter().map(|n| n.id).collect();
+        for (t, r) in items {
+            let t = clean(&t, 60);
+            // the same text at about the same place keeps its number between reads
+            let mut h: i32 = 0;
+            for b in t.bytes() { h = h.wrapping_mul(31).wrapping_add(b as i32); }
+            let mut key = vec![-7, h, r.left / 24, r.top / 12];
+            let mut id = self.id_for(&key);
+            while used.contains(&id) { key.push(1); id = self.id_for(&key); }
+            used.insert(id);
+            snap.nodes.push(Node { id, line: format!("ocr \"{t}\""), depth: 0, rect: r, elem: root.clone(), key, ocr: true });
         }
     }
 
@@ -209,7 +236,7 @@ impl Uia {
 
     /// Reads the given top-level windows (the first is the main one) into a snapshot.
     pub fn snapshot(&mut self, roots: &[HWND], header: String) -> Res<Snapshot> {
-        let mut snap = Snapshot { hwnd: roots.first().map(|h| h.0 as isize).unwrap_or(0), header, nodes: vec![], notes: vec![] };
+        let mut snap = Snapshot { hwnd: roots.first().map(|h| h.0 as isize).unwrap_or(0), header, nodes: vec![], notes: vec![], drawn: false };
         self.in_doc = false; self.hidden = 0; self.below.clear(); self.below_n = 0; self.page_host.clear(); self.ad_seen = false; self.ads = 0;
         for (i, h) in roots.iter().enumerate() {
             let root = match unsafe { self.auto.ElementFromHandleBuildCache(*h, &self.cache) } {
@@ -228,7 +255,7 @@ impl Uia {
         }
         if self.browser {
             if self.below_n > 0 {
-                snap.notes.push(format!("(off screen on this page: {} more things to click or fill, e.g. {}. Scroll to reach them.)", self.below_n, self.below.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")));
+                snap.notes.push(format!("(off screen on this page: {} more things to click or fill, e.g. {}. look with find: \"their words\" gives their numbers; clicking one scrolls to it.)", self.below_n, self.below.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")));
             }
             if self.ads > 0 {
                 snap.notes.push(format!("({} ads hidden)", self.ads));
@@ -269,17 +296,31 @@ impl Uia {
         let skip = self.browser && self.main && !self.in_doc && visible && interactive(ct) && ct != 50004;
         if skip { self.hidden += 1; }
         let visible = visible && !skip;
+        // find: what matches the words anywhere in the window, on screen or not (further down a page, deep in a list)
+        let (visible, found_off) = match &self.find {
+            Some(q) if snap.nodes.len() < FIND_CAP => {
+                let has_box = rect.right > rect.left && rect.bottom > rect.top;
+                let mut hay = name.to_lowercase();
+                if !matches!(ct, 50005 | 50030) { if let Var::S(v) = cached(el, UIA_ValueValuePropertyId) { hay.push(' '); hay.push_str(&v.to_lowercase()); } }
+                let hit = !is_ad && !skip && has_box && hay.contains(q.as_str()) && (interactive(ct) || ct == 50020);
+                (hit, hit && off)
+            }
+            Some(_) => (false, false),
+            None => (visible, false),
+        };
 
         let mut printed = false;
         let mut my_name = parent_name.to_string();
         if visible {
-            if let Some(line) = self.describe(el, ct, &name, parent_name, popup && depth == 0) {
+            if let Some(mut line) = self.describe(el, ct, &name, parent_name, popup && depth == 0) {
+                if found_off { line.push_str(" (off screen: click scrolls to it)"); }
+                let depth = if self.find.is_some() { 0 } else { depth };
                 let key = match cached(el, UIA_RuntimeIdPropertyId) {
                     Var::Ints(v) if !v.is_empty() => v,
                     _ => vec![-1, ct, snap.nodes.len() as i32, name.len() as i32],
                 };
                 let id = self.id_for(&key);
-                snap.nodes.push(Node { id, line, depth, rect, elem: el.clone(), key });
+                snap.nodes.push(Node { id, line, depth, rect, elem: el.clone(), key, ocr: false });
                 printed = true;
                 if !name.is_empty() { my_name = name.clone(); }
             }
@@ -304,7 +345,7 @@ impl Uia {
             }
             if matches!(kct, 50007 | 50024 | 50029) {
                 items += 1;
-                if items > LIST_CAP {
+                if items > LIST_CAP && self.find.is_none() {
                     let koff = unsafe { k.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
                     if !koff { folded += 1; }
                     continue;
@@ -331,7 +372,7 @@ impl Uia {
             }
         }
         if folded > 0 {
-            snap.notes.push(format!("{}… {folded} more items in this list (scroll to see them)", " ".repeat((depth + 1).min(8))));
+            snap.notes.push(format!("{}… {folded} more items in this list (look with find: \"words\" to reach one, or scroll)", " ".repeat((depth + 1).min(8))));
         }
     }
 
@@ -401,6 +442,15 @@ impl Uia {
     }
 
     /// Fresh rectangle of an element, or None when it is gone.
+    pub fn offscreen(&self, el: &IUIAutomationElement) -> bool {
+        unsafe { el.CurrentIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false)
+    }
+
+    /// Asks the app to scroll the element into view (web pages, lists, trees). False when it cannot.
+    pub fn scroll_into_view(&self, el: &IUIAutomationElement) -> bool {
+        unsafe { el.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId) }.ok().map(|p| unsafe { p.ScrollIntoView() }.is_ok()).unwrap_or(false)
+    }
+
     pub fn current_rect(&self, el: &IUIAutomationElement) -> Option<RECT> {
         unsafe { el.CurrentBoundingRectangle() }.ok().filter(|r| r.right > r.left && r.bottom > r.top)
     }

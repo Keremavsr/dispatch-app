@@ -109,6 +109,20 @@ pub fn header(h: HWND) -> String {
     format!("Window \"{}\" ({}) {}x{}{}", title(h), exe(h), r.right - r.left, r.bottom - r.top, if max { " maximized" } else { "" })
 }
 
+/// True when the point shows window h (or one of its children), not a window lying on top of it.
+pub fn shows(h: HWND, p: POINT) -> bool {
+    unsafe {
+        let w = WindowFromPoint(p);
+        if w.0.is_null() { return false; }
+        let root = GetAncestor(w, GA_ROOT);
+        if root == h { return true; }
+        // Bellyflop's own see-through layers (cursor, bar) do not hide anything
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(root, Some(&mut pid));
+        pid == std::process::id()
+    }
+}
+
 /// A window parked outside every monitor (some apps and tools hide windows at -32000 without minimising them).
 pub fn off_screen(h: HWND) -> bool {
     let r = rect(h);
@@ -178,6 +192,30 @@ pub fn shell_open(target: &str) -> bool {
 }
 
 /// PNG of a screen area, scaled so its longest side is at most `max`.
+/// The screen inside r as raw 32-bit BGRA pixels, top row first.
+pub fn grab(r: RECT) -> Result<(Vec<u8>, u32, u32), String> {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || h <= 0 { return Err("empty area".into()); }
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(mem, bmp.into());
+        let _ = BitBlt(mem, 0, 0, w, h, Some(screen), r.left, r.top, SRCCOPY | CAPTUREBLT);
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        GetDIBits(mem, bmp, 0, h as u32, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        Ok((buf, w as u32, h as u32))
+    }
+}
+
 pub fn capture(r: RECT, max: u32) -> Result<(Vec<u8>, u32, u32), String> {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if w <= 0 || h <= 0 { return Err("empty area".into()); }

@@ -4,6 +4,7 @@
 
 mod cursor;
 mod input;
+mod ocr;
 mod overlay;
 mod settings;
 mod uia;
@@ -28,9 +29,10 @@ How to work:\n\
 2. Every action answers with only what changed: '+' new, '-' gone, '~' changed, or '(no visible change)'. Read it to confirm the action worked before the next step. If a new window came to the front you get its full list.\n\
 3. Prefer the fastest sure path: open apps with open, use keyboard shortcuts with key (ctrl+s, ctrl+l, alt+f4, win+r), type into fields with type. The keyboard is often one step where clicking is many: type '37*23=' into Calculator instead of clicking each key.\n\
 4. When you already know the next few steps, send them in one do call (click 5, type into 9, press enter): one answer for all of them, much faster. Look again only when you need to see the result.\n\
-5. Use see only when the list lacks what you need (a canvas, a game, an image, unlabeled icons), with a precise question. Crop it to an element with id when you can.\n\
-6. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.\n\
-7. If a call answers PAUSED, the user used the mouse or keyboard and has let go: call look, check, and carry on. If it answers STOPPED, the user pressed Esc: stop and wait for the user. Do not repeat the action.\n\
+5. To reach something that is not on screen (further down a page, deep in a long list), call look with find: 'its words', then click its number: Bellyflop scrolls to it. No need to scroll and look again and again.\n\
+6. Use see only when the list lacks what you need (a canvas, a game, an image, unlabeled icons), with a precise question. Crop it to an element with id when you can.\n\
+7. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.\n\
+8. If a call answers PAUSED, the user used the mouse or keyboard and has let go: call look, check, and carry on. If it answers STOPPED, the user pressed Esc: stop and wait for the user. Do not repeat the action.\n\
 Elements shown as '(no label)' have no name; call see with their id if you need to know what they are.\n\
 When the user set Bellyflop to use a helper agent, call task with the whole job in one message instead (what to do and what to report back); a cheaper model does the steps and answers with the result.";
 
@@ -43,6 +45,8 @@ struct Agent {
     shot: Option<Shot>,
     /// look with all: true lists a browser's tabs and toolbars too
     all: bool,
+    /// elements found with look find (often off screen), so they can be clicked by number
+    found: std::collections::HashMap<u32, uia::Node>,
 }
 
 fn label_of(line: &str) -> String {
@@ -69,8 +73,8 @@ fn matching_window(app: &str) -> Option<HWND> {
 
 /// Below this many elements a window draws its own interface and the list cannot show what happens in it.
 const BLIND: usize = 15;
-const BLIND_NOTE: &str = "(this window shows Windows almost none of its contents, so the list cannot tell whether that step worked: check with see before the next step)";
-const BLIND_FIRST: &str = "Note: this app draws its own interface; the list above is nearly empty. Use see to find things (it gives x,y), click/type/key with those x,y, and check every step with see.";
+const BLIND_NOTE: &str = "(this window draws its own interface: only its text is read (ocr), so a change without text (an icon, a highlight, a 3D view) does not show here; check with see when it matters)";
+const BLIND_FIRST: &str = "Note: this app draws its own interface, so Windows lists almost nothing. Items marked ocr were read from its picture (text only): click them by number like any other. Icons without text are not listed: use see for those (it gives x,y).";
 
 /// Browsers whose page Windows lists in full: Bellyflop shows only the page there.
 fn is_browser(exe: &str) -> bool {
@@ -80,7 +84,7 @@ fn is_browser(exe: &str) -> bool {
 fn center(r: &RECT) -> POINT { POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } }
 
 impl Agent {
-    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None, all: false }) }
+    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None, all: false, found: std::collections::HashMap::new() }) }
 
     /// Reads the screen. With a baseline of the same window, answers with the changes.
     fn observe(&mut self, full: bool, settle: bool) -> Res<String> {
@@ -106,11 +110,24 @@ impl Agent {
                     if same { break; }
                 }
             }
-            if snap.nodes.len() < 8 && !waited {
+            if snap.nodes.len() < 8 && !waited && win::class(fg).starts_with("Chrome_WidgetWin") {
                 // Chromium and Electron switch accessibility on after the first read
                 waited = true;
                 sleep(Duration::from_millis(450));
                 continue;
+            }
+            if !self.uia.browser && snap.nodes.len() < BLIND {
+                // the app draws itself: read its text from the picture (free, offline, a fraction of a second)
+                let vs = win::virtual_screen();
+                let r = win::rect(fg);
+                let area = RECT { left: r.left.max(vs.left), top: r.top.max(vs.top), right: r.right.min(vs.right), bottom: r.bottom.min(vs.bottom) };
+                let t0 = Instant::now();
+                let mut items = win::grab(area).map(|(px, w, h)| ocr::read(px, w, h, area)).unwrap_or_default();
+                let all = items.len();
+                // text of another window lying over this one is not this window's
+                items.retain(|(_, r)| win::shows(fg, center(r)));
+                settings::log(&format!("ocr {}x{}: {} items ({} under other windows) in {} ms", area.right - area.left, area.bottom - area.top, items.len(), all - items.len(), t0.elapsed().as_millis()));
+                self.uia.add_text(&mut snap, items);
             }
             let same = !full && self.last.as_ref().map(|o| o.hwnd == snap.hwnd).unwrap_or(false);
             let text = if same {
@@ -125,7 +142,7 @@ impl Agent {
                     }
                     // A window that shows Windows almost nothing (Blender, games, canvases) cannot report changes in a
                     // list: saying 'no visible change' there made agents think their typing failed.
-                    Some(d) if d.starts_with("(no visible change)") && snap.nodes.len() < BLIND => format!("{}\n{}", snap.header, BLIND_NOTE),
+                    Some(d) if d.starts_with("(no visible change)") && (snap.drawn || snap.nodes.len() < BLIND) => format!("{}\n{}", snap.header, BLIND_NOTE),
                     Some(d) => format!("{}\n{}", snap.header, d),
                     None => format!("Most of the window changed. Current list:\n{}", snap.render()),
                 }
@@ -133,7 +150,7 @@ impl Agent {
                 format!("A different window is in front now:\n{}", snap.render())
             } else {
                 let mut t = snap.render();
-                if snap.nodes.len() < BLIND { t.push_str("\n"); t.push_str(BLIND_FIRST); }
+                if snap.drawn || snap.nodes.len() < BLIND { t.push_str("\n"); t.push_str(BLIND_FIRST); }
                 t
             };
             self.last = Some(snap);
@@ -218,11 +235,54 @@ impl Agent {
         out
     }
 
+    /// An element from the last list, or one found with look find.
+    fn node(&self, id: u32) -> Option<&uia::Node> {
+        self.last.as_ref().and_then(|s| s.get(id)).or_else(|| self.found.get(&id))
+    }
+
     fn node_rect(&mut self, id: u32) -> Res<(RECT, String)> {
-        let last = self.last.as_ref().ok_or("Call look first.")?;
-        let node = last.get(id).ok_or_else(|| format!("There is no [{id}] in the current list. Call look to see the screen again."))?;
-        let rect = self.uia.current_rect(&node.elem).ok_or_else(|| format!("[{id}] is no longer on screen. Call look."))?;
+        if self.last.is_none() && self.found.is_empty() { return Err("Call look first.".into()); }
+        let node = self.node(id).cloned().ok_or_else(|| format!("There is no [{id}] in the current list. Call look to see the screen again."))?;
+        if node.ocr { return Ok((node.rect, node.line.clone())); }
+        let mut rect = self.uia.current_rect(&node.elem).ok_or_else(|| format!("[{id}] is no longer on screen. Call look."))?;
+        // further down a page or a long list: let the app scroll it into view, like a person would
+        let w = win::rect(win::foreground());
+        let outside = rect.bottom <= w.top || rect.top >= w.bottom || rect.right <= w.left || rect.left >= w.right;
+        if (outside || self.uia.offscreen(&node.elem)) && self.uia.scroll_into_view(&node.elem) {
+            overlay::status(&format!("Scrolling to “{}”", short(&label_of(&node.line), 40)));
+            sleep(Duration::from_millis(450));
+            rect = self.uia.current_rect(&node.elem).ok_or_else(|| format!("[{id}] is no longer on screen. Call look."))?;
+        }
         Ok((rect, node.line.clone()))
+    }
+
+    /// look with find: what matches the words anywhere in the window, on screen or not.
+    fn find(&mut self, q: &str) -> Res<Value> {
+        let q = q.trim().to_lowercase();
+        if q.is_empty() { return Err("find needs words to look for".into()); }
+        let fg = win::foreground();
+        let roots = win::roots();
+        if roots.is_empty() { return Ok(text("No window is in front (desktop).".into())); }
+        self.uia.browser = is_browser(&win::exe(fg));
+        self.uia.find = Some(q.clone());
+        let mut snap = self.uia.snapshot(&roots, win::header(fg));
+        // Chromium and Electron switch accessibility on only after the first read: a page can look empty once
+        if matches!(&snap, Ok(sn) if sn.nodes.is_empty()) && win::class(fg).starts_with("Chrome_WidgetWin") {
+            sleep(Duration::from_millis(600));
+            snap = self.uia.snapshot(&roots, win::header(fg));
+        }
+        self.uia.find = None;
+        let snap = snap?;
+        if snap.nodes.is_empty() {
+            return Ok(text(format!("{}\nNothing in this window matches \"{q}\". Try other words, or look to see the screen.", snap.header)));
+        }
+        let mut s = format!("{}\nMatches for \"{q}\" (click by number; off-screen ones are scrolled into view first):\n", snap.header);
+        for n in &snap.nodes {
+            s.push_str(&format!("[{}] {}\n", n.id, n.line));
+            self.found.insert(n.id, n.clone());
+        }
+        if snap.nodes.len() >= 40 { s.push_str("(more matches: use more exact words)\n"); }
+        Ok(text(s))
     }
 
     /// A point inside the element that really lands on it (not on something covering it).
@@ -232,7 +292,9 @@ impl Agent {
         if r.right <= r.left || r.bottom <= r.top { return Err(format!("[{id}] is outside the screen. Scroll to it first.")); }
         let c = center(&r);
         let candidates = [c, POINT { x: r.left + ((r.right - r.left) / 5).min(14), y: c.y }, POINT { x: c.x, y: r.top + (r.bottom - r.top) / 3 }];
-        let node = self.last.as_ref().and_then(|s| s.get(id)).ok_or("gone")?;
+        let node = self.last.as_ref().and_then(|s| s.get(id)).or_else(|| self.found.get(&id)).ok_or("gone")?;
+        // text read from the picture has no element of its own to test against
+        if node.ocr { return Ok(c); }
         let mut blocker = String::new();
         for p in candidates {
             match self.uia.hits(node, p) {
@@ -302,7 +364,7 @@ impl Agent {
         // check that every character arrived; fix the field when it can be written directly
         let mut note = String::new();
         if let Some(id) = args["id"].as_u64() {
-            let el = self.last.as_ref().and_then(|s| s.get(id as u32)).map(|n| n.elem.clone());
+            let el = self.node(id as u32).filter(|n| !n.ocr).map(|n| n.elem.clone());
             if let Some(el) = el {
                 if let Some(v) = self.uia.value(&el) {
                     let norm = |s: &str| s.split_whitespace().collect::<String>();
@@ -431,10 +493,9 @@ impl Agent {
 
     fn read(&mut self, args: &Value) -> Res<Value> {
         let id = args["id"].as_u64().ok_or("id is required")? as u32;
-        let last = self.last.as_ref().ok_or("Call look first.")?;
-        let node = last.get(id).ok_or_else(|| format!("There is no [{id}] in the current list."))?;
+        let node = self.node(id).ok_or_else(|| format!("There is no [{id}] in the current list. Call look first."))?;
         let max = args["max_chars"].as_u64().unwrap_or(6000).clamp(100, 50_000) as usize;
-        let t = self.uia.read(&node.elem, max);
+        let t = if node.ocr { label_of(&node.line) } else { self.uia.read(&node.elem, max) };
         Ok(text(if t.is_empty() { "(empty)".into() } else { t }))
     }
 
@@ -516,6 +577,7 @@ impl Agent {
         match name {
             "look" => {
                 if let Some(wn) = args["window"].as_str() { return self.focus(&json!({ "window": wn })); }
+                if let Some(q) = args["find"].as_str() { return self.find(q); }
                 self.all = args["all"].as_bool().unwrap_or(false);
                 let r = self.observe(true, false);
                 self.all = false;
@@ -559,8 +621,8 @@ fn text(s: String) -> Value { json!({ "content": [{ "type": "text", "text": s }]
 fn tools() -> Value {
     let id = json!({ "type": "integer", "description": "Element number from the list" });
     json!([
-        { "name": "look", "description": "Read the window in front as a numbered list of elements. Call this first, and whenever you are unsure what is on screen. In a browser only the page and the address bar are listed; all: true adds tabs, bookmarks and toolbar buttons.",
-          "inputSchema": { "type": "object", "properties": { "all": { "type": "boolean" }, "window": { "type": "string", "description": "Optional: bring this window to the front first (w2, or part of its title)" } } } },
+        { "name": "look", "description": "Read the window in front as a numbered list of elements. Call this first, and whenever you are unsure what is on screen. In a browser only the page and the address bar are listed; all: true adds tabs, bookmarks and toolbar buttons. find: 'words' lists only what matches them anywhere in the window, also further down a page or a long list; click one and Bellyflop scrolls to it.",
+          "inputSchema": { "type": "object", "properties": { "all": { "type": "boolean" }, "find": { "type": "string", "description": "Words of the element you are looking for, e.g. 'Pricing' or 'Save'" }, "window": { "type": "string", "description": "Optional: bring this window to the front first (w2, or part of its title)" } } } },
         { "name": "click", "description": "Click an element by its number. Answers with what changed. x and y are only for spots in the last screenshot.",
           "inputSchema": { "type": "object", "properties": { "id": id, "button": { "type": "string", "enum": ["left", "right", "middle"] }, "double": { "type": "boolean" }, "x": { "type": "number" }, "y": { "type": "number" } } } },
         { "name": "type", "description": "Type text. With id, clicks that field first. clear replaces what is in it; enter presses Enter after. Without id the text goes to the window in front; in apps that type into the panel under the mouse (Blender), give x and y from the last screenshot.",
