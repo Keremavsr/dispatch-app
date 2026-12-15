@@ -26,12 +26,14 @@ pub struct Settings {
     pub helper: bool,
     /// When the user touches the mouse or keyboard during a job: 0 pause until they let go, 1 keep going, 2 stop.
     pub touch: u8,
+    /// the key held to talk in live mode (a virtual-key code): holding it is not taking the controls back
+    pub talk_key: u32,
     /// The image model is one of the user's own providers (an API that may shrink big pictures): send it a small one.
     pub vision_small: bool,
 }
 
 impl Default for Settings {
-    fn default() -> Self { Settings { own_pointer: true, pace: 1.0, typing_ms: 14, vision: false, pictures_to_agent: false, helper: false, touch: 0, vision_small: true } }
+    fn default() -> Self { Settings { own_pointer: true, pace: 1.0, typing_ms: 14, vision: false, pictures_to_agent: false, helper: false, touch: 0, vision_small: true, talk_key: 0xA3 } }
 }
 
 fn file() -> PathBuf {
@@ -56,6 +58,7 @@ pub fn get() -> Settings {
         pictures_to_agent: v["pictures"].as_str() == Some("agent"),
         helper: v["driver"].as_str() == Some("helper"),
         touch: match v["touch"].as_str() { Some("keep") => 1, Some("stop") => 2, _ => 0 },
+        talk_key: v["talkKey"].as_str().and_then(|k| u32::from_str_radix(k.trim_start_matches("0x"), 16).ok()).unwrap_or(0xA3),
         vision_small: !matches!(v["visionProvider"].as_str(), Some("claude") | Some("codex")),
     };
     *c = Some((modified, s));

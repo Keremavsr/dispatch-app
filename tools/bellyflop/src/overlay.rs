@@ -47,6 +47,8 @@ pub static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 pub static ESC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The touch setting for the hooks (0 pause, 1 keep going, 2 stop), set at every step.
 pub static TOUCH: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// the push-to-talk key of live mode; holding it does not count as the user taking over
+pub static TALK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0xA3);
 /// Keys held down right now: a held key (push to talk in a voice chat) repeats, and only its first press counts.
 static HELD: Mutex<[bool; 256]> = Mutex::new([false; 256]);
 /// The close button on the pill (screen pixels), while the pill is on screen. A click there ends the job.
@@ -140,7 +142,7 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             // a modifier on its own (Right Ctrl held to talk in live mode, Ctrl+Alt+B) is not taking the controls back
-            let modifier = matches!(k.vkCode, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C);
+            let modifier = matches!(k.vkCode, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) || k.vkCode == TALK.load(Ordering::SeqCst);
             let injected = k.flags.0 & 0x10 != 0; // LLKHF_INJECTED
             let fresh = {
                 let mut held = HELD.lock().unwrap();

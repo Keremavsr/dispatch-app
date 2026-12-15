@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { TALK_KEYS } from "../lib/talkKeys";
 import { Dictation, joinSpoken } from "../voice/dictation";
 import { Visualizer } from "../voice/Visualizer";
 import "./bellyflop-live.css";
 
-type Live = { listen?: boolean; mic?: "always" | "hold"; talk?: boolean; job?: string; doing?: string; queued?: string; done?: string; error?: string; note?: string };
+type Live = { listen?: boolean; mic?: "always" | "hold"; key?: string; talk?: boolean; job?: string; doing?: string; queued?: string; done?: string; error?: string; note?: string };
 type Bubble = { id: number; text: string; tone: "done" | "error" | "info" | "think" };
 const army = () => (window as any).army;
 /** Quiet this long after speaking = the sentence is over and goes to the job. */
@@ -28,6 +29,7 @@ export function BellyflopLive() {
   const said = useRef("");
   const tick = useRef(0);
   const hold = useRef(false);
+  const keyName = useRef("Right Ctrl");
   const timers = useRef<number[]>([]);
   const measure = useRef<HTMLDivElement>(null);
   const measureWrap = useRef<HTMLDivElement>(null);
@@ -73,15 +75,15 @@ export function BellyflopLive() {
   useEffect(() => {
     for (const el of [document.documentElement, document.body]) el.style.background = "transparent";
     const off = army().on("bellyflop-live", (p: Live) => {
-      if (p.listen === true) { hold.current = p.mic === "hold"; quiet(); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); if (!hold.current) void listen(); }
+      if (p.listen === true) { hold.current = p.mic === "hold"; keyName.current = TALK_KEYS[p.key || "0xA3"] || "Right Ctrl"; quiet(); setLine(hold.current ? `Hold ${keyName.current} to talk` : "Listening"); if (!hold.current) void listen(); }
       if (p.listen === false) quiet();
       if (p.talk === true && hold.current) void listen(true);
       if (p.talk === false && hold.current) void release();
       if (p.job) { setBusy(true); setQueued(0); setLine(p.job); say("Thinking…", "think", 0); }
       if (p.doing) setLine(p.doing);
       if (p.queued) { setQueued(q => q + 1); say("Got it, adding: " + p.queued, "think", 0); }
-      if (p.done) { setBusy(false); setQueued(0); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); say(p.done, "done", 7000); }
-      if (p.error) { setBusy(false); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); say(p.error, "error", 7000); }
+      if (p.done) { setBusy(false); setQueued(0); setLine(hold.current ? `Hold ${keyName.current} to talk` : "Listening"); say(p.done, "done", 7000); }
+      if (p.error) { setBusy(false); setLine(hold.current ? `Hold ${keyName.current} to talk` : "Listening"); say(p.error, "error", 7000); }
       if (p.note) say(p.note, "info", 3500);
     });
     let over = false;

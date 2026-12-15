@@ -166,7 +166,9 @@ impl Agent {
             settings::log(&format!("stopped before \"{status}\": the user closed the pill"));
             return Ok("STOPPED: the user closed Bellyflop's bar to end this job. Stop now, tell the user, and wait for new instructions.".into());
         }
-        overlay::TOUCH.store(settings::get().touch, Ordering::SeqCst);
+        let st = settings::get();
+        overlay::TOUCH.store(st.touch, Ordering::SeqCst);
+        overlay::TALK.store(st.talk_key, Ordering::SeqCst);
         if settings::get().touch == 0 { if let Some(r) = self.hands_off(status) { return Ok(r); } }
         // one step at a time across every agent using this computer
         let Some(_screen) = settings::lock_screen(Duration::from_secs(25)) else {

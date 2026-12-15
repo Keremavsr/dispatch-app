@@ -12,13 +12,14 @@ const KEY = 'Control+Alt+B';
 const W = 640, H = 340;
 const STOP = /^\s*(dur|durdur|iptal|vazge[cç]|bırak|stop|cancel)\b/i;
 let strip = null, ready = false, on = false, busy = false, load = null, lastStatus = '', holder = null;
-// Push to talk: the mic listens only while Right Ctrl is held (Bellyflop watches the key; Electron's shortcuts have no key-up).
-const HOLD_VK = 0xA3;
+// Push to talk: the mic listens only while the talk key (Right Ctrl by default) is held (Bellyflop watches the key; Electron's shortcuts have no key-up).
+// the key held to talk: Right Ctrl unless Settings > Bellyflop names another
+const holdVk = () => parseInt(bf.get().talkKey || '0xA3', 16) || 0xA3;
 function watchHold(start) {
   if (holder) { try { holder.kill(); } catch {} holder = null; }
   if (!start || bf.get().mic !== 'hold') return;
   try {
-    holder = spawn(bf.exe(), ['hold', String(HOLD_VK)], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    holder = spawn(bf.exe(), ['hold', String(holdVk())], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     let buf = '';
     holder.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l === 'down' || l === 'up') send({ talk: l === 'down' }); } });
     holder.on('error', () => { holder = null; });
@@ -74,7 +75,7 @@ function show() {
   on = true;
   watchStatus(true);
   watchHold(true);
-  send({ listen: true, mic: bf.get().mic });
+  send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3' });
 }
 function hide() {
   on = false;
@@ -115,11 +116,11 @@ async function run(text) {
 function register(globalShortcut, rendererUrl) {
   load = rendererUrl;
   if (process.platform !== 'win32' || bf.get().live !== 'on') { if (on) hide(); return true; }
-  if (on) { watchHold(true); send({ listen: true, mic: bf.get().mic }); } // the mic setting changed while the strip is open
+  if (on) { watchHold(true); send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3' }); } // the mic setting changed while the strip is open
   try { return globalShortcut.register(KEY, toggle); } catch { return false; }
 }
 
-ipcMain.on('bellyflop-live:ready', e => { if (!strip || e.sender !== strip.webContents) return; ready = true; if (on) send({ listen: true, mic: bf.get().mic }); });
+ipcMain.on('bellyflop-live:ready', e => { if (!strip || e.sender !== strip.webContents) return; ready = true; if (on) send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3' }); });
 ipcMain.on('bellyflop-live:said', (_e, text) => said(text));
 ipcMain.on('bellyflop-live:close', () => hide());
 ipcMain.on('bellyflop-live:mouse', (e, over) => { if (strip && e.sender === strip.webContents) strip.setIgnoreMouseEvents(!over, { forward: true }); });

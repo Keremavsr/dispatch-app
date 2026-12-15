@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
+import { TALK_KEYS } from "../lib/talkKeys";
 import { Button } from "../components/common";
 import { ModelPicker } from "../components/ModelPicker";
 import { labels } from "../lib/data";
 import type { CustomTool } from "../lib/types";
 
-type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; touch?: "pause" | "keep" | "stop"; helper: string; helperProvider: string };
+type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; talkKey?: string; touch?: "pause" | "keep" | "stop"; helper: string; helperProvider: string };
 type Test = { busy?: boolean; text?: string; error?: string; ms?: number; name?: string };
 const army = () => (window as any).army;
 // Tested on Evren (2026-12): reads pictures and gives accurate click spots in about 3 seconds.
@@ -67,10 +68,16 @@ export function BellyflopSettings() {
           </select>
         </div>
         {s.live === "on" && <div className="setting-row">
-          <div><b>Microphone</b><p>Always on: it listens the whole time the strip is open and sends a sentence when you pause. Hold to talk: it listens only while you hold Right Ctrl and sends when you let go.</p></div>
+          <div><b>Microphone</b><p>Always on: it listens the whole time the strip is open and sends a sentence when you pause. Hold to talk: it listens only while you hold the talk key and sends when you let go.</p></div>
           <select aria-label="Microphone" value={s.mic || "always"} onChange={e => save({ mic: e.target.value as Settings["mic"] })}>
             <option value="always">Always on</option>
-            <option value="hold">Hold Right Ctrl to talk</option>
+            <option value="hold">Hold a key to talk</option>
+          </select>
+        </div>}
+        {s.live === "on" && s.mic === "hold" && <div className="setting-row">
+          <div><b>Talk key</b><p>The key you hold to talk. Holding it never stops what Bellyflop is doing.</p></div>
+          <select aria-label="Talk key" value={s.talkKey || "0xA3"} onChange={e => save({ talkKey: e.target.value })}>
+            {Object.entries(TALK_KEYS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
           </select>
         </div>}
       </section>

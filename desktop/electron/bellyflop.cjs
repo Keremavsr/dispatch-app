@@ -19,8 +19,8 @@ const bridgeFile = () => path.join(path.dirname(file()), 'bellyflop-bridge.json'
 // visionProvider and helperProvider: 'claude' or 'codex' (their CLIs, on the user's own sign-in) or a custom provider's
 // name (Evren, ...), whose models are called with the key Dispatch keeps.
 const CLI = ['claude', 'codex'];
-const DEFAULTS = Object.freeze({ pointer: 'own', speed: 'normal', typing: 'normal', vision: '', visionProvider: '', pictures: 'vision', driver: 'self', helper: 'claude-haiku-5-5', helperProvider: 'claude', live: 'off', mic: 'always', touch: 'pause' });
-const CHOICES = { pointer: ['own', 'real'], speed: ['slow', 'normal', 'fast'], typing: ['careful', 'normal', 'fast'], pictures: ['vision', 'agent'], driver: ['self', 'helper'], live: ['off', 'on'], mic: ['always', 'hold'], touch: ['pause', 'keep', 'stop'] };
+const DEFAULTS = Object.freeze({ pointer: 'own', speed: 'normal', typing: 'normal', vision: '', visionProvider: '', pictures: 'vision', driver: 'self', helper: 'claude-haiku-5-5', helperProvider: 'claude', live: 'off', mic: 'always', talkKey: '0xA3', touch: 'pause' });
+const CHOICES = { pointer: ['own', 'real'], speed: ['slow', 'normal', 'fast'], typing: ['careful', 'normal', 'fast'], pictures: ['vision', 'agent'], driver: ['self', 'helper'], live: ['off', 'on'], mic: ['always', 'hold'], talkKey: ['0xA3', '0xA5', '0x91', '0x13'], touch: ['pause', 'keep', 'stop'] };
 const TEXT = ['vision', 'visionProvider', 'helper', 'helperProvider'];
 
 function get() {
