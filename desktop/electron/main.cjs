@@ -432,6 +432,12 @@ app.on('before-quit', () => vaultExt.stop());
 
 // ── Updates ──
 const updater = require('./updater.cjs').create({ notify: broadcast, onBeforeInstall: () => { quitting = true; } });
+// Bellyflop updates apart from the app (its own releases); the new exe is used from the next start.
+if (app.isPackaged && !process.env.DISPATCH_TEST_HOME) {
+  const bellyflopUpdate = require('./bellyflop-update.cjs');
+  const binDir = path.join(process.resourcesPath, 'bin');
+  app.whenReady().then(() => { setTimeout(() => bellyflopUpdate.check(binDir).catch(e => console.warn('[bellyflop]', e.message)), 20000); setInterval(() => bellyflopUpdate.check(binDir).catch(() => {}), 6 * 3600e3).unref?.(); });
+}
 ipcMain.handle('update:status', () => updater.status());
 ipcMain.handle('update:check', () => updater.check());
 ipcMain.handle('update:install', () => updater.install());

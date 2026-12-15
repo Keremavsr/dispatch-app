@@ -59,4 +59,6 @@ function buildBellyflop() {
   const r = spawnSync('cargo', ['build', '--release', '--manifest-path', path.join(src, 'Cargo.toml')], { stdio: 'inherit' });
   if (r.status !== 0) { console.warn('Bellyflop build failed (is Rust installed?); the build goes on without it.'); return; }
   fs.copyFileSync(path.join(src, 'target/release/bellyflop.exe'), path.join(dir, 'bellyflop.exe'));
+  // the bundled version, so the app only downloads a Bellyflop release that is newer than this one
+  fs.writeFileSync(path.join(dir, 'bellyflop.version'), /^version\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(path.join(src, 'Cargo.toml'), 'utf8'))?.[1] || '0.0.0');
 }

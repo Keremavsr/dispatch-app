@@ -51,3 +51,14 @@ cargo build --release
 Dispatch's `npm run build:core` builds it and copies `bellyflop.exe` into `desktop/resources/bin`. Turn it on for an agent in Agent templates, under Tools, or use the built-in `pilot` template.
 
 `bellyflop look [seconds]` prints the window in front, for testing. `BELLYFLOP_SNAP_DIR=<dir>` with `BELLYFLOP_SHOW_IN_CAPTURE=1` saves a picture at every click, overlay included, for demos.
+
+## Releasing a new Bellyflop (without a Dispatch release)
+
+Bump `version` in `Cargo.toml`, commit, then:
+
+```
+cargo build --release
+gh release create bellyflop-vX.Y.Z target/release/bellyflop.exe --prerelease --title "Bellyflop X.Y.Z" --notes "..."
+```
+
+It must stay a pre-release so it never becomes Dispatch's "latest". Installed Dispatch apps pick it up within hours (checked at start and every 6 hours) and use it from the next start. Dispatch releases still bundle a copy; the app uses whichever is newer.
