@@ -9,7 +9,7 @@ const bf = require('./bellyflop.cjs');
 
 const KEY = 'Control+Alt+B';
 // A clear stage: the pill and the answer bubble draw inside it; clicks fall through except on them.
-const W = 640, H = 190;
+const W = 640, H = 240;
 const STOP = /^\s*(dur|durdur|iptal|vazge[cç]|bırak|stop|cancel)\b/i;
 let strip = null, ready = false, on = false, busy = false, load = null, lastStatus = '', holder = null;
 // Push to talk: the mic listens only while Right Ctrl is held (Bellyflop watches the key; Electron's shortcuts have no key-up).

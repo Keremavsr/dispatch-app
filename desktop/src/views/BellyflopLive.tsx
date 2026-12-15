@@ -28,6 +28,7 @@ export function BellyflopLive() {
   const hold = useRef(false);
   const timers = useRef<number[]>([]);
   const measure = useRef<HTMLDivElement>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
 
   const say = (text: string, tone: Bubble["tone"], ms: number) => {
     timers.current.forEach(clearTimeout);
@@ -94,6 +95,17 @@ export function BellyflopLive() {
     return () => ro.disconnect();
   }, []);
   useLayoutEffect(() => { if (measure.current) setWidth(Math.ceil(measure.current.getBoundingClientRect().width) + 2); }, [text, queued, analyser]);
+  // A wrapped bubble would keep the empty space at the end of its lines: shrink it to its longest line.
+  useLayoutEffect(() => {
+    const el = bubbleRef.current; if (!el) return;
+    el.style.width = "";
+    const range = document.createRange(); range.selectNodeContents(el);
+    const lines = Array.from(range.getClientRects());
+    if (lines.length < 2) return;
+    const left = Math.min(...lines.map(r => r.left)), right = Math.max(...lines.map(r => r.right));
+    const pad = parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).paddingRight) + 2;
+    el.style.width = Math.ceil(right - left + pad) + "px";
+  }, [bubble?.id]);
   const hover = (on: boolean) => army().bellyflop.liveMouse?.(on);
 
   const inner = <>
@@ -109,6 +121,6 @@ export function BellyflopLive() {
   return <div className="bf-live-stage">
     <div className="bf-live-measure" ref={measure} aria-hidden="true">{inner}</div>
     <div className={"bf-live" + (busy ? " busy" : "")} style={width ? { width } : undefined} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{inner}</div>
-    {bubble && <div key={bubble.id} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{bubble.text}</div>}
+    {bubble && <div key={bubble.id} ref={bubbleRef} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{bubble.text}</div>}
   </div>;
 }
