@@ -131,3 +131,55 @@ pub fn live_strip_on() -> bool {
     *g = Some((std::time::Instant::now(), on));
     on
 }
+
+// One screen, one driver. Every agent runs its own Bellyflop, so two jobs at once would fight over the mouse and
+// each would draw its own pill, frame and pointer on top of the other's. A system-wide lock lets one step run at a
+// time, and the process that acted last owns the on-screen layer: the others keep quiet until they act again.
+
+/// Held while a step runs; dropped when it ends.
+pub struct ScreenLock(windows::Win32::Foundation::HANDLE);
+impl Drop for ScreenLock {
+    fn drop(&mut self) {
+        unsafe { let _ = windows::Win32::System::Threading::ReleaseMutex(self.0); let _ = windows::Win32::Foundation::CloseHandle(self.0); }
+    }
+}
+/// Waits up to `wait` for the other Bellyflops to finish their step.
+pub fn lock_screen(wait: std::time::Duration) -> Option<ScreenLock> {
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+    unsafe {
+        let h = CreateMutexW(None, false, windows::core::w!("Local\\BellyflopScreen")).ok()?;
+        let r = WaitForSingleObject(h, wait.as_millis() as u32);
+        if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED { Some(ScreenLock(h)) } else { let _ = windows::Win32::Foundation::CloseHandle(h); None }
+    }
+}
+/// This process acted last: its layer is the one on screen.
+pub fn claim_screen() {
+    let _ = std::fs::write(beside("bellyflop-owner.txt"), std::process::id().to_string());
+    if let Ok(mut g) = OWNER.lock() { *g = None; }
+}
+static OWNER: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+pub fn screen_is_mine() -> bool {
+    let mut g = OWNER.lock().unwrap();
+    if let Some((at, mine)) = *g { if at.elapsed() < std::time::Duration::from_millis(300) { return mine; } }
+    let mine = std::fs::read_to_string(beside("bellyflop-owner.txt")).ok()
+        .and_then(|t| t.trim().parse::<u32>().ok())
+        .map(|pid| pid == std::process::id())
+        .unwrap_or(true);
+    *g = Some((std::time::Instant::now(), mine));
+    mine
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    #[test]
+    fn one_step_at_a_time() {
+        let held = lock_screen(std::time::Duration::from_millis(100)).expect("first lock");
+        let other = std::thread::spawn(|| lock_screen(std::time::Duration::from_millis(150)).is_some()).join().unwrap();
+        assert!(!other, "a second driver must wait while a step runs");
+        drop(held);
+        let after = std::thread::spawn(|| lock_screen(std::time::Duration::from_millis(150)).is_some()).join().unwrap();
+        assert!(after, "the next driver gets the screen once the step ends");
+    }
+}

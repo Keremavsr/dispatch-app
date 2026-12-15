@@ -56,7 +56,11 @@ function watchStatus(start) {
   if (!start) return;
   fs.watchFile(statusFile(), { interval: 300 }, () => {
     let t = ''; try { t = fs.readFileSync(statusFile(), 'utf8').trim(); } catch {}
-    if (t && t !== lastStatus && busy) { lastStatus = t; send({ doing: t }); }
+    if (!t || t === lastStatus) return;
+    lastStatus = t;
+    // taking the controls back shows once, in the bubble; the pill keeps saying what it does
+    if (/^Stopped/.test(t)) send({ note: t });
+    else if (busy) send({ doing: t });
   });
 }
 

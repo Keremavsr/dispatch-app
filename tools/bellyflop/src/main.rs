@@ -117,6 +117,15 @@ impl Agent {
             if t.elapsed() > Duration::from_secs(4) { return Ok("BUSY: the user is using the mouse or keyboard right now. Wait a moment and try again, or ask the user.".into()); }
             sleep(Duration::from_millis(100));
         }
+        // just after the user took the controls back, keep hands off instead of starting again (and flashing again)
+        if input::now_ms().saturating_sub(STOPPED_AT.load(Ordering::SeqCst)) < 6000 {
+            return Ok("STOPPED: the user took over a moment ago. Stop now, tell the user, and wait for new instructions.".into());
+        }
+        // one step at a time across every agent using this computer
+        let Some(_screen) = settings::lock_screen(Duration::from_secs(25)) else {
+            return Ok("BUSY: another agent is using this computer right now. Wait a little and try again, or tell the user.".into());
+        };
+        settings::claim_screen();
         input::TOOK_OVER.store(false, Ordering::SeqCst);
         overlay::ACTING.store(true, Ordering::SeqCst);
         overlay::status(status);
@@ -124,6 +133,7 @@ impl Agent {
         overlay::ACTING.store(false, Ordering::SeqCst);
         let stopped = input::TOOK_OVER.swap(false, Ordering::SeqCst) || matches!(r, Ok(Err(_)));
         if stopped {
+            STOPPED_AT.store(input::now_ms(), Ordering::SeqCst);
             overlay::stopped();
             return Ok("STOPPED: the user took over the mouse or keyboard (or pressed Esc). Stop now, tell the user, and wait for new instructions.".into());
         }
@@ -498,6 +508,9 @@ fn live(mut result: Value) -> Value {
     if let Some(c) = result["content"].as_array_mut() { c.push(json!({ "type": "text", "text": note })); }
     result
 }
+
+/// When the user last took the controls back (ms), so the next steps keep hands off for a moment.
+static STOPPED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn init() {
     unsafe {

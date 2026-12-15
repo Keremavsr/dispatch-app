@@ -55,7 +55,7 @@ pub fn status(text: &str) { crate::settings::report(text); with(|s| { s.status =
 pub fn target(r: RECT, label: &str) { with(|s| s.target = Some((r, label.to_string()))); redraw(); }
 pub fn ring(p: POINT) { with(|s| s.ring = Some((p, Instant::now()))); redraw(); }
 pub fn clear_target() { with(|s| s.target = None); redraw(); }
-pub fn stopped() { with(|s| { s.stopped = Some(Instant::now()); s.target = None; s.status = Some("Stopped. You have the controls.".into()); s.status_at = Some(Instant::now()); }); redraw(); }
+pub fn stopped() { crate::settings::report("Stopped. You have the controls."); with(|s| { s.stopped = Some(Instant::now()); s.target = None; s.status = Some("Stopped. You have the controls.".into()); s.status_at = Some(Instant::now()); }); redraw(); }
 
 pub fn start() {
     std::thread::spawn(|| unsafe { run() });
@@ -93,7 +93,9 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code >= 0 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            if k.dwExtraInfo != TAG && down {
+            // a modifier on its own (Right Ctrl held to talk in live mode, Ctrl+Alt+B) is not taking the controls back
+            let modifier = matches!(k.vkCode, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C);
+            if k.dwExtraInfo != TAG && down && !modifier {
                 LAST_USER_INPUT.store(now_ms(), Ordering::SeqCst);
                 if ACTING.load(Ordering::SeqCst) || k.vkCode == 0x1B { TOOK_OVER.store(ACTING.load(Ordering::SeqCst), Ordering::SeqCst); }
                 if k.vkCode == 0x1B && ACTING.load(Ordering::SeqCst) {
@@ -354,7 +356,10 @@ impl View {
                 if t != self.shown { self.prev = std::mem::replace(&mut self.shown, t); self.changed = now; }
                 self.mode = *mode;
             }
-            let show_chip = status.is_some() && !crate::settings::live_strip_on();
+            // only the Bellyflop that acted last draws; Dispatch's live strip, when open, owns the top of the screen
+            let mine = crate::settings::screen_is_mine();
+            if !mine { crate::cursor::hide(); }
+            let show_chip = status.is_some() && mine && !crate::settings::live_strip_on();
             moving |= approach(&mut self.chip_a, if show_chip { 1.0 } else { 0.0 }, if show_chip { 0.24 } else { 0.14 });
             if self.chip_a > 0.01 {
                 let px = (13.5 * s).round() as i32;
@@ -413,7 +418,7 @@ impl View {
                 for i in 0..4 { moving |= approach(&mut self.fr[i], want[i], 0.3); }
                 if !label.is_empty() { self.label_text = short(label, 48); }
             }
-            moving |= approach(&mut self.frame_a, if target.is_some() { 1.0 } else { 0.0 }, if target.is_some() { 0.25 } else { 0.18 });
+            moving |= approach(&mut self.frame_a, if target.is_some() && mine { 1.0 } else { 0.0 }, if target.is_some() { 0.25 } else { 0.18 });
             if self.frame_a > 0.01 {
                 let a = self.frame_a;
                 let [fx, fy, fw, fh] = self.fr;
