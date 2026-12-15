@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "id": "warden",
+      "name": "Warden",
+      "description": "Admin panels of your Warden auth instances on Dokploy and Kubernetes servers, opened over SSH tunnels.",
+      "icon": "./market/warden.svg",
+      "repo": "https://github.com/fatihacan1/dispatch-warden",
+      "ref": "main",
+      "install": "npm install",
+      "command": "npm run warden",
+      "page": "http://127.0.0.1:3250",
+      "permissions": ["Opens SSH tunnels to the servers you add", "Local page on port 3250"],
+      "note": "Admin panels of the user's remote Warden auth instances (Dokploy and Kubernetes servers), over SSH tunnels; screen at http://127.0.0.1:3250. GET http://127.0.0.1:3250/help and /api/status (no token). Instances are listed in {dir}\\data\\instances.json; see that folder's README to add one."
+    },
+    {
+      "id": "wolf",
+      "name": "Wolf",
+      "description": "Peer-to-peer chat, voice calls and screen share with your friends. No server in between.",
+      "icon": "./market/wolf.png",
+      "repo": "https://github.com/fatihacan1/dispatch-wolf",
+      "ref": "main",
+      "install": "npm install",
+      "command": "npm run wolf",
+      "page": "http://127.0.0.1:3260",
+      "keepAlive": true,
+      "permissions": ["Microphone, camera and screen share in calls", "Connects directly to your friends' computers", "Local page on port 3260"],
+      "note": "Wolf: peer-to-peer chat, calls and screen share with the user's friends (no server). Local API at http://127.0.0.1:3260, no token, read GET /help first. Only send messages for the user when they ask."
+    },
+    {
+      "id": "grab",
+      "name": "Grab",
+      "description": "Downloads videos, images and audio from links: YouTube, Instagram, X, TikTok, Reddit and about 1800 more sites.",
+      "icon": "./market/grab.svg",
+      "repo": "https://github.com/fatihacan1/dispatch-grab",
+      "ref": "master",
+      "install": "npm install",
+      "command": "npm run grab",
+      "page": "http://127.0.0.1:3240",
+      "permissions": ["Downloads yt-dlp and gallery-dl", "Saves files to Downloads\\Grab", "Local page on port 3240"],
+      "note": "Downloads videos, images and audio from links (Instagram, X/Twitter, YouTube, TikTok, Reddit, Pinterest, Threads, Facebook, Vimeo, Bluesky, SoundCloud and ~1800 more) via yt-dlp and gallery-dl. Local API at http://127.0.0.1:3240, no token. Read GET http://127.0.0.1:3240/help first. POST /api/grab {\"text\":\"<message with links>\",\"kind\":\"auto|video|audio|images\",\"wait\":true} returns jobs with files [{path,type}]. Copy results into your outputs folder with POST /api/jobs/<id>/copy {\"to\":\"<folder>\"} before showing them. A job with a 'hint' needs the user's signed-in browser (they set it in the Grab tab)."
+    }
+  ]
+}

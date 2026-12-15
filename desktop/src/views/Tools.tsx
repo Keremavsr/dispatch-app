@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import "./tools.css";
 import unrealSvg from "../../public/tools/unreal.svg?raw";
 import memorySvg from "../../public/tools/memory.svg?raw";
 import rustSvg from "../../public/tools/rustxng.svg?raw";
 import ddgsSvg from "../../public/tools/ddgs.svg?raw";
 import blenderSvg from "../../public/tools/blender.svg?raw";
-import { ArrowTopRightOnSquareIcon, FolderArrowDownIcon, FolderIcon, MicrophoneIcon, PlusIcon, XMarkIcon } from "@heroicons/react/16/solid";
+import { ArrowTopRightOnSquareIcon, FolderArrowDownIcon, FolderIcon, MicrophoneIcon, PlusIcon, XMarkIcon, BuildingStorefrontIcon, ChevronLeftIcon } from "@heroicons/react/16/solid";
 import { Button, Console, StatusDot } from "../components/common";
 import { ScheduleTool, TelegramTool } from "./ToolsExtra";
 import { ask } from "../components/ask";
+import { ToolMarket } from "./ToolMarket";
 import { CustomToolForm, CustomToolRows, EMPTY_TOOL, useCustomTools, type ToolDraft } from "./CustomTools";
 
 type Comfy = { installed: boolean; running: boolean; url: string; path: string; version: string; models: number; gpu: string; startedByDispatch: boolean };
@@ -28,6 +29,7 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
   const [task, setTask] = useState<{ name: string; label: string; done?: boolean; code?: number; terminal?: boolean; removing?: boolean } | null>(null);
   const custom = useCustomTools();
   const [formOpen, setFormOpen] = useState(false);
+  const [market, setMarket] = useState(false);
   const [draft, setDraft] = useState<ToolDraft>(EMPTY_TOOL);
   const openForm = (d: ToolDraft) => { setDraft(d); setFormOpen(true); };
   const [error, setError] = useState("");
@@ -67,77 +69,95 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
   const comfyTone = !comfy ? "idle" : comfy.running ? "working" : comfy.installed ? "idle" : "idle";
   const comfyLabel = !comfy ? "Checking…" : comfy.running ? "Running" : comfy.installed ? "Stopped" : "Not installed";
 
+  const OPTIONAL = ["comfy", "unreal", "blender", "voice"] as const;
+  // Optional built-ins live in the market until they are installed (or set up), then on the Tools page.
+  const isOn: Record<string, boolean> = { comfy: !!comfy?.installed, unreal: !!(ue?.installed && ue.project && ue.pluginsEnabled), blender: !!bl?.addon, voice: !!voice?.installed };
+  const rowsOf: Record<string, ReactNode> = {
+    comfy: (
+      <div className="prov-row" key="comfy">
+        <img className="prov-icon" src="./tools/comfyui.svg" alt="" />
+        <div className="prov-main">
+          <div className="prov-title"><b>ComfyUI</b><StatusDot tone={comfyTone} label={comfyLabel} /></div>
+          <small>{comfy?.installed ? [comfy.version && `v${comfy.version}`, comfy.path, `${comfy.models} models`, comfy.gpu].filter(Boolean).join(" · ") : "Image, video, audio, music and 3D workflows, with the official template library."}</small>
+          <small>Agents can search templates, download the models a template needs, run workflows and read the results.</small>
+        </div>
+        <div className="prov-actions">
+          {comfy && !comfy.installed && <Button className="primary" disabled={busy} onClick={() => run(async () => setTask({ label: "ComfyUI", name: await army().tools.install("comfyui") }))}>Install</Button>}
+          {comfy?.installed && !comfy.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.start())}>Start</Button>}
+          {comfy?.running && <Button className="secondary" onClick={() => window.open(comfy.url, "_blank")}><ArrowTopRightOnSquareIcon aria-hidden="true" />Open</Button>}
+          {comfy?.running && <Button className="danger-ghost" disabled={busy} onClick={() => run(() => army().tools.stop())}>Stop</Button>}
+          {comfy?.installed && remove("comfyui", "ComfyUI")}
+          {show("comfyui")}
+          <button type="button" className="icon-button lg" title="Choose ComfyUI folder" aria-label="Choose ComfyUI folder" onClick={() => run(() => army().tools.choosePath())}><FolderIcon /></button>
+        </div>
+      </div>
+    ),
+    unreal: (
+      <div className="prov-row" key="unreal">
+        <Mark id="unreal" />
+        <div className="prov-main">
+          <div className="prov-title"><b>Unreal Engine</b><StatusDot tone={ue?.running ? "working" : "idle"} label={!ue ? "Checking…" : !ue.installed ? "Not found" : ue.running ? "Connected" : "Editor closed"} /></div>
+          <small>{ue?.installed ? [`UE ${ue.version}`, ue.projectName || "No project chosen", ue.project && (ue.pluginsEnabled ? "MCP plugins on" : "MCP plugins off"), ue.url].filter(Boolean).join(" · ") : "Needs Unreal Engine 5.8 or newer, installed from the Epic Games Launcher."}</small>
+          <small>Uses Epic's Unreal MCP plugin: agents edit Blueprints, actors and levels, compile C++ with Live Coding and run automation tests while the editor is open.</small>
+        </div>
+        <div className="prov-actions">
+          {ue?.installed && ue.project && !ue.pluginsEnabled && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.unrealEnable())}>Enable MCP plugins</Button>}
+          {ue?.installed && ue.project && ue.pluginsEnabled && !ue.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.unrealOpen())}>Open editor</Button>}
+          {ue?.installed && ue.project && ue.pluginsEnabled && <Button className="danger-ghost" disabled={busy} onClick={() => run(async () => { if (await ask.confirm("Turn off Unreal MCP?", { description: `Removes the MCP plugins from ${ue.projectName}.uproject and stops the server from starting with the editor. The engine and your project stay; the old file is kept as .uproject.bak. Close the editor first.`, action: "Turn off", danger: true })) await army().tools.unrealDisable(); })}>Uninstall</Button>}
+          {show("unreal")}
+          {ue?.installed && <button type="button" className="icon-button lg" title="Choose .uproject" aria-label="Choose Unreal project" onClick={() => run(async () => { await army().tools.unrealChoose(); void loadFiles(); })}><FolderIcon /></button>}
+        </div>
+      </div>
+    ),
+    blender: (
+      <div className="prov-row" key="blender">
+        <Mark id="blender" />
+        <div className="prov-main">
+          <div className="prov-title"><b>Blender</b><StatusDot tone={bl?.running ? "working" : "idle"} label={!bl ? "Checking…" : !bl.installed ? "Not found" : !bl.addon ? "Add-on missing" : bl.running ? "Connected" : "Closed"} /></div>
+          <small>{bl?.installed ? [`Blender ${bl.version}`, bl.path, bl.addon ? `MCP add-on on port ${bl.port}` : "MCP add-on not installed"].join(" · ") : `Install Blender from blender.org or Steam, or choose ${MAC ? "Blender.app" : "blender.exe"}.`}</small>
+          <small>Agents clean up and fix 3D models: remesh, UVs, baking, materials and textures, scale and pivot, export to FBX or glTF, and check the viewport. Blender opens automatically when an agent needs it.</small>
+        </div>
+        <div className="prov-actions">
+          {bl?.installed && !bl.addon && <Button className="primary" disabled={busy} onClick={() => run(async () => setTask({ label: "Blender MCP add-on", name: await army().tools.install("blender") }))}>Install add-on</Button>}
+          {bl?.installed && bl.addon && !bl.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.blenderStart())}>Open Blender</Button>}
+          {bl?.addon && remove("blender", "Blender MCP add-on")}
+          {show("blender")}
+          <button type="button" className="icon-button lg" title={MAC ? "Choose Blender.app" : "Choose blender.exe"} aria-label={MAC ? "Choose Blender.app" : "Choose blender.exe"} onClick={() => run(async () => { await army().tools.blenderChoose(); void loadFiles(); })}><FolderIcon /></button>
+        </div>
+      </div>
+    ),
+    voice: (
+      <div className="prov-row" key="voice">
+        <img className="prov-icon" src="./tools/voicestudio.png" alt="" />
+        <div className="prov-main">
+          <div className="prov-title"><b>VoiceStudio</b><StatusDot tone={voice?.running ? "working" : "idle"} label={!voice ? "Checking…" : voice.running ? "Running" : voice.installed ? "Stopped" : "Not installed"} /></div>
+          <small>{voice?.installed ? [voice.path, voice.url].filter(Boolean).join(" · ") : "Voice cloning, speech, voice design and transcription, fully local."}</small>
+          <small>Agents can clone a voice, generate speech and transcribe audio. VoiceStudio starts automatically when an agent needs it.</small>
+        </div>
+        <div className="prov-actions">
+          {voice && !voice.installed && <Button className="primary" disabled={busy} onClick={() => run(async () => setTask({ label: "VoiceStudio", name: await army().tools.install("voicestudio") }))}>Install</Button>}
+          {voice?.installed && !voice.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.voiceStart())}>Start</Button>}
+          {voice?.installed && remove("voicestudio", "VoiceStudio")}
+          {show("voicestudio")}
+          <button type="button" className="icon-button lg" title={MAC ? "Choose VoiceStudio.app" : "Choose VoiceStudio.exe"} aria-label={MAC ? "Choose VoiceStudio.app" : "Choose VoiceStudio.exe"} onClick={() => run(async () => { await army().tools.voiceChoose(); void loadFiles(); })}><FolderIcon /></button>
+        </div>
+      </div>
+    ),
+  };
+
   return (
     <div className={"page prov-page tools-page" + (task ? " with-task" : "")}>
-      <div className="view-heading"><h1>Tools</h1><span className="grow" /><button className="button secondary local-add-toggle" type="button" aria-label={formOpen ? "Close the tool form" : "Add a tool"} aria-expanded={formOpen} onClick={() => formOpen ? setFormOpen(false) : openForm(EMPTY_TOOL)}>{formOpen ? <XMarkIcon aria-hidden="true" /> : <PlusIcon aria-hidden="true" />}<span>{formOpen ? "Close" : "Add tool"}</span></button></div>
-      <div className="prov-list">
-        <p className="page-lead">Local tools your agents can use. Turn a tool on for an agent in Agent templates, under Tools. Everything a tool generates or downloads shows up under Outputs in the side panel.</p>
+      {market
+        ? <div className="view-heading"><button className="button ghost" type="button" onClick={() => setMarket(false)}><ChevronLeftIcon aria-hidden="true" /><span>Tools</span></button><h1>Market</h1><span className="grow" /></div>
+        : <div className="view-heading"><h1>Tools</h1><span className="grow" /><button className="button secondary" type="button" onClick={() => { setFormOpen(false); setMarket(true); }}><BuildingStorefrontIcon aria-hidden="true" /><span>Market</span></button><button className="button secondary local-add-toggle" type="button" aria-label={formOpen ? "Close the tool form" : "Add a tool"} aria-expanded={formOpen} onClick={() => formOpen ? setFormOpen(false) : openForm(EMPTY_TOOL)}>{formOpen ? <XMarkIcon aria-hidden="true" /> : <PlusIcon aria-hidden="true" />}<span>{formOpen ? "Close" : "Add tool"}</span></button></div>}
+      {market && <div className="prov-list"><ToolMarket builtIns={OPTIONAL.filter(o => !isOn[o]).map(o => rowsOf[o])} onTask={t => setTask(t)} onError={setError} />{error && <p className="tpl-error">{error}</p>}</div>}
+      {!market && <div className="prov-list">
+        <p className="page-lead">Local tools your agents can use. Turn a tool on for an agent in Agent templates, under Tools. More tools are in the Market. Everything a tool generates or downloads shows up under Outputs in the side panel.</p>
         <CustomToolForm open={formOpen} draft={draft} setDraft={setDraft} close={() => setFormOpen(false)} saved={(t, started) => { setFormOpen(false); void custom.load(); if (started) setTask({ name: `ctool-${t.id}`, label: t.name, terminal: true }); }} />
         <CustomToolRows items={custom.items} edit={t => openForm({ id: t.id, name: t.name, command: t.command, cwd: t.cwd, note: t.note, page: t.page || "", hidden: !!t.hidden, autostart: t.autostart, agents: t.agents })} openTerminal={t => setTask({ name: t.terminal, label: t.name, terminal: true })} onError={setError} />
         <ScheduleTool />
         <TelegramTool />
-        <div className="prov-row">
-          <img className="prov-icon" src="./tools/comfyui.svg" alt="" />
-          <div className="prov-main">
-            <div className="prov-title"><b>ComfyUI</b><StatusDot tone={comfyTone} label={comfyLabel} /></div>
-            <small>{comfy?.installed ? [comfy.version && `v${comfy.version}`, comfy.path, `${comfy.models} models`, comfy.gpu].filter(Boolean).join(" · ") : "Image, video, audio, music and 3D workflows, with the official template library."}</small>
-            <small>Agents can search templates, download the models a template needs, run workflows and read the results.</small>
-          </div>
-          <div className="prov-actions">
-            {comfy && !comfy.installed && <Button className="primary" disabled={busy} onClick={() => run(async () => setTask({ label: "ComfyUI", name: await army().tools.install("comfyui") }))}>Install</Button>}
-            {comfy?.installed && !comfy.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.start())}>Start</Button>}
-            {comfy?.running && <Button className="secondary" onClick={() => window.open(comfy.url, "_blank")}><ArrowTopRightOnSquareIcon aria-hidden="true" />Open</Button>}
-            {comfy?.running && <Button className="danger-ghost" disabled={busy} onClick={() => run(() => army().tools.stop())}>Stop</Button>}
-            {comfy?.installed && remove("comfyui", "ComfyUI")}
-            {show("comfyui")}
-            <button type="button" className="icon-button lg" title="Choose ComfyUI folder" aria-label="Choose ComfyUI folder" onClick={() => run(() => army().tools.choosePath())}><FolderIcon /></button>
-          </div>
-        </div>
-        <div className="prov-row">
-          <Mark id="unreal" />
-          <div className="prov-main">
-            <div className="prov-title"><b>Unreal Engine</b><StatusDot tone={ue?.running ? "working" : "idle"} label={!ue ? "Checking…" : !ue.installed ? "Not found" : ue.running ? "Connected" : "Editor closed"} /></div>
-            <small>{ue?.installed ? [`UE ${ue.version}`, ue.projectName || "No project chosen", ue.project && (ue.pluginsEnabled ? "MCP plugins on" : "MCP plugins off"), ue.url].filter(Boolean).join(" · ") : "Needs Unreal Engine 5.8 or newer, installed from the Epic Games Launcher."}</small>
-            <small>Uses Epic's Unreal MCP plugin: agents edit Blueprints, actors and levels, compile C++ with Live Coding and run automation tests while the editor is open.</small>
-          </div>
-          <div className="prov-actions">
-            {ue?.installed && ue.project && !ue.pluginsEnabled && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.unrealEnable())}>Enable MCP plugins</Button>}
-            {ue?.installed && ue.project && ue.pluginsEnabled && !ue.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.unrealOpen())}>Open editor</Button>}
-            {ue?.installed && ue.project && ue.pluginsEnabled && <Button className="danger-ghost" disabled={busy} onClick={() => run(async () => { if (await ask.confirm("Turn off Unreal MCP?", { description: `Removes the MCP plugins from ${ue.projectName}.uproject and stops the server from starting with the editor. The engine and your project stay; the old file is kept as .uproject.bak. Close the editor first.`, action: "Turn off", danger: true })) await army().tools.unrealDisable(); })}>Uninstall</Button>}
-            {show("unreal")}
-            {ue?.installed && <button type="button" className="icon-button lg" title="Choose .uproject" aria-label="Choose Unreal project" onClick={() => run(async () => { await army().tools.unrealChoose(); void loadFiles(); })}><FolderIcon /></button>}
-          </div>
-        </div>
-        <div className="prov-row">
-          <Mark id="blender" />
-          <div className="prov-main">
-            <div className="prov-title"><b>Blender</b><StatusDot tone={bl?.running ? "working" : "idle"} label={!bl ? "Checking…" : !bl.installed ? "Not found" : !bl.addon ? "Add-on missing" : bl.running ? "Connected" : "Closed"} /></div>
-            <small>{bl?.installed ? [`Blender ${bl.version}`, bl.path, bl.addon ? `MCP add-on on port ${bl.port}` : "MCP add-on not installed"].join(" · ") : `Install Blender from blender.org or Steam, or choose ${MAC ? "Blender.app" : "blender.exe"}.`}</small>
-            <small>Agents clean up and fix 3D models: remesh, UVs, baking, materials and textures, scale and pivot, export to FBX or glTF, and check the viewport. Blender opens automatically when an agent needs it.</small>
-          </div>
-          <div className="prov-actions">
-            {bl?.installed && !bl.addon && <Button className="primary" disabled={busy} onClick={() => run(async () => setTask({ label: "Blender MCP add-on", name: await army().tools.install("blender") }))}>Install add-on</Button>}
-            {bl?.installed && bl.addon && !bl.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.blenderStart())}>Open Blender</Button>}
-            {bl?.addon && remove("blender", "Blender MCP add-on")}
-            {show("blender")}
-            <button type="button" className="icon-button lg" title={MAC ? "Choose Blender.app" : "Choose blender.exe"} aria-label={MAC ? "Choose Blender.app" : "Choose blender.exe"} onClick={() => run(async () => { await army().tools.blenderChoose(); void loadFiles(); })}><FolderIcon /></button>
-          </div>
-        </div>
-        <div className="prov-row">
-          <img className="prov-icon" src="./tools/voicestudio.png" alt="" />
-          <div className="prov-main">
-            <div className="prov-title"><b>VoiceStudio</b><StatusDot tone={voice?.running ? "working" : "idle"} label={!voice ? "Checking…" : voice.running ? "Running" : voice.installed ? "Stopped" : "Not installed"} /></div>
-            <small>{voice?.installed ? [voice.path, voice.url].filter(Boolean).join(" · ") : "Voice cloning, speech, voice design and transcription, fully local."}</small>
-            <small>Agents can clone a voice, generate speech and transcribe audio. VoiceStudio starts automatically when an agent needs it.</small>
-          </div>
-          <div className="prov-actions">
-            {voice && !voice.installed && <Button className="primary" disabled={busy} onClick={() => run(async () => setTask({ label: "VoiceStudio", name: await army().tools.install("voicestudio") }))}>Install</Button>}
-            {voice?.installed && !voice.running && <Button className="primary" disabled={busy} onClick={() => run(() => army().tools.voiceStart())}>Start</Button>}
-            {voice?.installed && remove("voicestudio", "VoiceStudio")}
-            {show("voicestudio")}
-            <button type="button" className="icon-button lg" title={MAC ? "Choose VoiceStudio.app" : "Choose VoiceStudio.exe"} aria-label={MAC ? "Choose VoiceStudio.app" : "Choose VoiceStudio.exe"} onClick={() => run(async () => { await army().tools.voiceChoose(); void loadFiles(); })}><FolderIcon /></button>
-          </div>
-        </div>
+        {OPTIONAL.filter(o => isOn[o]).map(o => rowsOf[o])}
         <div className="prov-row">
           <span className="prov-icon tool-glyph"><MicrophoneIcon aria-hidden="true" /></span>
           <div className="prov-main">
@@ -175,7 +195,7 @@ export function Tools({ openMemory }: { openMemory?: () => void }) {
           </div>
         ))}
         {error && <p className="tpl-error">{error}</p>}
-      </div>
+      </div>}
       {task && <div className="prov-task">
         <div className="prov-task-head"><span>{task.terminal ? `${task.label} · terminal` : task.done ? (task.code === 0 ? "Finished" : `Exited with code ${task.code}`) : `${task.removing ? "Uninstalling" : "Installing"} ${task.label}…`}</span>{task.label === "ComfyUI" && !task.removing && <small>{MAC ? "Installs ComfyUI in its own Python environment (several GB)." : "Downloads the official Windows portable build (several GB)."}</small>}<Button className="ghost" onClick={() => setTask(null)}>{task.done || task.terminal ? "Close" : "Hide"}</Button></div>
         <Console key={task.name} name={task.name} />

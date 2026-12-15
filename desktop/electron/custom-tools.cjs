@@ -90,7 +90,7 @@ function create({ dir, spawn, platform = process.platform, fetchImpl = (...a) =>
     } catch { return false; }
   }
   function status() {
-    return list().map(t => { const r = running.get(t.id); const pageUrl = t.hidden ? '' : (t.page || t.detectedPage || ''); return { ...t, pageUrl, pageIcon: pageUrl && !t.page ? (t.detectedIcon || '') : '', iconData: pageUrl ? (t.iconData || diskIcon(t.cwd)) : '', terminal: termName(t.id), log: logFile(t.id), running: !!r && r.exitCode == null, exitCode: r?.exitCode ?? null, startedAt: r?.startedAt || null }; });
+    return list().map(t => { const r = running.get(t.id); const pageUrl = t.hidden ? '' : (t.page || t.detectedPage || ''); return { ...t, pageUrl, pageIcon: pageUrl && !t.page ? (t.detectedIcon || '') : '', iconData: t.iconData || diskIcon(t.cwd), terminal: termName(t.id), log: logFile(t.id), running: !!r && r.exitCode == null, exitCode: r?.exitCode ?? null, startedAt: r?.startedAt || null }; });
   }
   function save(input) {
     const name = String(input?.name || '').trim().slice(0, 60);

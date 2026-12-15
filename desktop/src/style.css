@@ -2021,6 +2021,7 @@ button.recipient[aria-expanded="true"] svg { transform: rotate(180deg); }
 .tag-icon, .composer-tag-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .tag-icon svg, .tag-icon img, .composer-tag-icon svg, .composer-tag-icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .tag-icon.is-glyph, .composer-tag-icon.is-glyph { color: var(--text-3); }
+.tag-mask { display: block; width: 100%; height: 100%; background: currentColor; -webkit-mask: var(--mask) center / contain no-repeat; mask: var(--mask) center / contain no-repeat; }
 .mention-row .tag-icon { width: 16px; height: 16px; }
 .mention-row.is-tag .tag-icon svg { color: inherit; }
 .mention-group { padding: 6px 10px 4px; color: var(--text-3); font-size: var(--text-xs); }

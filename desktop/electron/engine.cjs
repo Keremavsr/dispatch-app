@@ -1915,6 +1915,37 @@ ipcMain.handle('tools:install', (_e, id = 'comfyui', mode = 'install') => {
   terminal.onExit(({ exitCode }) => { watchTools(); notify('tool:done', { id, exitCode, name }); });
   return name;
 });
+// Tool market: the hand-picked GitHub tools (market.cjs). Installed = registered as a custom tool with that id.
+const market = require('./market.cjs').create({ globalDir });
+ipcMain.handle('market:list', async () => {
+  const mine = host.customTools?.list() || [];
+  return (await market.catalog()).map(t => { const own = mine.find(x => x.id === t.id); return { ...t, installed: !!own, managed: !!own && market.managed(own.cwd) }; });
+});
+ipcMain.handle('market:install', async (_e, id) => {
+  const t = (await market.catalog()).find(x => x.id === String(id));
+  if (!t) throw new Error(`Not in the market: ${id}`);
+  const own = host.customTools?.list().find(x => x.id === t.id);
+  if (own && !market.managed(own.cwd)) throw new Error(`${t.name} is already set up from ${own.cwd}.`);
+  const name = `market-${t.id}`;
+  processes.get(name)?.terminal.kill(); processes.delete(name);
+  const script = market.script(t);
+  const [shellFile, shellArgs] = process.platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-Command', script]] : ['/bin/bash', ['-lc', script]];
+  const terminal = pty.spawn(shellFile, shellArgs, { name: 'xterm-256color', cols: 100, rows: 24, cwd: os.homedir(), env: process.env });
+  const entry = { terminal, queue: [], output: '' }; processes.set(name, entry);
+  terminal.onData(data => { entry.output += data; if (entry.output.length > 300000) entry.output = entry.output.slice(-200000); terminalOut(name, data); });
+  terminal.onExit(({ exitCode }) => {
+    if (exitCode === 0) try { host.customTools.stop(t.id, { remember: false }); host.customTools.save(market.entry(t)); host.customTools.start(t.id); } catch (e) { terminalOut(name, `\r\n${e.message || e}\r\n`); }
+    notify('tool:done', { id: t.id, exitCode, name });
+  });
+  return name;
+});
+ipcMain.handle('market:remove', (_e, id) => {
+  const own = host.customTools?.list().find(x => x.id === String(id));
+  if (!own) return false;
+  host.customTools.remove(own.id);
+  if (market.managed(own.cwd)) market.removeFolder(own.id);
+  return true;
+});
 ipcMain.handle('templates:list', () => ({ items: templates.list(workspace), efforts: providersLib.EFFORTS, permissions: providersLib.PERMISSIONS, models: { ...templates.MODELS, ...providersLib.allModels(), local: localAI.list().length ? localAI.list().map(item => item.model) : ['default'], ...Object.fromEntries(localAI.list().map(item => ['local:' + encodeURIComponent(item.model), [item.model]])) }, localProviders: localAI.list().map(item => ({ id: 'local:' + encodeURIComponent(item.model), name: localAI.label(item.model) || item.name, group: item.name || 'Local AI', model: item.model, icon: item.icon, context: item.context || 0, local: localAI.isLocal(item.baseURL) })) }));
 const sideChat = require('./side-chat.cjs').create({ resolve: resolveCommand, localAI, workspace: () => workspace, send: (channel, value) => notify(channel, value) });
 ipcMain.handle('side:state', () => sideChat.state());

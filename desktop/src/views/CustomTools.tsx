@@ -83,7 +83,7 @@ export function CustomToolRows({ items, edit, openTerminal, onError }: { items: 
       const state: [string, "working" | "idle" | "needs"] = !t.command ? ["Note only", "idle"] : t.running ? ["Running", "working"] : t.exitCode != null && t.exitCode !== 0 ? [`Stopped (code ${t.exitCode})`, "needs"] : ["Stopped", "idle"];
       return (
         <div className="prov-row custom-tool-row" key={t.id} data-tool={t.id}>
-          <span className="prov-icon tool-glyph"><WrenchScrewdriverIcon aria-hidden="true" /></span>
+          {t.iconData ? <img className="prov-icon" src={t.iconData} alt="" /> : <span className="prov-icon tool-glyph"><WrenchScrewdriverIcon aria-hidden="true" /></span>}
           <div className="prov-main">
             <div className="prov-title"><b>{t.name}</b><StatusDot tone={state[1]} label={state[0]} /></div>
             {t.command && <small className="custom-tool-cmd" title={t.cwd ? `${t.command}  ·  in ${t.cwd}` : t.command}>{t.command}{t.cwd ? ` · ${t.cwd}` : ""}</small>}
