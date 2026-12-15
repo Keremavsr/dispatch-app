@@ -15,6 +15,7 @@ pub type Res<T> = Result<T, String>;
 fn e<E: std::fmt::Display>(x: E) -> String { x.to_string() }
 
 /// One element we show to the model.
+#[derive(Clone)]
 pub struct Node {
     pub id: u32,
     pub line: String,
@@ -24,6 +25,7 @@ pub struct Node {
     pub key: Vec<i32>,
 }
 
+#[derive(Clone)]
 pub struct Snapshot {
     pub hwnd: isize,
     pub header: String,

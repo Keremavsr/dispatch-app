@@ -109,6 +109,31 @@ pub fn header(h: HWND) -> String {
     format!("Window \"{}\" ({}) {}x{}{}", title(h), exe(h), r.right - r.left, r.bottom - r.top, if max { " maximized" } else { "" })
 }
 
+/// A window parked outside every monitor (some apps and tools hide windows at -32000 without minimising them).
+pub fn off_screen(h: HWND) -> bool {
+    let r = rect(h);
+    let vs = virtual_screen();
+    r.right <= vs.left || r.left >= vs.right || r.bottom <= vs.top || r.top >= vs.bottom
+}
+
+/// Moves an off-screen window onto the monitor under the mouse, keeping its size where it fits.
+pub fn bring_on_screen(h: HWND) -> bool {
+    unsafe {
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let mon = MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() { return false; }
+        let wa = mi.rcWork;
+        let r = rect(h);
+        let w = (r.right - r.left).min(wa.right - wa.left).max(200);
+        let ht = (r.bottom - r.top).min(wa.bottom - wa.top).max(150);
+        let x = wa.left + ((wa.right - wa.left) - w) / 2;
+        let y = wa.top + ((wa.bottom - wa.top) - ht) / 2;
+        SetWindowPos(h, None, x, y, w, ht, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+    }
+}
+
 pub fn focus(h: HWND) -> bool {
     unsafe {
         if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }

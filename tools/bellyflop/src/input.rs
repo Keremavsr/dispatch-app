@@ -268,7 +268,9 @@ pub fn parse_combo(s: &str) -> Result<Vec<u16>, String> {
 }
 
 fn vk_of(k: &str) -> Option<u16> {
-    let l = k.to_lowercase();
+    // "page_down", "Page Down", "arrow-left" and "pagedown" all name the same key
+    let mut l: String = k.to_lowercase().chars().filter(|c| !matches!(c, '_' | '-' | ' ')).collect();
+    if l.len() > 5 { if let Some(r) = l.strip_prefix("arrow") { l = r.to_string(); } }
     let v = match l.as_str() {
         "ctrl" | "control" => VK_CONTROL, "shift" => VK_SHIFT, "alt" => VK_MENU, "win" | "windows" | "meta" | "cmd" | "super" => VK_LWIN,
         "enter" | "return" => VK_RETURN, "esc" | "escape" => VK_ESCAPE, "tab" => VK_TAB, "space" => VK_SPACE,

@@ -26,10 +26,11 @@ const INSTRUCTIONS: &str = "Bellyflop controls this Windows computer for the use
 How to work:\n\
 1. Call look first. Act on elements by their [number] with click, type, scroll. Numbers stay the same for the same element between calls.\n\
 2. Every action answers with only what changed: '+' new, '-' gone, '~' changed, or '(no visible change)'. Read it to confirm the action worked before the next step. If a new window came to the front you get its full list.\n\
-3. Prefer the fastest sure path: open apps with open, use keyboard shortcuts with key (ctrl+s, ctrl+l, alt+f4, win+r), type into fields with type.\n\
-4. Use see only when the list lacks what you need (a canvas, a game, an image, unlabeled icons), with a precise question. Crop it to an element with id when you can.\n\
-5. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.\n\
-6. If a call answers PAUSED, the user used the mouse or keyboard and has let go: call look, check, and carry on. If it answers STOPPED, the user pressed Esc: stop and wait for the user. Do not repeat the action.\n\
+3. Prefer the fastest sure path: open apps with open, use keyboard shortcuts with key (ctrl+s, ctrl+l, alt+f4, win+r), type into fields with type. The keyboard is often one step where clicking is many: type '37*23=' into Calculator instead of clicking each key.\n\
+4. When you already know the next few steps, send them in one do call (click 5, type into 9, press enter): one answer for all of them, much faster. Look again only when you need to see the result.\n\
+5. Use see only when the list lacks what you need (a canvas, a game, an image, unlabeled icons), with a precise question. Crop it to an element with id when you can.\n\
+6. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.\n\
+7. If a call answers PAUSED, the user used the mouse or keyboard and has let go: call look, check, and carry on. If it answers STOPPED, the user pressed Esc: stop and wait for the user. Do not repeat the action.\n\
 Elements shown as '(no label)' have no name; call see with their id if you need to know what they are.\n\
 When the user set Bellyflop to use a helper agent, call task with the whole job in one message instead (what to do and what to report back); a cheaper model does the steps and answers with the result.";
 
@@ -88,6 +89,8 @@ impl Agent {
         let mut waited = false;
         loop {
             let fg = win::foreground();
+            // a window in front but parked off every monitor (a link opened in a hidden browser window): show it
+            if win::off_screen(fg) && win::bring_on_screen(fg) { sleep(Duration::from_millis(400)); }
             let roots = win::roots();
             self.uia.browser = !self.all && is_browser(&win::exe(fg));
             if roots.is_empty() { self.last = None; return Ok("No window is in front (desktop).".into()); }
@@ -375,7 +378,7 @@ impl Agent {
         let fg = win::foreground();
         let mut s = String::from("Open windows (front to back):\n");
         for (i, h) in self.wins.iter().enumerate() {
-            s.push_str(&format!("[w{}] \"{}\" ({}){}\n", i + 1, short(&win::title(*h), 80), win::exe(*h), if *h == fg { " in front" } else { "" }));
+            s.push_str(&format!("[w{}] \"{}\" ({}){}{}\n", i + 1, short(&win::title(*h), 80), win::exe(*h), if *h == fg { " in front" } else { "" }, if win::off_screen(*h) { " (off screen: focus moves it onto the screen)" } else { "" }));
         }
         Ok(text(s))
     }
@@ -392,8 +395,11 @@ impl Agent {
         let name = win::title(h);
         overlay::status(&format!("Switching to “{}”", short(&name, 40)));
         if !win::focus(h) { return Err(format!("Windows did not let me bring '{name}' to the front.")); }
-        sleep(Duration::from_millis(250));
-        Ok(text(self.observe(true, false)?))
+        // a window parked off every monitor cannot be clicked, scrolled or seen: put it where it can
+        let moved = win::off_screen(h) && win::bring_on_screen(h);
+        sleep(Duration::from_millis(if moved { 450 } else { 250 }));
+        let list = self.observe(true, false)?;
+        Ok(text(if moved { format!("(This window was outside the screen; Bellyflop moved it onto the screen.)\n{list}") } else { list }))
     }
 
     fn open(&mut self, args: &Value) -> Res<Value> {
@@ -466,6 +472,46 @@ impl Agent {
         ]}))
     }
 
+    /// Several steps in one call, so the model does not wait for an answer between steps it already knows. Ids are
+    /// the ones from the list the model last read (an element keeps its number). Stops at the first step that fails or
+    /// is stopped; answers once, with what changed since before the first step.
+    fn batch(&mut self, args: &Value) -> Res<Value> {
+        let steps = args["steps"].as_array().cloned().unwrap_or_default();
+        if steps.is_empty() { return Err("do needs steps, e.g. [{\"tool\":\"click\",\"id\":5},{\"tool\":\"type\",\"id\":9,\"text\":\"hello\",\"enter\":true}]".into()); }
+        if steps.len() > 15 { return Err("at most 15 steps in one do; split the rest into another call".into()); }
+        let before = self.last.clone();
+        let mut done: Vec<String> = vec![];
+        for (i, st) in steps.iter().enumerate() {
+            let name = st["tool"].as_str().unwrap_or("");
+            if !matches!(name, "click" | "type" | "key" | "scroll" | "drag" | "focus" | "open" | "wait") {
+                return Err(format!("step {}: '{name}' cannot be a step here (use click, type, key, scroll, drag, focus, open or wait); nothing was done", i + 1));
+            }
+            let mut brief = st.clone();
+            if let Some(o) = brief.as_object_mut() { o.remove("tool"); }
+            let brief = format!("{name} {}", short(&brief.to_string(), 50));
+            let out = match self.call(name, st) {
+                Ok(v) => v["content"][0]["text"].as_str().unwrap_or("").to_string(),
+                Err(e) => {
+                    let now = self.since(before)?;
+                    let ok = if done.is_empty() { "nothing".to_string() } else { done.join(", ") };
+                    return Ok(text(format!("Step {} ({brief}) failed: {e}\nThe steps after it were skipped. Done before it: {ok}.\n{now}", i + 1)));
+                }
+            };
+            if out.starts_with("STOPPED") || out.starts_with("BUSY") || out.starts_with("PAUSED") {
+                return Ok(text(format!("Step {} ({brief}) was interrupted; the steps after it were skipped.\n{out}", i + 1)));
+            }
+            done.push(brief);
+        }
+        let now = self.since(before)?;
+        Ok(text(format!("Done {} steps: {}.\n{now}", done.len(), done.join("; "))))
+    }
+
+    /// What changed on screen since an earlier list (the whole list when the window is a different one).
+    fn since(&mut self, before: Option<uia::Snapshot>) -> Res<String> {
+        self.last = before;
+        self.observe(false, false)
+    }
+
     fn call(&mut self, name: &str, args: &Value) -> Res<Value> {
         match name {
             "look" => {
@@ -485,6 +531,7 @@ impl Agent {
             "open" => self.open(args),
             "read" => self.read(args),
             "see" | "screenshot" => self.see(args),
+            "do" => self.batch(args),
             "wait" => {
                 let s = args["seconds"].as_f64().unwrap_or(1.5).clamp(0.1, 20.0);
                 sleep(Duration::from_secs_f64(s));
@@ -535,6 +582,8 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "question": { "type": "string", "description": "What you need to know, e.g. 'Where is the play button?'" }, "id": id, "screen": { "type": "boolean" } }, "required": ["question"] } },
         { "name": "task", "description": "Hand a whole computer job to Bellyflop's helper agent (a cheaper model the user chose) and get its short report. Describe the goal and what to report back. Only works when the user set Bellyflop to use a helper; otherwise do the steps yourself.",
           "inputSchema": { "type": "object", "properties": { "task": { "type": "string", "description": "The whole job, e.g. 'Open Notepad in a new tab, type the poem below, save it as poem.txt on the Desktop, report the path.'" } }, "required": ["task"] } },
+        { "name": "do", "description": "Run several steps in one call when you already know them, e.g. click a field, type, press enter. Much faster than one call per step. Each step is {\"tool\": click|type|key|scroll|drag|focus|open|wait, ...that tool's own fields}. Ids come from the list you last read. Stops at the first step that fails; answers once with what changed.",
+          "inputSchema": { "type": "object", "properties": { "steps": { "type": "array", "items": { "type": "object", "properties": { "tool": { "type": "string", "enum": ["click", "type", "key", "scroll", "drag", "focus", "open", "wait"] } }, "required": ["tool"] } } }, "required": ["steps"] } },
         { "name": "wait", "description": "Wait for something to load, then answer with what changed.",
           "inputSchema": { "type": "object", "properties": { "seconds": { "type": "number" } } } }
     ])
