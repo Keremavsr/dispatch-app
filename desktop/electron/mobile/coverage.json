@@ -229,6 +229,7 @@
     "bellyflop-live:said": "desktop-only",
     "bellyflop-live:ready": "desktop-only",
     "bellyflop-live:close": "desktop-only",
+    "bellyflop-live:mouse": "desktop-only",
     "tools:can-uninstall": "desktop-only",
     "tools:choose-path": "desktop-only",
     "tools:file": "desktop-only",

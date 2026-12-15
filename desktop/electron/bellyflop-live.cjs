@@ -8,7 +8,8 @@ const { ipcMain, screen, BrowserWindow } = require('electron');
 const bf = require('./bellyflop.cjs');
 
 const KEY = 'Control+Alt+B';
-const W = 600, H = 52;
+// A clear stage: the pill and the answer bubble draw inside it; clicks fall through except on them.
+const W = 640, H = 190;
 const STOP = /^\s*(dur|durdur|iptal|vazge[cç]|bırak|stop|cancel)\b/i;
 let strip = null, ready = false, on = false, busy = false, load = null, lastStatus = '', holder = null;
 // Push to talk: the mic listens only while Right Ctrl is held (Bellyflop watches the key; Electron's shortcuts have no key-up).
@@ -51,8 +52,9 @@ function watchStatus(start) {
 function show() {
   const s = stripWindow();
   const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  s.setBounds({ x: wa.x + Math.round((wa.width - W) / 2), y: wa.y + 10, width: W, height: H });
+  s.setBounds({ x: wa.x + Math.round((wa.width - W) / 2), y: wa.y + 4, width: W, height: H });
   s.setAlwaysOnTop(true, 'screen-saver', 1);
+  s.setIgnoreMouseEvents(true, { forward: true });
   s.showInactive();
   on = true;
   watchStatus(true);
@@ -103,5 +105,6 @@ function register(globalShortcut, rendererUrl) {
 ipcMain.on('bellyflop-live:ready', e => { if (!strip || e.sender !== strip.webContents) return; ready = true; if (on) send({ listen: true, mic: bf.get().mic }); });
 ipcMain.on('bellyflop-live:said', (_e, text) => said(text));
 ipcMain.on('bellyflop-live:close', () => hide());
+ipcMain.on('bellyflop-live:mouse', (e, over) => { if (strip && e.sender === strip.webContents) strip.setIgnoreMouseEvents(!over, { forward: true }); });
 
 module.exports = { register, toggle, said, KEY, STOP, _strip: () => strip };

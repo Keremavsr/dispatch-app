@@ -1,24 +1,40 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dictation, joinSpoken } from "../voice/dictation";
 import { Visualizer } from "../voice/Visualizer";
 import "./bellyflop-live.css";
 
 type Live = { listen?: boolean; mic?: "always" | "hold"; talk?: boolean; job?: string; doing?: string; queued?: string; done?: string; error?: string; note?: string };
+type Bubble = { id: number; text: string; tone: "done" | "error" | "info" };
 const army = () => (window as any).army;
 /** Quiet this long after speaking = the sentence is over and goes to the job. */
 const SENTENCE_MS = 1300;
 
-/** The strip at the top of the screen in Bellyflop's live mode: it keeps listening and shows what Bellyflop does. */
+/**
+ * Bellyflop's live mode at the top of the screen: a pill only as wide as what it says (listening, what you say,
+ * what it does), and answers in a bubble just below it that leaves on its own.
+ */
 export function BellyflopLive() {
   const [heard, setHeard] = useState("");
-  const [line, setLine] = useState("Listening. Say what to do.");
+  const [line, setLine] = useState("Listening");
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState(0);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  const [bubble, setBubble] = useState<Bubble | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [width, setWidth] = useState(0);
   const dict = useRef<Dictation | null>(null);
   const said = useRef("");
   const tick = useRef(0);
   const hold = useRef(false);
+  const timers = useRef<number[]>([]);
+  const measure = useRef<HTMLDivElement>(null);
+
+  const say = (text: string, tone: Bubble["tone"], ms: number) => {
+    timers.current.forEach(clearTimeout);
+    setLeaving(false);
+    setBubble({ id: Date.now(), text, tone });
+    timers.current = [window.setTimeout(() => setLeaving(true), ms), window.setTimeout(() => setBubble(null), ms + 320)];
+  };
 
   const quiet = () => { window.clearInterval(tick.current); dict.current?.cancel(); dict.current = null; setAnalyser(null); setHeard(""); said.current = ""; };
   const listen = async (pushToTalk = false) => {
@@ -27,11 +43,11 @@ export function BellyflopLive() {
     const d = new Dictation({
       partial: t => setHeard(said.current + joinSpoken(said.current, t)),
       commit: t => { said.current += joinSpoken(said.current, t); setHeard(said.current); },
-      error: m => setLine(/not installed/i.test(m) ? "Voice typing is not installed (Settings, Voice)." : "The voice engine stopped: " + m),
+      error: m => say(/not installed/i.test(m) ? "Voice typing is not installed (Settings, Voice)." : "The voice engine stopped: " + m, "error", 6000),
     }, mic);
     dict.current = d;
     try { await d.start(); setAnalyser(d.analyser); }
-    catch (e) { setLine("Microphone: " + String(e)); return; }
+    catch (e) { say("Microphone: " + String(e), "error", 6000); return; }
     if (pushToTalk) return; // push to talk: what was said goes out when the key is let go
     // A sentence goes out once the user has been quiet a moment, not at every short pause.
     tick.current = window.setInterval(() => {
@@ -41,7 +57,6 @@ export function BellyflopLive() {
       army().bellyflop.said(text);
     }, 200);
   };
-
   const release = async () => {
     const d = dict.current; if (!d) return;
     await d.stop();
@@ -53,28 +68,47 @@ export function BellyflopLive() {
   useEffect(() => {
     for (const el of [document.documentElement, document.body]) el.style.background = "transparent";
     const off = army().on("bellyflop-live", (p: Live) => {
-      if (p.listen === true) { hold.current = p.mic === "hold"; quiet(); setLine(hold.current ? "Hold Right Ctrl and say what to do." : "Listening. Say what to do."); if (!hold.current) void listen(); }
+      if (p.listen === true) { hold.current = p.mic === "hold"; quiet(); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); if (!hold.current) void listen(); }
+      if (p.listen === false) quiet();
       if (p.talk === true && hold.current) void listen(true);
       if (p.talk === false && hold.current) void release();
-      if (p.listen === false) quiet();
       if (p.job) { setBusy(true); setQueued(0); setLine(p.job); }
       if (p.doing) setLine(p.doing);
-      if (p.queued) { setQueued(q => q + 1); setLine("Got it, adding: " + p.queued); }
-      if (p.done) { setBusy(false); setQueued(0); setLine("Done. " + p.done); }
-      if (p.error) { setBusy(false); setLine(p.error); }
-      if (p.note) setLine(p.note);
+      if (p.queued) { setQueued(q => q + 1); say("Got it, adding: " + p.queued, "info", 3500); }
+      if (p.done) { setBusy(false); setQueued(0); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); say(p.done, "done", 7000); }
+      if (p.error) { setBusy(false); setLine(hold.current ? "Hold Right Ctrl to talk" : "Listening"); say(p.error, "error", 7000); }
+      if (p.note) say(p.note, "info", 3500);
     });
     army().bellyflop.liveReady();
-    return () => { off(); quiet(); };
+    return () => { off(); quiet(); timers.current.forEach(clearTimeout); };
   }, []);
 
-  return <div className={"bf-live" + (busy ? " busy" : "")}>
+  const text = heard || line;
+  // The pill is as wide as its text; it glides to a new width instead of jumping.
+  // (measured on every size change of a hidden copy, so a late web font or a new word never cuts the text)
+  useLayoutEffect(() => {
+    const el = measure.current; if (!el) return;
+    const fit = () => setWidth(Math.ceil(el.getBoundingClientRect().width) + 2);
+    fit();
+    const ro = new ResizeObserver(fit); ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => { if (measure.current) setWidth(Math.ceil(measure.current.getBoundingClientRect().width) + 2); }, [text, queued, analyser]);
+  const hover = (on: boolean) => army().bellyflop.liveMouse?.(on);
+
+  const inner = <>
     <img className="bf-live-icon" src="./tools/bellyflop.png" alt="" />
-    <div className="bf-live-wave"><Visualizer analyser={analyser} width={48} height={18} /></div>
-    <div className="bf-live-text" title={heard || line}>{heard ? <span className="heard">{heard}</span> : line}</div>
+    {analyser && <span className="bf-live-wave"><Visualizer analyser={analyser} width={40} height={16} /></span>}
+    <span className={"bf-live-text" + (heard ? " heard" : "")}>{text}</span>
     {queued > 0 && <span className="bf-live-queue" title="Said while it works; it takes these in without stopping">+{queued}</span>}
     <button className="bf-live-close" onClick={() => army().bellyflop.liveClose()} aria-label="Hide live mode (Ctrl+Alt+B)" title="Hide (Ctrl+Alt+B)">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
     </button>
+  </>;
+
+  return <div className="bf-live-stage">
+    <div className="bf-live-measure" ref={measure} aria-hidden="true">{inner}</div>
+    <div className={"bf-live" + (busy ? " busy" : "")} style={width ? { width } : undefined} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{inner}</div>
+    {bubble && <div key={bubble.id} className={`bf-live-bubble ${bubble.tone}${leaving ? " out" : ""}`} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>{bubble.text}</div>}
   </div>;
 }
