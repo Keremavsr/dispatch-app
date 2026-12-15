@@ -123,7 +123,22 @@ pub fn click(b: Button, double: bool) -> Step {
 }
 
 /// Runs `f` with the real pointer at `p`, then puts it back where you left it.
-fn visit(p: POINT, f: impl FnOnce() -> Step) -> Step {
+/// Like visit, but stays longer: apps that read the mouse position when they handle a key (Blender) need the
+/// pointer still there by then.
+pub fn visit_slow(p: POINT, f: impl FnOnce() -> Step) -> Step {
+    if !ghost() { return f(); }
+    let home = cursor();
+    abs_move(p.x as f64, p.y as f64);
+    sleep(Duration::from_millis(60));
+    abs_move(p.x as f64 + 1.0, p.y as f64); // a real move event over the panel
+    sleep(Duration::from_millis(150));
+    let r = f();
+    sleep(Duration::from_millis(400));
+    if r.is_ok() { abs_move(home.x as f64, home.y as f64); }
+    r
+}
+
+pub fn visit(p: POINT, f: impl FnOnce() -> Step) -> Step {
     if !ghost() { return f(); }
     let home = cursor();
     abs_move(p.x as f64, p.y as f64);
@@ -184,14 +199,43 @@ pub fn wheel(notches: i32, horizontal: bool) -> Step {
 }
 
 /// Types text as Unicode characters, so any language works.
+/// The key (and Shift 1 / Ctrl 2 / Alt 4) that types ch in the given keyboard layout, if the keyboard has it.
+fn real_key(ch: char, layout: windows::Win32::UI::Input::KeyboardAndMouse::HKL) -> Option<(u16, u8)> {
+    if (ch as u32) > 0xFFFF || ch.is_control() { return None; }
+    let r = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanExW(ch as u16, layout) };
+    if r == -1 { return None; }
+    let (vk, mods) = ((r & 0xFF) as u16, ((r >> 8) & 0xFF) as u8);
+    if mods & !7 != 0 { return None; }
+    Some((vk, mods))
+}
+
 pub fn type_text(text: &str) -> Step {
     let pause = crate::settings::get().typing_ms;
+    // the layout of the window being typed into (each app can have its own)
+    let layout = unsafe {
+        let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+        let tid = windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, None);
+        windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout(tid)
+    };
     for ch in text.chars() {
         check()?;
         match ch {
             '\n' => tap(VK_RETURN.0, false),
             '\r' => continue,
             '\t' => tap(VK_TAB.0, false),
+            // A character on the keyboard goes as real key presses (some apps, Blender and many games, ignore the
+            // Unicode packets Windows otherwise uses); anything else as Unicode.
+            _ if real_key(ch, layout).is_some() => {
+                let (vk, mut mods) = real_key(ch, layout).unwrap();
+                // with Caps Lock on, Shift gives the small letter: flip it for letters so the text comes out as written
+                if ch.is_alphabetic() && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x14) } & 1 != 0 { mods ^= 1; }
+                let mut keys: Vec<u16> = Vec::new();
+                if mods & 1 != 0 { keys.push(VK_SHIFT.0); }
+                if mods & 2 != 0 { keys.push(VK_CONTROL.0); }
+                if mods & 4 != 0 { keys.push(VK_MENU.0); }
+                keys.push(vk);
+                combo(&keys)?;
+            }
             _ => {
                 let mut buf = [0u16; 2];
                 for u in ch.encode_utf16(&mut buf).iter() {

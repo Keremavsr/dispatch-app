@@ -325,6 +325,12 @@ impl Uia {
         }
         let n = unsafe { hit.CurrentName() }.map(|b| String::from_utf16_lossy(&b)).unwrap_or_default();
         let ct = unsafe { hit.CurrentControlType() }.map(|c| c.0).unwrap_or(0);
+        // Not a real cover: one of Bellyflop's own layers, or a nameless pane of the same app (Electron apps such as
+        // Discord-like chats answer the hit test with their page host before they build the full tree).
+        let pid = |el: &IUIAutomationElement| unsafe { el.CurrentProcessId() }.unwrap_or(0);
+        let (hp, tp) = (pid(&hit), pid(&target.elem));
+        if hp as u32 == std::process::id() { return Ok(None); }
+        if hp == tp && n.trim().is_empty() && kind(ct) == "pane" { return Ok(None); }
         Ok(Some(format!("{} \"{}\"", kind(ct), clean(&n, 60))))
     }
 

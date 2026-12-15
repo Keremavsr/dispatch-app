@@ -244,6 +244,11 @@ impl Agent {
             None => None,
         };
         let label = match &target { Some((_, _, n)) => format!("Typing into “{}”", short(n, 40)), None => format!("Typing “{}”", short(&t, 40)) };
+        let at = match (args["x"].as_f64(), args["y"].as_f64(), self.shot.as_ref()) {
+            (Some(x), Some(y), Some(s)) => Some(POINT { x: s.area.left + (x * (s.area.right - s.area.left) as f64 / s.w as f64).round() as i32,
+                                                        y: s.area.top + (y * (s.area.bottom - s.area.top) as f64 / s.h as f64).round() as i32 }),
+            _ => None,
+        };
         let out = self.act(&label, |_| {
             let mut step = Ok(());
             if let Some((r, pt, _)) = target {
@@ -254,8 +259,11 @@ impl Agent {
             if step.is_ok() && clear {
                 step = input::combo(&[0x11, 0x41]).and_then(|_| input::combo(&[0x2E]));
             }
-            if step.is_ok() { step = input::type_text(&t); }
-            if step.is_ok() && enter { sleep(Duration::from_millis(80)); step = input::combo(&[0x0D]); }
+            // no field given: like key, the text goes over the window in front (apps such as Blender type into the
+            // panel under the mouse)
+            let away = target.is_none() && input::ghost();
+            let write = || { input::type_text(&t)?; if enter { sleep(Duration::from_millis(80)); input::combo(&[0x0D])?; } Ok(()) };
+            if step.is_ok() { step = if away { input::visit_slow(at.unwrap_or_else(|| center(&win::rect(win::foreground()))), write) } else { write() }; }
             Ok(step)
         })?;
         if out.starts_with("STOPPED") || out.starts_with("BUSY") { return Ok(text(out)); }
@@ -285,9 +293,20 @@ impl Agent {
         let n = args["repeat"].as_u64().unwrap_or(1).clamp(1, 50);
         let pretty: Vec<String> = keys.split('+').map(|k| { let mut c = k.trim().chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect();
         let label = format!("Pressing {}{}", pretty.join("+"), if n > 1 { format!(" ×{n}") } else { String::new() });
+        // Some apps (Blender, many games and editors) send a shortcut to the panel under the mouse, not to the
+        // focused one. With Bellyflop's own pointer the real one may sit elsewhere, so it visits the spot for the
+        // keys: x,y from the last screenshot, or else the middle of the window in front.
+        let at = if let (Some(x), Some(y)) = (args["x"].as_f64(), args["y"].as_f64()) {
+            let s = self.shot.as_ref().ok_or("x and y are pixels of the last screenshot; take one first.")?;
+            Some(POINT { x: s.area.left + (x * (s.area.right - s.area.left) as f64 / s.w as f64).round() as i32,
+                         y: s.area.top + (y * (s.area.bottom - s.area.top) as f64 / s.h as f64).round() as i32 })
+        } else {
+            // the middle of the window in front (the real pointer may sit over another panel of the same window)
+            Some(center(&win::rect(win::foreground())))
+        };
         let out = self.act(&label, |_| {
-            for _ in 0..n { if let Err(s) = input::combo(&vks) { return Ok(Err(s)); } sleep(Duration::from_millis(60)); }
-            Ok(Ok(()))
+            let press = || { for _ in 0..n { input::combo(&vks)?; sleep(Duration::from_millis(60)); } Ok(()) };
+            Ok(match at { Some(p) if input::ghost() => input::visit_slow(p, press), Some(p) => input::glide(p.x, p.y).and_then(|_| press()), None => press() })
         })?;
         Ok(text(out))
     }
@@ -399,7 +418,7 @@ impl Agent {
         let s = settings::get();
         // Image models behind an API often shrink a big picture before they look, and then give x,y in the shrunk
         // picture, which land in the wrong place. A picture no wider than 768 is read as sent.
-        let max = if args["id"].is_u64() { 640 } else if s.vision && !s.pictures_to_agent { 768 } else { 1280 };
+        let max = if args["id"].is_u64() { 640 } else if s.vision && !s.pictures_to_agent && s.vision_small { 768 } else { 1280 };
         let (png, w, h) = win::capture(area, max)?;
         self.shot = Some(Shot { area, w, h });
         let b64 = base64::engine::general_purpose::STANDARD.encode(png);
@@ -465,10 +484,10 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "window": { "type": "string", "description": "Optional: bring this window to the front first (w2, or part of its title)" } } } },
         { "name": "click", "description": "Click an element by its number. Answers with what changed. x and y are only for spots in the last screenshot.",
           "inputSchema": { "type": "object", "properties": { "id": id, "button": { "type": "string", "enum": ["left", "right", "middle"] }, "double": { "type": "boolean" }, "x": { "type": "number" }, "y": { "type": "number" } } } },
-        { "name": "type", "description": "Type text. With id, clicks that field first. clear replaces what is in it; enter presses Enter after.",
-          "inputSchema": { "type": "object", "properties": { "text": { "type": "string" }, "id": id, "clear": { "type": "boolean" }, "enter": { "type": "boolean" } }, "required": ["text"] } },
-        { "name": "key", "description": "Press a key or shortcut: enter, esc, tab, ctrl+s, ctrl+shift+t, alt+f4, win+r, down, f5. repeat presses it several times.",
-          "inputSchema": { "type": "object", "properties": { "keys": { "type": "string" }, "repeat": { "type": "integer" } }, "required": ["keys"] } },
+        { "name": "type", "description": "Type text. With id, clicks that field first. clear replaces what is in it; enter presses Enter after. Without id the text goes to the window in front; in apps that type into the panel under the mouse (Blender), give x and y from the last screenshot.",
+          "inputSchema": { "type": "object", "properties": { "text": { "type": "string" }, "id": id, "x": { "type": "number" }, "y": { "type": "number" }, "clear": { "type": "boolean" }, "enter": { "type": "boolean" } }, "required": ["text"] } },
+        { "name": "key", "description": "Press a key or shortcut: enter, esc, tab, ctrl+s, ctrl+shift+t, alt+f4, win+r, down, f5. repeat presses it several times. In apps where a shortcut goes to the panel under the mouse (Blender, games, some editors), give x and y from the last screenshot to press it over that panel.",
+          "inputSchema": { "type": "object", "properties": { "keys": { "type": "string" }, "repeat": { "type": "integer" }, "x": { "type": "number" }, "y": { "type": "number" } }, "required": ["keys"] } },
         { "name": "scroll", "description": "Scroll inside an element (or the window in front).",
           "inputSchema": { "type": "object", "properties": { "id": id, "direction": { "type": "string", "enum": ["up", "down", "left", "right"] }, "amount": { "type": "integer", "description": "Wheel notches, default 5" } }, "required": ["direction"] } },
         { "name": "drag", "description": "Drag one element onto another.",
