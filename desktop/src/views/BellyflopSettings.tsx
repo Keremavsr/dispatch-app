@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Button } from "../components/common";
+import { ModelPicker } from "../components/ModelPicker";
+import { labels } from "../lib/data";
 import type { CustomTool } from "../lib/types";
-import bellyflopSvg from "../../public/tools/bellyflop.svg?raw";
 
-type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; helper: string };
-type Model = { model: string; name: string; group: string; local: boolean };
+type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; helper: string; helperProvider: string };
 type Test = { busy?: boolean; text?: string; error?: string; ms?: number; name?: string };
 const army = () => (window as any).army;
 // Tested on Evren (2026-12): reads pictures and gives accurate click spots in about 3 seconds.
@@ -16,15 +16,16 @@ const SUGGESTED = "qwen3.8-flash-next";
  */
 export function BellyflopSettings() {
   const [s, setS] = useState<Settings | null>(null);
-  const [models, setModels] = useState<Model[]>([]);
   const [test, setTest] = useState<Test | null>(null);
   const [error, setError] = useState("");
-  useEffect(() => { army().bellyflop?.get().then((r: { settings: Settings; models: Model[] }) => {
-    const p = r.settings.visionProvider || r.models.find(m => m.model === r.settings.vision)?.group || "";
-    setS({ ...r.settings, visionProvider: p }); setModels(r.models);
-  }).catch((e: Error) => setError(e.message)); }, []);
-  const provider = s?.visionProvider || "";
-  const save = (patch: Partial<Settings>) => { setError(""); army().bellyflop.set(patch).then(setS).catch((e: Error) => setError(e.message)); };
+  // The same provider and model lists as agent templates: Claude, Codex and every custom provider (one entry per model).
+  const [models, setModels] = useState<Record<string, string[]>>({});
+  const [locals, setLocals] = useState<{ id: string; name: string; model: string; group?: string }[]>([]);
+  useEffect(() => {
+    army().bellyflop?.get().then((r: { settings: Settings }) => setS(r.settings)).catch((e: Error) => setError(e.message));
+    army().templates.list().then((r: any) => { setModels(r.models || {}); setLocals(r.localProviders || []); }).catch(() => {});
+  }, []);
+  const save = (patch: Partial<Settings>) => { setError(""); army().bellyflop.set(patch).then(setS).catch((e: Error) => setError(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""))); };
   const runTest = async () => {
     if (!s?.vision) return;
     setTest({ busy: true });
@@ -32,8 +33,13 @@ export function BellyflopSettings() {
     catch (e) { setTest({ error: String((e as Error).message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "") }); }
   };
   if (!s) return <p className="page-lead">{error || "Loading…"}</p>;
-  const groups = Array.from(new Set(models.map(m => m.group)));
-  const mine = models.filter(m => m.group === provider);
+  const providers = [{ id: "claude", name: labels.claude }, { id: "codex", name: labels.codex }, ...locals.map(p => ({ id: p.id, name: p.name, group: p.group }))];
+  // Saved as 'claude' / 'codex' or the custom provider's name; the picker names a custom model local:<model>.
+  const toChoice = (provider: string, model: string) => provider === "claude" || provider === "codex" ? { provider, model } : { provider: "local:" + encodeURIComponent(model), model };
+  const fromChoice = (v: { provider: string; model: string }) => v.provider.startsWith("local:")
+    ? { provider: locals.find(l => l.id === v.provider)?.group || locals.find(l => l.id === v.provider)?.name || "", model: v.model }
+    : { provider: v.provider, model: v.model || (models[v.provider] || [""])[0] };
+  const suggested = locals.find(l => l.model === SUGGESTED);
   return (
     <div className="bf-settings">
       <p className="page-lead">Bellyflop lets an agent use this computer. It reads windows as a short text list, so the agent rarely needs a picture. Changes here reach agents at their next step, even mid-task.</p>
@@ -47,32 +53,27 @@ export function BellyflopSettings() {
           </select>
         </div>
         {s.driver === "helper" && <div className="setting-row">
-          <div><b>Helper model</b><p>Runs on Claude Code with only Bellyflop's tools. Haiku did a whole Notepad job for under a cent in our tests.</p></div>
-          <select aria-label="Helper model" value={s.helper} onChange={e => save({ helper: e.target.value })}>
-            <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
-            <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
-          </select>
+          <div><b>Helper</b><p>Any of your providers, with only Bellyflop's tools. Claude Haiku did a whole Notepad job for under a cent in our tests; slow providers make every step slow.</p></div>
+          <div className="bf-picker"><ModelPicker label="Helper model" value={toChoice(s.helperProvider, s.helper)} providers={providers} models={models} onChange={v => { const c = fromChoice(v); if (c.model) save({ helperProvider: c.provider, helper: c.model }); }} /></div>
         </div>}
       </section>
       <section className="settings-group">
         <h2 className="label">Pictures</h2>
-        <div className="setting-row bf-vision">
-          <div><b>Image model</b><p>When the list is not enough (a video, a game, an icon without a name), this model looks at the picture and the agent only gets its short text answer, so your main agent never pays for pictures. Choose one that reads pictures{models.some(m => m.model === SUGGESTED) ? <>; on Evren, <b>{SUGGESTED}</b> is quick and accurate</> : null}. If it cannot, Dispatch tells you while Bellyflop works.</p></div>
-          <div className="bf-model">
-            <label className="field">Provider<select aria-label="Image provider" value={provider} onChange={e => { setTest(null); const p = e.target.value; save({ visionProvider: p, vision: models.find(m => m.group === p)?.model || "" }); }}>
-              <option value="">None: the agent looks itself</option>
-              {groups.map(g => <option key={g} value={g}>{g}</option>)}
-            </select></label>
-            {provider && <label className="field">Model<select aria-label="Image model" value={s.vision} onChange={e => { setTest(null); save({ vision: e.target.value, visionProvider: provider }); }}>
-              {mine.map(m => <option key={m.model} value={m.model}>{m.model}{m.model === SUGGESTED ? " (suggested)" : ""}</option>)}
-            </select></label>}
-          </div>
+        <div className="setting-row">
+          <div><b>Image model</b><p>When the list is not enough (a video, a game, an icon without a name), this model looks at the picture and the agent only gets its short text answer, so your main agent never pays for pictures. Choose one that reads pictures{suggested ? <>; on {suggested.group || suggested.name}, <b>{SUGGESTED}</b> is quick and accurate</> : null}. If it cannot, Dispatch tells you while Bellyflop works.</p></div>
+          <select aria-label="Image model on" value={s.vision ? "on" : ""} onChange={e => { setTest(null); save(e.target.value ? (suggested ? { visionProvider: suggested.group || suggested.name, vision: suggested.model } : { visionProvider: "claude", vision: "claude-haiku-5-5" }) : { vision: "", visionProvider: "" }); }}>
+            <option value="">None: the agent looks itself</option>
+            <option value="on">An image model</option>
+          </select>
         </div>
+        {s.vision && <div className="setting-row">
+          <div><b>Which model</b><p>Claude and Codex look through their apps on your sign-in; custom providers use the key you saved under Providers.</p></div>
+          <div className="bf-picker"><ModelPicker label="Image model" value={toChoice(s.visionProvider, s.vision)} providers={providers} models={models} onChange={v => { const c = fromChoice(v); if (c.model) { setTest(null); save({ visionProvider: c.provider, vision: c.model }); } }} /></div>
+        </div>}
         {s.vision && <div className="setting-row">
           <div><b>Try the image model</b><p>{test?.busy ? "Sending a picture of this window…" : test?.error ? test.error : test?.text ? `${test.name || s.vision}, ${((test.ms || 0) / 1000).toFixed(1)} s: “${test.text}”` : "Sends a picture of this window and asks what it shows."}</p></div>
           <Button className="secondary" disabled={!!test?.busy} onClick={runTest}>{test?.busy ? "Testing…" : "Test"}</Button>
         </div>}
-        {models.length === 0 && <div className="setting-row"><div><b>No custom AI providers yet</b><p>Add one under Providers (Evren, OpenRouter, a local server). Until then the agent looks at pictures itself.</p></div></div>}
         <div className="setting-row">
           <div><b>Pictures</b><p>Who sees a picture when the agent asks for one.</p></div>
           <select aria-label="Pictures" value={s.vision ? s.pictures : "agent"} disabled={!s.vision} onChange={e => save({ pictures: e.target.value as Settings["pictures"] })}>
@@ -113,8 +114,8 @@ export function BellyflopSettings() {
   );
 }
 
-/** Bellyflop's rail icon: its mark in the accent color (the plain svg has no fill, so it would draw black). */
-export const BELLYFLOP_RAIL_ICON = "data:image/svg+xml;utf8," + encodeURIComponent(bellyflopSvg.replace("<svg ", '<svg fill="#FF5A1F" '));
+/** Bellyflop's rail icon: the diver belly-flopping into water (same as the bellyflop repo). */
+export const BELLYFLOP_RAIL_ICON = "./tools/bellyflop.png";
 const WINDOWS = typeof navigator !== "undefined" && /Win/i.test(navigator.platform);
 
 /** On Windows builds that carry bellyflop.exe, Bellyflop sits on the left rail with the tool pages (it can be dragged into folders like them). */

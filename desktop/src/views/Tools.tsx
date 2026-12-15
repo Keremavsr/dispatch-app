@@ -182,7 +182,7 @@ export function Tools({ openMemory, openBellyflop }: { openMemory?: () => void; 
           <div className="prov-actions">{openMemory && <Button className="secondary" onClick={openMemory}>Open</Button>}</div>
         </div>
         {!MAC && <div className="prov-row">
-          <Mark id="bellyflop" />
+          <img className="prov-icon" src="./tools/bellyflop.png" alt="" />
           <div className="prov-main">
             <div className="prov-title"><b>Bellyflop</b><StatusDot tone={mcp?.bellyflop ? "working" : "idle"} label={mcp === null ? "Checking…" : mcp.bellyflop ? "Built in" : "Not in this build"} /></div>
             <small>Lets an agent use this computer: open apps, click, type and read any window. It reads the screen as a short list instead of screenshots, so even cheap models can do it.</small>

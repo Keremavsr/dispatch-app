@@ -51,5 +51,7 @@
 
 /* Bellyflop settings: plain settings rows, not the card grid */
 .tools-page .prov-list.bf-list { display: block; }
-.bf-model { display: flex; gap: 10px; align-items: end; flex-shrink: 0; }
-.bf-model select { min-width: 190px; }
+.bf-picker { flex-shrink: 0; min-width: 300px; }
+/* The model pickers open as a fixed layer; a group's entrance animation leaves a transform that would pin that layer
+   inside the group (shifted, and behind the next group), so the groups here do not animate. */
+.bf-settings .settings-group { animation: none !important; transform: none; }

@@ -27,15 +27,34 @@ test('bellyflop settings save live and list custom providers as image models', a
     await expect(railButton).toHaveAttribute('aria-current', 'page');
     await page.getByLabel('Who does the steps').selectOption('helper');
     await expect.poll(() => saved().driver).toBe('helper');
-    await page.getByLabel('Helper model').selectOption('claude-sonnet-5-5');
-    await expect.poll(() => saved().helper).toBe('claude-sonnet-5-5');
-    await page.getByLabel('Image provider').selectOption('Evren');
-    await expect.poll(() => saved().visionProvider).toBe('Evren');
-    await expect(page.getByLabel('Image model').locator('option')).toHaveText(['qwen3.8-flash-next (suggested)', 'glm-5.3']);
-    await page.getByLabel('Image model').selectOption('glm-5.3');
-    await expect.poll(() => saved().vision).toBe('glm-5.3');
-    await page.getByLabel('Image model').selectOption('qwen3.8-flash-next');
+    // the helper picker lists Claude, Codex and the custom providers, with their icons
+    await page.getByRole('button', { name: /^Helper model:/ }).click();
+    const helperPick = page.getByRole('dialog', { name: 'Choose helper model' });
+    await expect(helperPick.getByRole('option', { name: /Codex/ })).toBeVisible();
+    await expect(helperPick.getByRole('option', { name: /Evren/ })).toBeVisible();
+    await helperPick.getByRole('option', { name: /Evren/ }).click();
+    await helperPick.getByRole('option', { name: /glm-5\.3/ }).click();
+    await expect.poll(() => saved().helperProvider).toBe('Evren');
+    await expect.poll(() => saved().helper).toBe('glm-5.3');
+    await page.keyboard.press('Escape');
+    // an image model: the suggested Evren model first, then any provider
+    await page.getByLabel('Image model on').selectOption('on');
     await expect.poll(() => saved().vision).toBe('qwen3.8-flash-next');
+    await expect.poll(() => saved().visionProvider).toBe('Evren');
+    await page.getByRole('button', { name: /^Image model:/ }).click();
+    const imagePick = page.getByRole('dialog', { name: 'Choose image model' });
+    await imagePick.getByRole('option', { name: /Claude/ }).first().click();
+    await imagePick.getByRole('option', { name: /haiku/i }).first().click();
+    await expect.poll(() => saved().visionProvider).toBe('claude');
+    await page.getByLabel('Who does the steps').scrollIntoViewIfNeeded();
+    await page.getByRole('button', { name: /^Helper model:/ }).click();
+    await page.waitForTimeout(500);
+    // the open list is on top of the Pictures group below it, not behind it
+    const box = await page.getByRole('dialog', { name: 'Choose helper model' }).boundingBox();
+    const onTop = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.mp-pop'), { x: box!.x + box!.width / 2, y: box!.y + box!.height - 12 });
+    expect(onTop).toBe(true);
+    await page.screenshot({ path: (process.env.BELLYFLOP_SHOT || 'e2e/screens/bellyflop-settings.png').replace(/\.png$/, '-picker.png') });
+    await page.keyboard.press('Escape');
     await page.getByLabel('Pointer speed').selectOption('slow');
     await expect.poll(() => saved().speed).toBe('slow');
     await expect(page.getByRole('button', { name: 'Test' })).toBeVisible();

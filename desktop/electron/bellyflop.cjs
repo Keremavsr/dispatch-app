@@ -16,16 +16,20 @@ const bridgeFile = () => path.join(path.dirname(file()), 'bellyflop-bridge.json'
 // vision is a model id, visionProvider the provider name it belongs to (two providers can offer the same model).
 // driver: who does the steps. 'self' = the agent that called Bellyflop; 'helper' = it hands the whole job to a
 // helper agent on a cheaper model (helper), which does the steps and reports back in one line.
-const DEFAULTS = Object.freeze({ pointer: 'own', speed: 'normal', typing: 'normal', vision: '', visionProvider: '', pictures: 'vision', driver: 'self', helper: 'claude-haiku-5-5' });
-const CHOICES = { pointer: ['own', 'real'], speed: ['slow', 'normal', 'fast'], typing: ['careful', 'normal', 'fast'], pictures: ['vision', 'agent'], driver: ['self', 'helper'], helper: ['claude-haiku-5-5', 'claude-sonnet-5-5'] };
+// visionProvider and helperProvider: 'claude' or 'codex' (their CLIs, on the user's own sign-in) or a custom provider's
+// name (Evren, ...), whose models are called with the key Dispatch keeps.
+const CLI = ['claude', 'codex'];
+const DEFAULTS = Object.freeze({ pointer: 'own', speed: 'normal', typing: 'normal', vision: '', visionProvider: '', pictures: 'vision', driver: 'self', helper: 'claude-haiku-5-5', helperProvider: 'claude' });
+const CHOICES = { pointer: ['own', 'real'], speed: ['slow', 'normal', 'fast'], typing: ['careful', 'normal', 'fast'], pictures: ['vision', 'agent'], driver: ['self', 'helper'] };
+const TEXT = ['vision', 'visionProvider', 'helper', 'helperProvider'];
 
 function get() {
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(file(), 'utf8')) || {}; } catch {}
   const out = { ...DEFAULTS };
   for (const [k, allowed] of Object.entries(CHOICES)) if (allowed.includes(saved[k])) out[k] = saved[k];
-  if (typeof saved.vision === 'string' && saved.vision.length <= 200) out.vision = saved.vision;
-  if (typeof saved.visionProvider === 'string' && saved.visionProvider.length <= 200) out.visionProvider = saved.visionProvider;
+  for (const k of TEXT) if (typeof saved[k] === 'string' && saved[k].length <= 200) out[k] = saved[k];
+  if (!out.helper) out.helper = DEFAULTS.helper;
   return out;
 }
 
@@ -35,9 +39,16 @@ function set(patch = {}) {
   if ('vision' in patch || 'visionProvider' in patch) {
     const model = String(('vision' in patch ? patch.vision : next.vision) || '');
     const provider = String(('visionProvider' in patch ? patch.visionProvider : next.visionProvider) || '');
-    if (model && !entry(model, provider)) throw new Error('That model is not one of your custom AI providers.');
+    if (model && !CLI.includes(provider) && !entry(model, provider)) throw new Error('That model is not one of your custom AI providers.');
     next.vision = model;
     next.visionProvider = model ? provider : String(patch.visionProvider ?? '');
+  }
+  if ('helper' in patch || 'helperProvider' in patch) {
+    const model = String(('helper' in patch ? patch.helper : next.helper) || '').slice(0, 200);
+    const provider = String(('helperProvider' in patch ? patch.helperProvider : next.helperProvider) || 'claude').slice(0, 200);
+    if (!model) throw new Error('Choose a model for the helper agent.');
+    if (!CLI.includes(provider) && !entry(model, provider)) throw new Error('That model is not one of your custom AI providers.');
+    next.helper = model; next.helperProvider = provider;
   }
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   // write then rename, so bellyflop.exe never reads half a file
@@ -60,6 +71,7 @@ function entry(model, provider) {
 /** Asks the chosen image model about a PNG (base64). Resolves to the model's text answer. */
 async function see({ image, question, width, height }, model = get().vision, provider = model === get().vision ? get().visionProvider : '') {
   if (!model) throw new Error('No image model is chosen in Bellyflop settings.');
+  if (CLI.includes(provider)) return seeCli({ image, question, width, height }, provider, model);
   const cfg = entry(model, provider);
   if (!cfg) throw new Error(`The image model "${model}" is no longer one of your custom AI providers.`);
   const key = localAI.apiKey(model);
@@ -126,33 +138,92 @@ function pilotPrompt() {
   try { return fs.readFileSync(path.join(__dirname, 'builtin-agents', 'pilot.md'), 'utf8').replace(/^---[\s\S]*?---\s*/, '').trim(); }
   catch { return 'You operate the user\'s Windows computer with the Bellyflop tools. Start with look, act by element number, and reply in one or two short lines with what you did and the result.'; }
 }
-function runTask(job) {
-  const task = String(job || '').trim();
-  if (!task) return Promise.reject(new Error('Describe the job in task.'));
-  if (helperBusy) return Promise.reject(new Error('The helper agent is busy with another job. Try again when it is done.'));
-  helperBusy = true;
+/** Runs a CLI to the end. prompt goes in on stdin when given (a long prompt through codex.cmd's cmd.exe breaks). */
+function runCli(cmd, args, { prompt, env, timeoutMs = 15 * 60 * 1000 } = {}) {
   const dir = path.dirname(file());
   fs.mkdirSync(dir, { recursive: true });
-  const mcpFile = path.join(dir, 'bellyflop-helper-mcp.json');
-  fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { bellyflop: { command: runner.exe, args: ['mcp'], env: { BELLYFLOP_INNER: '1', DISPATCH_BELLYFLOP_SETTINGS: file() } } } }, null, 2));
-  const model = get().helper;
-  const bin = runner.resolve('claude');
-  const args = [...bin.args, '-p', task, '--model', model, '--output-format', 'json', '--mcp-config', mcpFile, '--strict-mcp-config', '--tools', '', '--allowedTools', 'mcp__bellyflop', '--append-system-prompt', pilotPrompt()];
+  const bin = runner.resolve(cmd);
   return new Promise((resolve, reject) => {
     let out = '', err = '';
-    const child = spawn(bin.file, args, { cwd: dir, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    const timer = setTimeout(() => { try { child.kill(); } catch {} }, 15 * 60 * 1000);
-    child.stdout.on('data', d => { out += d; });
+    const child = spawn(bin.file, [...bin.args, ...args], { cwd: dir, env: { ...process.env, ...(env || {}) }, stdio: [prompt ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    const timer = setTimeout(() => { try { child.kill(); } catch {} }, timeoutMs);
+    if (prompt) { child.stdin.on('error', () => {}); child.stdin.end(prompt); }
+    child.stdout.on('data', d => { out += d; if (out.length > 4e6) out = out.slice(-2e6); });
     child.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-10000); });
-    child.on('error', e => { clearTimeout(timer); helperBusy = false; reject(new Error(`The helper agent could not start (Claude Code is needed): ${e.message}`)); });
-    child.on('close', code => {
-      clearTimeout(timer); helperBusy = false;
-      let r = null; try { r = JSON.parse(out.trim().split('\n').pop()); } catch {}
-      if (!r) return reject(new Error(`The helper agent stopped without a report (exit ${code}). ${err.trim().slice(-300)}`));
-      if (r.is_error) return reject(new Error(`The helper agent failed: ${String(r.result || r.subtype || 'unknown error').slice(0, 400)}`));
-      resolve({ text: String(r.result || '').trim() || 'Done.', model, cost: typeof r.total_cost_usd === 'number' ? r.total_cost_usd : undefined });
-    });
+    child.on('error', e => { clearTimeout(timer); reject(new Error(`${cmd} could not start: ${e.message}`)); });
+    child.on('close', code => { clearTimeout(timer); resolve({ out, err, code }); });
   });
+}
+const lastJson = out => { try { return JSON.parse(out.trim().split('\n').pop()); } catch { return null; } };
+function tempFile(name) {
+  const dir = path.join(path.dirname(file()), 'bellyflop-tmp');
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${name}`);
+}
+
+/** Claude or Codex looks at the picture through its CLI, on the user's own sign-in. */
+async function seeCli({ image, question, width, height }, provider, model) {
+  const png = tempFile('screen.png');
+  fs.writeFileSync(png, Buffer.from(String(image || ''), 'base64'));
+  const prompt = `The picture is ${width || '?'}x${height || '?'} pixels.\n\n${String(question || 'Describe what is on screen.').slice(0, 4000)}`;
+  try {
+    if (provider === 'claude') {
+      const r = await runCli('claude', ['-p', '--model', model, '--output-format', 'json', '--tools', 'Read', '--allowedTools', 'Read', '--add-dir', path.dirname(png), '--append-system-prompt', SYSTEM], { prompt: `Read the picture at ${png}, then answer.\n\n${prompt}`, timeoutMs: 120000 });
+      const j = lastJson(r.out);
+      if (!j || j.is_error) throw new Error(`Claude (${model}) could not answer: ${String(j?.result || r.err || 'no answer').trim().slice(0, 300)}`);
+      return { text: String(j.result || '').trim(), name: 'Claude', model };
+    }
+    const last = tempFile('answer.txt');
+    const r = await runCli('codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '-m', model, '-i', png, '-o', last, '-'], { prompt: `${SYSTEM}\n\n${prompt}`, timeoutMs: 120000 });
+    const text = fs.existsSync(last) ? fs.readFileSync(last, 'utf8').trim() : '';
+    try { fs.unlinkSync(last); } catch {}
+    if (!text) throw new Error(`Codex (${model}) could not answer: ${r.err.trim().slice(-300) || 'no answer'}`);
+    return { text, name: 'Codex', model };
+  } finally { try { fs.unlinkSync(png); } catch {} }
+}
+
+/** Hands a whole job to the helper agent: the chosen provider's CLI with only an inner Bellyflop's tools. */
+async function runTask(job) {
+  const task = String(job || '').trim();
+  if (!task) throw new Error('Describe the job in task.');
+  if (helperBusy) throw new Error('The helper agent is busy with another job. Try again when it is done.');
+  helperBusy = true;
+  try {
+    const { helper: model, helperProvider: provider } = get();
+    const inner = { command: runner.exe, args: ['mcp'], env: { BELLYFLOP_INNER: '1', DISPATCH_BELLYFLOP_SETTINGS: file() } };
+    const brief = `${pilotPrompt()}\n\nThe job:\n${task}`;
+    if (provider === 'claude') {
+      const mcpFile = path.join(path.dirname(file()), 'bellyflop-helper-mcp.json');
+      fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { bellyflop: inner } }, null, 2));
+      const r = await runCli('claude', ['-p', '--model', model, '--output-format', 'json', '--mcp-config', mcpFile, '--strict-mcp-config', '--tools', '', '--allowedTools', 'mcp__bellyflop', '--append-system-prompt', pilotPrompt()], { prompt: task });
+      const j = lastJson(r.out);
+      if (!j) throw new Error(`The helper agent stopped without a report (exit ${r.code}). ${r.err.trim().slice(-300)}`);
+      if (j.is_error) throw new Error(`The helper agent failed: ${String(j.result || j.subtype || 'unknown error').slice(0, 400)}`);
+      return { text: String(j.result || '').trim() || 'Done.', model, cost: typeof j.total_cost_usd === 'number' ? j.total_cost_usd : undefined };
+    }
+    // Codex, and custom providers: those on the Responses API run on Codex too, the others on OpenCode.
+    const cfg = provider === 'codex' ? null : entry(model, provider);
+    if (provider !== 'codex' && !cfg) throw new Error(`The helper model "${model}" is no longer one of your custom AI providers.`);
+    if (provider === 'codex' || localAI.viaCodex?.(cfg)) {
+      const q = JSON.stringify;
+      const mcp = `mcp_servers.bellyflop={command=${q(inner.command)},args=["mcp"],env={BELLYFLOP_INNER="1",DISPATCH_BELLYFLOP_SETTINGS=${q(file())}},default_tools_approval_mode="approve"}`;
+      const last = tempFile('report.txt');
+      const extra = cfg ? localAI.codexArgs(cfg) : ['-m', model];
+      const env = cfg ? { [localAI.PROVIDER_ENV]: localAI.apiKey(cfg.model) || 'none' } : {};
+      const r = await runCli('codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '-c', 'approval_policy="never"', '-c', mcp, ...extra, '-o', last, '-'], { prompt: brief, env });
+      const text = fs.existsSync(last) ? fs.readFileSync(last, 'utf8').trim() : '';
+      try { fs.unlinkSync(last); } catch {}
+      if (!text) throw new Error(`The helper agent stopped without a report (exit ${r.code}). ${r.err.trim().slice(-300)}`);
+      return { text, model };
+    }
+    const config = JSON.parse(localAI.envConfig(cfg));
+    config.tools = { bash: false, edit: false, write: false, patch: false, webfetch: false, read: false, grep: false, glob: false, list: false };
+    config.mcp = { bellyflop: { type: 'local', command: [inner.command, ...inner.args], environment: inner.env, enabled: true } };
+    const r = await runCli('opencode', ['run', '--format', 'json', '-m', `dispatch-local/${cfg.model}`, brief.replace(/\s*\n\s*/g, ' ')], { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) } });
+    const text = r.out.split('\n').map(l => { try { const e = JSON.parse(l); return e.type === 'text' ? (e.part?.text || '') : ''; } catch { return ''; } }).filter(Boolean).pop() || '';
+    if (!text) throw new Error(`The helper agent stopped without a report (exit ${r.code}). ${r.err.trim().slice(-300)}`);
+    return { text: text.trim(), model };
+  } finally { helperBusy = false; }
 }
 
 // The bridge: 127.0.0.1 only, behind a random path, started on first use.
