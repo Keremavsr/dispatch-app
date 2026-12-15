@@ -20,3 +20,6 @@ desktop/release*/
 node_modules/
 /skills/
 *.png.tmp
+
+# separate repo (screen element detector)
+/goggles/

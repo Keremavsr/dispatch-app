@@ -54,6 +54,18 @@ pub struct Uia {
     cache: IUIAutomationCacheRequest,
     ids: HashMap<Vec<i32>, u32>,
     next: u32,
+    /// Browser mode: list only the page (the document), not tabs, bookmarks and toolbar buttons.
+    pub browser: bool,
+    in_doc: bool,
+    /// walking the browser's main window (not a small bubble such as a translate prompt)
+    main: bool,
+    hidden: usize,
+    below: Vec<String>,
+    below_n: usize,
+    /// host of the page in front, so links on the same site show only their path
+    page_host: String,
+    ad_seen: bool,
+    ads: usize,
 }
 
 const VT_I4: u16 = 3;
@@ -125,6 +137,38 @@ fn container(ct: i32) -> bool {
 const LIST_CAP: usize = 40;
 const LINE_CAP: usize = 450;
 
+/// "https://www.site.com/a/b?x=1" -> "site.com"
+fn host_of(u: &str) -> &str {
+    let rest = u.split("://").nth(1).unwrap_or("");
+    let h = rest.split(['/', '?', '#']).next().unwrap_or("");
+    h.strip_prefix("www.").unwrap_or(h)
+}
+
+/// A link's address, short: the path on the page's own site, the site and path elsewhere, nothing for ad servers.
+fn short_url(u: &str, page: &str) -> String {
+    let h = host_of(u);
+    if ad_host(h) { return String::new(); }
+    let rest = u.split("://").nth(1).unwrap_or("");
+    let path = rest.find('/').map(|i| &rest[i..]).unwrap_or("/");
+    let path = path.split('#').next().unwrap_or(path);
+    // long tracking queries say nothing to the agent; short ones (search?q=…) are kept
+    let path = match path.split_once('?') { Some((p, q)) if q.len() > 40 => p, _ => path };
+    if !page.is_empty() && (h == page || h.ends_with(&format!(".{page}"))) { path.to_string() } else { format!("{h}{}", if path == "/" { "" } else { path }) }
+}
+
+fn ad_host(h: &str) -> bool {
+    const ADS: [&str; 22] = ["doubleclick.net", "googlesyndication.com", "googleadservices.com", "adnxs.com", "criteo.com", "criteo.net", "taboola.com",
+        "outbrain.com", "amazon-adsystem.com", "adform.net", "smartadserver.com", "teads.tv", "rubiconproject.com", "pubmatic.com", "openx.net",
+        "adsrvr.org", "moatads.com", "2mdn.net", "yieldlove.com", "geoedge.be", "media.net", "adservice.google.com"];
+    ADS.iter().any(|a| h == *a || h.ends_with(&format!(".{a}")))
+}
+
+fn ad_word(name: &str) -> bool {
+    let n = name.trim().to_lowercase();
+    matches!(n.as_str(), "advertisement" | "advertisements" | "ad" | "ads" | "sponsored" | "reklam" | "reklamlar" | "sponsorlu" | "anzeige" | "werbung"
+        | "publicité" | "publicite" | "publicidad" | "pubblicità" | "publicidade" | "advertentie" | "reklama" | "реклама" | "广告" | "広告" | "광고" | "إعلان")
+}
+
 fn clean(s: &str, max: usize) -> String {
     let s: String = s.chars().filter(|c| !matches!(*c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')).collect();
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -149,7 +193,7 @@ impl Uia {
             }
             cache.SetTreeScope(TreeScope_Subtree).map_err(e)?;
             cache.SetTreeFilter(&auto.ControlViewCondition().map_err(e)?).map_err(e)?;
-            Ok(Uia { auto, cache, ids: HashMap::new(), next: 1 })
+            Ok(Uia { auto, cache, ids: HashMap::new(), next: 1, browser: false, in_doc: false, main: false, hidden: 0, below: vec![], below_n: 0, page_host: String::new(), ad_seen: false, ads: 0 })
         }
     }
 
@@ -164,17 +208,32 @@ impl Uia {
     /// Reads the given top-level windows (the first is the main one) into a snapshot.
     pub fn snapshot(&mut self, roots: &[HWND], header: String) -> Res<Snapshot> {
         let mut snap = Snapshot { hwnd: roots.first().map(|h| h.0 as isize).unwrap_or(0), header, nodes: vec![], notes: vec![] };
+        self.in_doc = false; self.hidden = 0; self.below.clear(); self.below_n = 0; self.page_host.clear(); self.ad_seen = false; self.ads = 0;
         for (i, h) in roots.iter().enumerate() {
             let root = match unsafe { self.auto.ElementFromHandleBuildCache(*h, &self.cache) } {
                 Ok(r) => r,
                 Err(err) => { if i == 0 { return Err(format!("could not read the window: {err}")); } continue; }
             };
             if i > 0 { snap.notes.push(String::new()); }
+            let big = |h: HWND| { let r = crate::win::rect(h); (r.right - r.left) as i64 * (r.bottom - r.top) as i64 };
+            let largest = roots.iter().map(|h| big(*h)).max().unwrap_or(0);
+            self.main = big(*h) * 2 >= largest;
             let mut seen = 0usize;
             self.walk(&root, 0, "", &mut snap, &mut seen, i > 0);
         }
         if snap.nodes.len() >= LINE_CAP {
             snap.notes.push(format!("(list cut at {LINE_CAP} lines; focus a smaller area or scroll)"));
+        }
+        if self.browser {
+            if self.below_n > 0 {
+                snap.notes.push(format!("(off screen on this page: {} more things to click or fill, e.g. {}. Scroll to reach them.)", self.below_n, self.below.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")));
+            }
+            if self.ads > 0 {
+                snap.notes.push(format!("({} ads hidden)", self.ads));
+            }
+            if self.hidden > 0 {
+                snap.notes.push(format!("(browser: only the page and the address bar are listed; {} tab, bookmark and toolbar buttons are hidden. look with all: true lists them.)", self.hidden));
+            }
         }
         Ok(snap)
     }
@@ -187,6 +246,27 @@ impl Uia {
         let rect = unsafe { el.CachedBoundingRectangle() }.unwrap_or_default();
         let off = unsafe { el.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
         let visible = !off && rect.right > rect.left && rect.bottom > rect.top;
+        let was_in_doc = self.in_doc;
+        let nested_doc = self.browser && ct == 50030 && was_in_doc;
+        let doc_start = snap.nodes.len();
+        let ad_before = self.ad_seen;
+        if nested_doc { self.ad_seen = false; }
+        if self.browser && ct == 50030 && !was_in_doc && self.page_host.is_empty() {
+            if let Var::S(u) = cached(el, UIA_ValueValuePropertyId) { self.page_host = host_of(&u).to_string(); }
+        }
+        if self.browser && ct == 50030 { self.in_doc = true; }
+        // an advert: a link to an ad server, or a frame or link named "Advertisement" in any common language
+        let is_ad = self.browser && was_in_doc && (ad_word(&name) || (ct == 50005 && matches!(cached(el, UIA_ValueValuePropertyId), Var::S(ref u) if ad_host(host_of(u)))));
+        if is_ad { self.ad_seen = true; }
+        let visible = visible && !is_ad;
+        if self.browser && self.in_doc && off && interactive(ct) && ct != 50030 && !name.is_empty() {
+            self.below_n += 1;
+            if self.below.len() < 6 && !self.below.contains(&name) { self.below.push(clean(&name, 40)); }
+        }
+        // outside the page a browser is tabs, bookmarks and toolbar buttons: keep only the address bar
+        let skip = self.browser && self.main && !self.in_doc && visible && interactive(ct) && ct != 50004;
+        if skip { self.hidden += 1; }
+        let visible = visible && !skip;
 
         let mut printed = false;
         let mut my_name = parent_name.to_string();
@@ -230,6 +310,18 @@ impl Uia {
             }
             self.walk(&k, depth + usize::from(printed), &my_name, snap, seen, popup);
         }
+        self.in_doc = was_in_doc;
+        if nested_doc {
+            // a frame inside the page: drop it when it is an advert or has nothing to click
+            let useful = snap.nodes[doc_start..].iter().any(|n| !matches!(n.line.split(' ').next().unwrap_or(""), "document" | "text" | "image" | "group" | "pane"));
+            if self.ad_seen || !useful {
+                if self.ad_seen { self.ads += 1; }
+                snap.nodes.truncate(doc_start);
+                self.ad_seen = ad_before;
+                return;
+            }
+            self.ad_seen = ad_before;
+        }
         if !cells.is_empty() {
             if let Some(last) = snap.nodes.get_mut(my_idx) {
                 last.line.push_str(" | ");
@@ -255,7 +347,10 @@ impl Uia {
             !name.is_empty() && !parent_name.contains(name)
         } else if container(ct) {
             !name.is_empty() || top
-        } else if ct == 50012 || ct == 50006 {
+        } else if ct == 50006 {
+            // a picture inside a link or button that already says the same thing
+            !name.is_empty() && !parent_name.contains(name)
+        } else if ct == 50012 {
             !name.is_empty() && name != parent_name
         } else if ct == 50025 || ct == 50034 {
             !name.is_empty() && (focusable || name != parent_name)
@@ -276,7 +371,11 @@ impl Uia {
             }
         }
         if !value.is_empty() && value != name {
-            if password { s.push_str(" =\"•••\""); } else { let _ = write!(s, " =\"{}\"", clean(&value, 120)); }
+            if password { s.push_str(" =\"•••\""); }
+            else if value.starts_with("http://") || value.starts_with("https://") {
+                let u = short_url(&value, &self.page_host);
+                if !u.is_empty() { let _ = write!(s, " =\"{}\"", clean(&u, 70)); }
+            } else { let _ = write!(s, " =\"{}\"", clean(&value, 120)); }
         }
         match cached(el, UIA_ToggleToggleStatePropertyId) {
             Var::I(0) => s.push_str(" unchecked"),
@@ -331,6 +430,8 @@ impl Uia {
         let (hp, tp) = (pid(&hit), pid(&target.elem));
         if hp as u32 == std::process::id() { return Ok(None); }
         if hp == tp && n.trim().is_empty() && kind(ct) == "pane" { return Ok(None); }
+        // A web page answers the hit test with its own document while it lays out (sticky menus, lazy pictures).
+        if hp == tp && ct == 50030 { return Ok(None); }
         Ok(Some(format!("{} \"{}\"", kind(ct), clean(&n, 60))))
     }
 

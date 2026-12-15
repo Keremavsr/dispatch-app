@@ -40,6 +40,8 @@ struct Agent {
     last: Option<Snapshot>,
     wins: Vec<HWND>,
     shot: Option<Shot>,
+    /// look with all: true lists a browser's tabs and toolbars too
+    all: bool,
 }
 
 fn label_of(line: &str) -> String {
@@ -64,10 +66,20 @@ fn matching_window(app: &str) -> Option<HWND> {
     })
 }
 
+/// Below this many elements a window draws its own interface and the list cannot show what happens in it.
+const BLIND: usize = 15;
+const BLIND_NOTE: &str = "(this window shows Windows almost none of its contents, so the list cannot tell whether that step worked: check with see before the next step)";
+const BLIND_FIRST: &str = "Note: this app draws its own interface; the list above is nearly empty. Use see to find things (it gives x,y), click/type/key with those x,y, and check every step with see.";
+
+/// Browsers whose page Windows lists in full: Bellyflop shows only the page there.
+fn is_browser(exe: &str) -> bool {
+    matches!(exe.to_ascii_lowercase().as_str(), "chrome.exe" | "msedge.exe" | "brave.exe" | "vivaldi.exe" | "opera.exe" | "firefox.exe" | "arc.exe")
+}
+
 fn center(r: &RECT) -> POINT { POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } }
 
 impl Agent {
-    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None }) }
+    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None, all: false }) }
 
     /// Reads the screen. With a baseline of the same window, answers with the changes.
     fn observe(&mut self, full: bool, settle: bool) -> Res<String> {
@@ -77,8 +89,20 @@ impl Agent {
         loop {
             let fg = win::foreground();
             let roots = win::roots();
+            self.uia.browser = !self.all && is_browser(&win::exe(fg));
             if roots.is_empty() { self.last = None; return Ok("No window is in front (desktop).".into()); }
             let mut snap = self.uia.snapshot(&roots, win::header(fg))?;
+            if settle && self.uia.browser {
+                // a page keeps changing while it loads: wait until two reads agree (at most ~3 s)
+                let t0 = Instant::now();
+                while t0.elapsed() < Duration::from_millis(2500) {
+                    sleep(Duration::from_millis(300));
+                    let again = self.uia.snapshot(&win::roots(), win::header(win::foreground()))?;
+                    let same = again.nodes.len() == snap.nodes.len() && again.header == snap.header;
+                    snap = again;
+                    if same { break; }
+                }
+            }
             if snap.nodes.len() < 8 && !waited {
                 // Chromium and Electron switch accessibility on after the first read
                 waited = true;
@@ -96,13 +120,18 @@ impl Agent {
                         sleep(Duration::from_millis(700));
                         continue;
                     }
+                    // A window that shows Windows almost nothing (Blender, games, canvases) cannot report changes in a
+                    // list: saying 'no visible change' there made agents think their typing failed.
+                    Some(d) if d.starts_with("(no visible change)") && snap.nodes.len() < BLIND => format!("{}\n{}", snap.header, BLIND_NOTE),
                     Some(d) => format!("{}\n{}", snap.header, d),
                     None => format!("Most of the window changed. Current list:\n{}", snap.render()),
                 }
             } else if !full && self.last.is_some() {
                 format!("A different window is in front now:\n{}", snap.render())
             } else {
-                snap.render()
+                let mut t = snap.render();
+                if snap.nodes.len() < BLIND { t.push_str("\n"); t.push_str(BLIND_FIRST); }
+                t
             };
             self.last = Some(snap);
             return Ok(text);
@@ -441,7 +470,10 @@ impl Agent {
         match name {
             "look" => {
                 if let Some(wn) = args["window"].as_str() { return self.focus(&json!({ "window": wn })); }
-                Ok(text(self.observe(true, false)?))
+                self.all = args["all"].as_bool().unwrap_or(false);
+                let r = self.observe(true, false);
+                self.all = false;
+                Ok(text(r?))
             }
             "click" => self.click(args),
             "type" => self.type_(args),
@@ -480,8 +512,8 @@ fn text(s: String) -> Value { json!({ "content": [{ "type": "text", "text": s }]
 fn tools() -> Value {
     let id = json!({ "type": "integer", "description": "Element number from the list" });
     json!([
-        { "name": "look", "description": "Read the window in front as a numbered list of elements. Call this first, and whenever you are unsure what is on screen.",
-          "inputSchema": { "type": "object", "properties": { "window": { "type": "string", "description": "Optional: bring this window to the front first (w2, or part of its title)" } } } },
+        { "name": "look", "description": "Read the window in front as a numbered list of elements. Call this first, and whenever you are unsure what is on screen. In a browser only the page and the address bar are listed; all: true adds tabs, bookmarks and toolbar buttons.",
+          "inputSchema": { "type": "object", "properties": { "all": { "type": "boolean" }, "window": { "type": "string", "description": "Optional: bring this window to the front first (w2, or part of its title)" } } } },
         { "name": "click", "description": "Click an element by its number. Answers with what changed. x and y are only for spots in the last screenshot.",
           "inputSchema": { "type": "object", "properties": { "id": id, "button": { "type": "string", "enum": ["left", "right", "middle"] }, "double": { "type": "boolean" }, "x": { "type": "number" }, "y": { "type": "number" } } } },
         { "name": "type", "description": "Type text. With id, clicks that field first. clear replaces what is in it; enter presses Enter after. Without id the text goes to the window in front; in apps that type into the panel under the mouse (Blender), give x and y from the last screenshot.",
@@ -596,6 +628,44 @@ fn main() {
                 Ok(s) => { println!("{s}"); eprintln!("({} ms, {} chars, ~{} tokens)", t.elapsed().as_millis(), s.len(), s.len() / 4); }
                 Err(e) => { eprintln!("{e}"); std::process::exit(1); }
             }
+        }
+        // Training data for screen element detectors (the goggles repo): the window in front as a picture plus a box
+        // for every clickable thing Windows reports in it, appended to <dir>/boxes.jsonl.
+        Some("dump") => {
+            let dir = std::path::PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+            let _ = std::fs::create_dir_all(dir.join("images"));
+            let mut a = Agent::new().unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            if let Err(e) = a.observe(true, false) { eprintln!("{e}"); std::process::exit(1); }
+            let fg = win::rect(win::foreground());
+            let snap = a.last.take().unwrap();
+            let mut items = Vec::new();
+            for n in &snap.nodes {
+                let r = n.rect;
+                let (x0, y0, x1, y1) = (r.left.max(fg.left), r.top.max(fg.top), r.right.min(fg.right), r.bottom.min(fg.bottom));
+                let (w, h) = (x1 - x0, y1 - y0);
+                if w < 6 || h < 6 || w > (fg.right - fg.left) * 9 / 10 || h > (fg.bottom - fg.top) * 6 / 10 { continue; }
+                let kind = n.line.split_whitespace().next().unwrap_or("");
+                let named = n.line.contains('"');
+                let cls = match kind {
+                    "button" | "splitbutton" | "menuitem" | "tab" | "item" | "treeitem" => if (w <= 48 && h <= 48) || !named { "icon" } else { "button" },
+                    "link" => "link",
+                    "edit" | "combobox" | "spinner" => "input",
+                    "checkbox" | "radio" => "toggle",
+                    _ => continue,
+                };
+                let c = POINT { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+                if !matches!(a.uia.hits(n, c), Ok(None) | Err(_)) { continue; }
+                items.push(serde_json::json!({ "cls": cls, "box": [x0 - fg.left, y0 - fg.top, w, h] }));
+            }
+            if items.len() < 4 { eprintln!("only {} clickable things, skipped", items.len()); return; }
+            let (png, w, h) = win::capture(fg, 4096).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            let name = format!("win-{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+            std::fs::write(dir.join("images").join(&name), png).ok();
+            let row = serde_json::json!({ "image": name, "width": w, "height": h, "app": snap.header, "items": items });
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("boxes.jsonl")).unwrap();
+            writeln!(f, "{row}").ok();
+            println!("{} clickable things -> {name}", items.len());
         }
         // Push to talk for Dispatch's live mode: prints "down" and "up" as the key (a virtual-key code) is held and let go.
         Some("hold") => {
