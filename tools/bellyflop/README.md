@@ -31,9 +31,20 @@ After each action it answers with only what changed (`~ [139] text "Display is 4
 
 ## Settings
 
-Dispatch's Bellyflop screen (Tools, Bellyflop, Settings) writes `~/.dispatch/bellyflop.json`; Bellyflop rereads it before every step, so changes reach agents mid-task: image model (Claude or Codex on your own sign-in, or any custom AI provider that reads images; on Evren `qwen3.8-flash-next`), who sees pictures, whose pointer moves, pointer speed and typing pace. The image model's key stays in Dispatch: Bellyflop sends the picture to a 127.0.0.1 bridge in Dispatch (address in `~/.dispatch/bellyflop-bridge.json`), which asks the model.
+Dispatch's Bellyflop screen (Tools, Bellyflop, Settings) writes `~/.dispatch/bellyflop.json`; Bellyflop rereads it before every step, so changes reach agents mid-task: image model (Claude or Codex on your own sign-in, or any custom AI provider that reads images; on Evren `qwen3.8-flash-next`), who sees pictures, whose pointer moves, pointer speed and typing pace, and goggles. The image model's key stays in Dispatch: Bellyflop sends the picture to a 127.0.0.1 bridge in Dispatch (address in `~/.dispatch/bellyflop-bridge.json`), which asks the model.
 
 **Who does the steps.** Each step is a model call, so a long job on an expensive model adds up. With "A helper agent" chosen on the Bellyflop page, the calling agent gets only `task`: Dispatch runs the helper on the provider and model you pick (Claude Haiku by default; Codex and custom providers work too) with its own Bellyflop (`BELLYFLOP_INNER=1`) and the pilot instructions, and returns its report. The other tools then answer that `task` is the way; with "The agent itself" chosen, `task` is refused. The setting is read on every call, so it applies mid-task.
+
+## goggles support
+
+Some apps draw their own interface (game engines, image editors, games), so Windows lists almost none of their controls. Bellyflop reads the text of such a window with the OCR built into Windows. Turn on **goggles** on the Bellyflop page and it also finds the buttons, icons, links, fields and toggles in the picture, names them by the text on them and lists them by number like any other element. Icons without text are listed with their place in the window; `see` with their id tells what one is.
+
+goggles is our own small detection model: code at [fatihacan1/goggles](https://github.com/fatihacan1/goggles), model at [huggingface.co/fatihacan1/goggles](https://huggingface.co/fatihacan1/goggles). It runs on this computer and sends nothing anywhere.
+
+- Choices: off (default), automatic, graphics card, processor. Any DirectX 12 graphics card works (ONNX Runtime with DirectML); CUDA is not needed.
+- It is only used for windows that list fewer than 15 elements.
+- Dispatch downloads the model and its runtime (about 140 MB) the first time it is turned on, into `~/.dispatch/tools/bellyflop/goggles`.
+- `bellyflop goggles <file.png> [auto|gpu|cpu]` prints what it finds in a picture as JSON. `BELLYFLOP_GOGGLES` (off, auto, gpu, cpu) and `BELLYFLOP_GOGGLES_DIR` override the setting and the folder.
 
 ## Safety and feel
 

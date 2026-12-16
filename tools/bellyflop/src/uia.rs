@@ -27,6 +27,11 @@ pub struct Node {
     pub ocr: bool,
 }
 
+impl Node {
+    /// found by goggles, with no words on it
+    fn bare(&self) -> bool { self.key.first() == Some(&-8) && self.line.ends_with("(no label)") }
+}
+
 #[derive(Clone)]
 pub struct Snapshot {
     pub hwnd: isize,
@@ -44,7 +49,18 @@ impl Snapshot {
         let mut s = String::new();
         s.push_str(&self.header);
         s.push('\n');
-        for n in &self.nodes {
+        let corner = crate::win::rect(HWND(self.hwnd as _));
+        let mut nodes = self.nodes.iter().peekable();
+        while let Some(n) = nodes.next() {
+            // icons without a name, found by goggles: one line for a run of them, with where each one is
+            if n.bare() {
+                let spot = |n: &Node| format!("[{}] {},{}", n.id, (n.rect.left + n.rect.right) / 2 - corner.left, (n.rect.top + n.rect.bottom) / 2 - corner.top);
+                let _ = write!(s, "{}: {}", n.line, spot(n));
+                let mut run = 1;
+                while run < 12 && let Some(m) = nodes.next_if(|m| m.bare() && m.line == n.line) { let _ = write!(s, "  {}", spot(m)); run += 1; }
+                s.push('\n');
+                continue;
+            }
             let _ = writeln!(s, "{}[{}] {}", " ".repeat(n.depth.min(8)), n.id, n.line);
         }
         for note in &self.notes { let _ = writeln!(s, "{note}"); }
@@ -224,6 +240,45 @@ impl Uia {
             used.insert(id);
             snap.nodes.push(Node { id, line: format!("ocr \"{t}\""), depth: 0, rect: r, elem: root.clone(), key, ocr: true });
         }
+    }
+
+    /// Adds what goggles found in a window that draws itself: controls with the words on them, and the text that is on
+    /// none. `old` is the last list of the same window: a control seen there keeps its number, and stays listed while
+    /// the model is a little less sure of it.
+    pub fn add_controls(&mut self, snap: &mut Snapshot, old: Option<&Snapshot>, controls: Vec<crate::goggles::Control>, texts: Vec<(String, RECT)>) {
+        let area = |r: &RECT| (r.right - r.left).max(0) as i64 * (r.bottom - r.top).max(0) as i64;
+        let same = |a: &RECT, b: &RECT| {
+            let i = area(&RECT { left: a.left.max(b.left), top: a.top.max(b.top), right: a.right.min(b.right), bottom: a.bottom.min(b.bottom) });
+            i * 2 > area(a) + area(b) - i
+        };
+        let from = snap.nodes.len();
+        self.add_text(snap, texts);
+        let Ok(root) = (unsafe { self.auto.ElementFromHandle(HWND(snap.hwnd as _)) }) else { return };
+        let mut used: std::collections::HashSet<u32> = snap.nodes.iter().map(|n| n.id).collect();
+        let before: Vec<&Node> = old.map(|o| o.nodes.iter().filter(|n| n.key.first() == Some(&-8)).collect()).unwrap_or_default();
+        for c in controls {
+            // Windows listed this one itself (a title bar button)
+            if snap.nodes[..from].iter().any(|n| same(&n.rect, &c.rect)) { continue; }
+            let was = before.iter().find(|n| !used.contains(&n.id) && same(&n.rect, &c.rect));
+            if c.score < crate::goggles::SURE && was.is_none() { continue; }
+            let (id, key) = match was {
+                Some(n) => (n.id, n.key.clone()),
+                None => {
+                    let mut key = vec![-8, c.rect.left / 8, c.rect.top / 8];
+                    let mut id = self.id_for(&key);
+                    while used.contains(&id) { key.push(1); id = self.id_for(&key); }
+                    (id, key)
+                }
+            };
+            used.insert(id);
+            let name = clean(&c.name, 60);
+            let line = if name.is_empty() { format!("{} (no label)", c.kind) } else { format!("{} \"{name}\"", c.kind) };
+            // the kind can waver between two reads (button, link) while the control is the same
+            let line = match was { Some(n) if n.line.split_once(' ').map(|x| x.1) == line.split_once(' ').map(|x| x.1) => n.line.clone(), _ => line };
+            snap.nodes.push(Node { id, line, depth: 0, rect: c.rect, elem: root.clone(), key, ocr: true });
+        }
+        // top to bottom, left to right, as a person would read it
+        snap.nodes[from..].sort_by_key(|n| ((n.rect.top + n.rect.bottom) / 2 / 16, n.rect.left));
     }
 
     fn id_for(&mut self, key: &[i32]) -> u32 {

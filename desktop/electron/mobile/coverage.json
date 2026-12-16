@@ -226,6 +226,7 @@
     "bellyflop:get": "desktop-only",
     "bellyflop:set": "desktop-only",
     "bellyflop:test": "desktop-only",
+    "bellyflop:goggles": "desktop-only",
     "bellyflop-live:said": "desktop-only",
     "bellyflop-live:ready": "desktop-only",
     "bellyflop-live:close": "desktop-only",

@@ -1918,6 +1918,9 @@ require('./bellyflop.cjs').setRunner({ resolve: resolveCommand, exe: require('./
 require('./bellyflop.cjs').url();
 ipcMain.handle('bellyflop:get', () => ({ settings: require('./bellyflop.cjs').get(), models: localAI.list().map(item => ({ model: item.model, name: localAI.label(item.model) || item.name, group: item.name || 'Local AI', local: localAI.isLocal(item.baseURL) })) }));
 ipcMain.handle('bellyflop:set', (_e, patch) => { const r = require('./bellyflop.cjs').set(patch); if (patch && ('live' in patch || 'mic' in patch)) try { host.registerVoiceKey(); } catch {} return r; });
+// goggles: its download, started by turning it on. Files that went missing since are fetched again at start.
+ipcMain.handle('bellyflop:goggles', (_e, action) => { const g = require('./goggles.cjs'); if (action === 'download') g.ensure().catch(e => console.warn('[goggles]', e.message)); return g.status(); });
+if (process.platform === 'win32' && require('./bellyflop.cjs').get().goggles !== 'off') setTimeout(() => require('./goggles.cjs').ensure().catch(e => console.warn('[goggles]', e.message)), 15000).unref?.();
 ipcMain.handle('bellyflop:test', async (e, model, provider) => {
   const img = await e.sender.capturePage();
   const small = img.getSize().width > 1280 ? img.resize({ width: 1280 }) : img;

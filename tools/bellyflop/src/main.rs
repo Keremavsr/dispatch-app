@@ -3,6 +3,7 @@
 //! moves a visible pointer you can take back at any moment.
 
 mod cursor;
+mod goggles;
 mod input;
 mod ocr;
 mod overlay;
@@ -47,6 +48,7 @@ struct Agent {
     all: bool,
     /// elements found with look find (often off screen), so they can be clicked by number
     found: std::collections::HashMap<u32, uia::Node>,
+    goggles: goggles::Finder,
 }
 
 fn label_of(line: &str) -> String {
@@ -76,6 +78,9 @@ const BLIND: usize = 15;
 const BLIND_NOTE: &str = "(this window draws its own interface: only its text is read (ocr), so a change without text (an icon, a highlight, a 3D view) does not show here; check with see when it matters)";
 const BLIND_FIRST: &str = "Note: this app draws its own interface, so Windows lists almost nothing. Items marked ocr were read from its picture (text only): click them by number like any other. Icons without text are not listed: use see for those (it gives x,y).";
 
+const GOGGLES_NOTE: &str = "(this window draws its own interface: its controls and text are read from the picture, so a highlight or a change in a 3D view or canvas does not show here; check with see when it matters)";
+const GOGGLES_FIRST: &str = "Note: this app draws its own interface. Its controls were found in its picture by a small model and named by the text on them, so a few can be wrong or missing. Click any of them by number. Those without a label show their place in the window (x,y): call see with an id to learn what one is.";
+
 /// Browsers whose page Windows lists in full: Bellyflop shows only the page there.
 fn is_browser(exe: &str) -> bool {
     matches!(exe.to_ascii_lowercase().as_str(), "chrome.exe" | "msedge.exe" | "brave.exe" | "vivaldi.exe" | "opera.exe" | "firefox.exe" | "arc.exe")
@@ -84,7 +89,7 @@ fn is_browser(exe: &str) -> bool {
 fn center(r: &RECT) -> POINT { POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } }
 
 impl Agent {
-    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None, all: false, found: std::collections::HashMap::new() }) }
+    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None, all: false, found: std::collections::HashMap::new(), goggles: goggles::Finder::default() }) }
 
     /// Reads the screen. With a baseline of the same window, answers with the changes.
     fn observe(&mut self, full: bool, settle: bool) -> Res<String> {
@@ -116,18 +121,43 @@ impl Agent {
                 sleep(Duration::from_millis(450));
                 continue;
             }
+            let mut seen = false;
             if !self.uia.browser && snap.nodes.len() < BLIND {
                 // the app draws itself: read its text from the picture (free, offline, a fraction of a second)
                 let vs = win::virtual_screen();
                 let r = win::rect(fg);
                 let area = RECT { left: r.left.max(vs.left), top: r.top.max(vs.top), right: r.right.min(vs.right), bottom: r.bottom.min(vs.bottom) };
                 let t0 = Instant::now();
-                let mut items = win::grab(area).map(|(px, w, h)| ocr::read(px, w, h, area)).unwrap_or_default();
+                let shot = win::grab(area);
+                // goggles, when the user turned it on: where the controls are (the text alone misses every icon)
+                let mode = settings::get().goggles;
+                let controls = match &shot {
+                    Ok((px, w, h)) if mode != settings::Goggles::Off => {
+                        let r = self.goggles.find(px, *w, *h, mode);
+                        if let Ok(f) = &r { settings::log(&format!("goggles {w}x{h} on the {}: {} boxes in {} ms", if self.goggles.on_gpu() { "graphics card" } else { "processor" }, f.len(), t0.elapsed().as_millis())); }
+                        Some(r)
+                    }
+                    _ => { self.goggles.rest(); None }
+                };
+                let t0 = Instant::now();
+                let mut items = shot.map(|(px, w, h)| ocr::read(px, w, h, area)).unwrap_or_default();
                 let all = items.len();
                 // text of another window lying over this one is not this window's
-                items.retain(|(_, r)| win::shows(fg, center(r)));
+                items.retain(|i| win::shows(fg, center(&i.rect)));
                 settings::log(&format!("ocr {}x{}: {} items ({} under other windows) in {} ms", area.right - area.left, area.bottom - area.top, items.len(), all - items.len(), t0.elapsed().as_millis()));
-                self.uia.add_text(&mut snap, items);
+                match controls {
+                    Some(Ok(found)) => {
+                        let (mut controls, texts) = goggles::label(found, area, items);
+                        controls.retain(|c| win::shows(fg, center(&c.rect)));
+                        let old = self.last.as_ref().filter(|o| o.hwnd == snap.hwnd);
+                        self.uia.add_controls(&mut snap, old, controls, texts);
+                        seen = true;
+                    }
+                    other => {
+                        self.uia.add_text(&mut snap, items.into_iter().map(|i| (i.text, i.rect)).collect());
+                        if let Some(Err(e)) = other { snap.notes.push(format!("(goggles is on but did not run: {e})")); }
+                    }
+                }
             }
             let same = !full && self.last.as_ref().map(|o| o.hwnd == snap.hwnd).unwrap_or(false);
             let text = if same {
@@ -142,7 +172,7 @@ impl Agent {
                     }
                     // A window that shows Windows almost nothing (Blender, games, canvases) cannot report changes in a
                     // list: saying 'no visible change' there made agents think their typing failed.
-                    Some(d) if d.starts_with("(no visible change)") && (snap.drawn || snap.nodes.len() < BLIND) => format!("{}\n{}", snap.header, BLIND_NOTE),
+                    Some(d) if d.starts_with("(no visible change)") && (snap.drawn || snap.nodes.len() < BLIND) => format!("{}\n{}", snap.header, if seen { GOGGLES_NOTE } else { BLIND_NOTE }),
                     Some(d) => format!("{}\n{}", snap.header, d),
                     None => format!("Most of the window changed. Current list:\n{}", snap.render()),
                 }
@@ -150,7 +180,7 @@ impl Agent {
                 format!("A different window is in front now:\n{}", snap.render())
             } else {
                 let mut t = snap.render();
-                if snap.drawn || snap.nodes.len() < BLIND { t.push_str("\n"); t.push_str(BLIND_FIRST); }
+                if snap.drawn || snap.nodes.len() < BLIND { t.push_str("\n"); t.push_str(if seen { GOGGLES_FIRST } else { BLIND_FIRST }); }
                 t
             };
             self.last = Some(snap);
@@ -753,6 +783,7 @@ fn main() {
             let snap = a.last.take().unwrap();
             let mut items = Vec::new();
             for n in &snap.nodes {
+                if n.ocr { continue; } // read from the picture: a model must not learn from its own answers
                 let r = n.rect;
                 let (x0, y0, x1, y1) = (r.left.max(fg.left), r.top.max(fg.top), r.right.min(fg.right), r.bottom.min(fg.bottom));
                 let (w, h) = (x1 - x0, y1 - y0);
@@ -779,6 +810,26 @@ fn main() {
             let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("boxes.jsonl")).unwrap();
             writeln!(f, "{row}").ok();
             println!("{} clickable things -> {name}", items.len());
+        }
+        // What goggles finds in a PNG, as JSON (for checking it against the goggles repo's own scores).
+        Some("goggles") => {
+            let mode = match args.get(2).map(|s| s.as_str()) { Some("cpu") => settings::Goggles::Cpu, Some("gpu") => settings::Goggles::Gpu, _ => settings::Goggles::Auto };
+            let mut finder = goggles::Finder::default();
+            for file in args.get(1).map(|s| s.split(';')).into_iter().flatten() {
+                let img = match image::open(file) { Ok(i) => i.to_rgba8(), Err(e) => { eprintln!("{file}: {e}"); std::process::exit(1) } };
+                let (w, h) = img.dimensions();
+                let mut px = img.into_raw();
+                for p in px.chunks_exact_mut(4) { p.swap(0, 2); }
+                let t = Instant::now();
+                match finder.find(&px, w, h, mode) {
+                    Ok(f) => {
+                        let ms = t.elapsed().as_millis();
+                        let boxes: Vec<Value> = f.iter().map(|b| json!([goggles::KINDS[b.kind], b.score, b.l, b.t, b.r, b.b])).collect();
+                        println!("{}", json!({ "image": file, "ms": ms, "gpu": finder.on_gpu(), "boxes": boxes }));
+                    }
+                    Err(e) => { eprintln!("goggles: {e}"); std::process::exit(1); }
+                }
+            }
         }
         // Push to talk for Dispatch's live mode: prints "down" and "up" as the key (a virtual-key code) is held and let go.
         Some("hold") => {

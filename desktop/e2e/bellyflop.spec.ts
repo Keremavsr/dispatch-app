@@ -13,6 +13,9 @@ test('bellyflop settings save live and list custom providers as image models', a
     { name: 'Evren', model: 'qwen3.8-flash-next', baseURL: 'https://example.invalid/v1', icon: 'default', api: 'chat' },
     { name: 'Evren', model: 'glm-5.3', baseURL: 'https://example.invalid/v1', icon: 'default', api: 'chat' },
   ]));
+  // goggles' files are already here, so turning it on downloads nothing
+  const gogglesDir = path.join(home, '.dispatch', 'tools', 'bellyflop', 'goggles');
+  if (!process.env.GOGGLES_DOWNLOAD) { fs.mkdirSync(gogglesDir, { recursive: true }); for (const f of ['goggles-r6.onnx', 'onnxruntime.dll', 'DirectML.dll']) fs.writeFileSync(path.join(gogglesDir, f), ''); }
   const env = { ...process.env, HOME: home, DISPATCH_TEST_HOME: home, DISPATCH_HOME: home, VITE_DEV_SERVER_URL: '' };
   const app = await electron.launch({ args: [path.resolve('electron/main.cjs'), '--demo'], cwd: home, env });
   const saved = () => JSON.parse(fs.readFileSync(path.join(home, '.dispatch', 'bellyflop.json'), 'utf8'));
@@ -55,6 +58,15 @@ test('bellyflop settings save live and list custom providers as image models', a
     expect(onTop).toBe(true);
     await page.screenshot({ path: (process.env.BELLYFLOP_SHOT || 'e2e/screens/bellyflop-settings.png').replace(/\.png$/, '-picker.png') });
     await page.keyboard.press('Escape');
+    await expect(page.getByLabel('goggles', { exact: true })).toHaveValue('off');
+    await page.getByLabel('goggles', { exact: true }).selectOption('auto');
+    await expect.poll(() => saved().goggles).toBe('auto');
+    if (process.env.GOGGLES_DOWNLOAD) {
+      await expect(page.getByText('Downloading goggles')).toBeVisible();
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: process.env.GOGGLES_DOWNLOAD });
+    }
+    await expect(page.getByText('goggles', { exact: false }).filter({ hasText: /^(Downloading goggles|goggles (is not|could not))/ })).toHaveCount(0, { timeout: 60000 });
     await page.getByLabel('Pointer speed').selectOption('slow');
     await expect.poll(() => saved().speed).toBe('slow');
     await expect(page.getByRole('button', { name: 'Test' })).toBeVisible();

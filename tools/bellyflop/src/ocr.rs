@@ -11,12 +11,15 @@ thread_local! {
     static ENGINE: Option<OcrEngine> = OcrEngine::TryCreateFromUserProfileLanguages().ok();
 }
 
+/// Words that belong together, as one label, and each word on its own.
+pub struct Item { pub text: String, pub rect: RECT, pub words: Vec<(String, RECT)> }
+
 /// Text items in screen coordinates. `bgra` is the picture of `area` (32-bit BGRA, top-down).
-pub fn read(bgra: Vec<u8>, w: u32, h: u32, area: RECT) -> Vec<(String, RECT)> {
+pub fn read(bgra: Vec<u8>, w: u32, h: u32, area: RECT) -> Vec<Item> {
     ENGINE.with(|e| e.as_ref().map(|e| run(e, bgra, w, h, area).unwrap_or_default()).unwrap_or_default())
 }
 
-fn run(engine: &OcrEngine, bgra: Vec<u8>, w: u32, h: u32, area: RECT) -> windows::core::Result<Vec<(String, RECT)>> {
+fn run(engine: &OcrEngine, bgra: Vec<u8>, w: u32, h: u32, area: RECT) -> windows::core::Result<Vec<Item>> {
     // Read at its own size: twice the size found 20 more items in Blender, all frame numbers, and took 5x longer
     let max = OcrEngine::MaxImageDimension().unwrap_or(2600) as f64;
     let want: f64 = std::env::var("BELLYFLOP_OCR_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
@@ -45,16 +48,17 @@ fn run(engine: &OcrEngine, bgra: Vec<u8>, w: u32, h: u32, area: RECT) -> windows
         let mut flush = |g: &mut Vec<&(String, f64, f64, f64, f64)>| {
             if g.is_empty() { return; }
             let text = g.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(" ");
+            let place = |l: f64, t: f64, r: f64, b: f64| RECT {
+                left: area.left + (l / k) as i32 - 2, top: area.top + (t / k) as i32 - 2,
+                right: area.left + (r / k).ceil() as i32 + 2, bottom: area.top + (b / k).ceil() as i32 + 2,
+            };
+            let words: Vec<(String, RECT)> = g.iter().map(|w| (w.0.clone(), place(w.1, w.2, w.1 + w.3, w.2 + w.4))).collect();
             let (l, t) = (g.iter().map(|w| w.1).fold(f64::MAX, f64::min), g.iter().map(|w| w.2).fold(f64::MAX, f64::min));
             let (r, b) = (g.iter().map(|w| w.1 + w.3).fold(0.0, f64::max), g.iter().map(|w| w.2 + w.4).fold(0.0, f64::max));
             g.clear();
             // a lone mark (> v x •) is an arrow or a close glyph read as a letter: it says nothing on its own
             if text.chars().filter(|c| c.is_alphanumeric()).count() < 2 && !text.chars().any(|c| c.is_ascii_digit()) { return; }
-            let rect = RECT {
-                left: area.left + (l / k) as i32 - 2, top: area.top + (t / k) as i32 - 2,
-                right: area.left + (r / k).ceil() as i32 + 2, bottom: area.top + (b / k).ceil() as i32 + 2,
-            };
-            out.push((text, rect));
+            out.push(Item { text, rect: place(l, t, r, b), words });
         };
         for (i, wd) in words.iter().enumerate() {
             if i > 0 {

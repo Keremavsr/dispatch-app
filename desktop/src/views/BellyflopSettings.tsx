@@ -5,7 +5,8 @@ import { ModelPicker } from "../components/ModelPicker";
 import { labels } from "../lib/data";
 import type { CustomTool } from "../lib/types";
 
-type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; talkKey?: string; speak?: "off" | "on"; touch?: "pause" | "keep" | "stop"; helper: string; helperProvider: string };
+type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; talkKey?: string; speak?: "off" | "on"; touch?: "pause" | "keep" | "stop"; goggles?: "off" | "auto" | "gpu" | "cpu"; helper: string; helperProvider: string };
+type Goggles = { ready: boolean; busy: boolean; done: number; total: number; error: string };
 type Test = { busy?: boolean; text?: string; error?: string; ms?: number; name?: string };
 const army = () => (window as any).army;
 // Tested on Evren (2026-12): reads pictures and gives accurate click spots in about 3 seconds.
@@ -26,6 +27,15 @@ export function BellyflopSettings() {
     army().bellyflop?.get().then((r: { settings: Settings }) => setS(r.settings)).catch((e: Error) => setError(e.message));
     army().templates.list().then((r: any) => { setModels(r.models || {}); setLocals(r.localProviders || []); }).catch(() => {});
   }, []);
+  const [goggles, setGoggles] = useState<Goggles | null>(null);
+  const gogglesOn = !!s && (s.goggles || "off") !== "off";
+  const fetchGoggles = () => army().bellyflop.goggles("download").then(setGoggles).catch(() => {});
+  useEffect(() => { if (gogglesOn) army().bellyflop.goggles("status").then(setGoggles).catch(() => {}); }, [gogglesOn]);
+  useEffect(() => {
+    if (!goggles?.busy) return;
+    const t = setTimeout(() => army().bellyflop.goggles("status").then(setGoggles).catch(() => {}), 500);
+    return () => clearTimeout(t);
+  }, [goggles]);
   const save = (patch: Partial<Settings>) => { setError(""); army().bellyflop.set(patch).then(setS).catch((e: Error) => setError(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""))); };
   const runTest = async () => {
     if (!s?.vision) return;
@@ -86,6 +96,22 @@ export function BellyflopSettings() {
           <select aria-label="Talk key" value={s.talkKey || "0xA3"} onChange={e => save({ talkKey: e.target.value })}>
             {Object.entries(TALK_KEYS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
           </select>
+        </div>}
+      </section>
+      <section className="settings-group">
+        <h2 className="label">Apps that draw themselves</h2>
+        <div className="setting-row">
+          <div><b>goggles</b><p>Game engines, image editors and games show Windows almost none of their buttons. goggles is our own small model that finds them in the window's picture, on this computer, so the agent can click them by number. The first time you turn it on it downloads about 140 MB.</p></div>
+          <select aria-label="goggles" value={s.goggles || "off"} onChange={e => { const v = e.target.value as Settings["goggles"]; save({ goggles: v }); if (v !== "off") fetchGoggles(); }}>
+            <option value="off">Off</option>
+            <option value="auto">Automatic</option>
+            <option value="gpu">Graphics card (fastest)</option>
+            <option value="cpu">Processor (slower)</option>
+          </select>
+        </div>
+        {gogglesOn && goggles && !goggles.ready && <div className="setting-row">
+          <div><b>{goggles.busy ? "Downloading goggles" : goggles.error ? "goggles could not be downloaded" : "goggles is not downloaded yet"}</b><p role="status">{goggles.busy ? `${Math.round(goggles.done / 1e6)} of ${Math.round(goggles.total / 1e6)} MB. Until it is here, only the text of these windows is read.` : goggles.error || "Without its files, only the text of these windows is read."}</p></div>
+          <Button className="secondary" disabled={goggles.busy} onClick={fetchGoggles}>{goggles.busy ? `${Math.floor(goggles.done / goggles.total * 100)}%` : goggles.error ? "Try again" : "Download"}</Button>
         </div>}
       </section>
       <section className="settings-group">

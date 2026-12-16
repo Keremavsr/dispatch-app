@@ -10,6 +10,15 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
+/// Where goggles (the model that finds controls in windows that draw themselves) runs. Auto: the graphics card when it
+/// can, else the processor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Goggles { Off, Auto, Gpu, Cpu }
+
+fn goggles(v: &str) -> Goggles {
+    match v { "auto" => Goggles::Auto, "gpu" => Goggles::Gpu, "cpu" => Goggles::Cpu, _ => Goggles::Off }
+}
+
 #[derive(Clone, Copy)]
 pub struct Settings {
     /// Draw Bellyflop's own pointer (true) or move yours.
@@ -30,10 +39,11 @@ pub struct Settings {
     pub talk_key: u32,
     /// The image model is one of the user's own providers (an API that may shrink big pictures): send it a small one.
     pub vision_small: bool,
+    pub goggles: Goggles,
 }
 
 impl Default for Settings {
-    fn default() -> Self { Settings { own_pointer: true, pace: 1.0, typing_ms: 14, vision: false, pictures_to_agent: false, helper: false, touch: 0, vision_small: true, talk_key: 0xA3 } }
+    fn default() -> Self { Settings { own_pointer: true, pace: 1.0, typing_ms: 14, vision: false, pictures_to_agent: false, helper: false, touch: 0, vision_small: true, talk_key: 0xA3, goggles: Goggles::Off } }
 }
 
 fn file() -> PathBuf {
@@ -60,6 +70,7 @@ pub fn get() -> Settings {
         touch: match v["touch"].as_str() { Some("keep") => 1, Some("stop") => 2, _ => 0 },
         talk_key: v["talkKey"].as_str().and_then(|k| u32::from_str_radix(k.trim_start_matches("0x"), 16).ok()).unwrap_or(0xA3),
         vision_small: !matches!(v["visionProvider"].as_str(), Some("claude") | Some("codex")),
+        goggles: goggles(v["goggles"].as_str().unwrap_or("")),
     };
     *c = Some((modified, s));
     env_overrides(s)
@@ -67,6 +78,7 @@ pub fn get() -> Settings {
 
 fn env_overrides(mut s: Settings) -> Settings {
     if let Ok(v) = std::env::var("BELLYFLOP_CURSOR") { s.own_pointer = v != "real"; }
+    if let Ok(v) = std::env::var("BELLYFLOP_GOGGLES") { s.goggles = goggles(&v); }
     if inner() { s.helper = false; }
     s
 }
@@ -114,7 +126,7 @@ fn post(route: &str, body: &str, timeout_s: u64) -> Result<Value, String> {
 
 // Live mode: Dispatch drops what the user says into an inbox next to the settings; every step reads it, so the agent
 // hears a new wish without stopping. Bellyflop also leaves what it is doing beside it for Dispatch's top strip.
-fn beside(name: &str) -> PathBuf { file().with_file_name(name) }
+pub fn beside(name: &str) -> PathBuf { file().with_file_name(name) }
 
 /// What the user said since the last step, taken out of the inbox. "[stop]" on a line of its own means stop.
 pub fn inbox() -> Option<String> {
