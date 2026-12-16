@@ -83,3 +83,12 @@ test('codex approval with a long command (question scrolled away) is still an ap
   // A numbered list in prose with a selector but no key hints and no question stays nothing.
   assert.strictEqual(screen.parseMenu(L(`some text\n› 1. first thing\n  2. second thing`)), null);
 });
+test('claude account menu is its own kind, and copying is the third row', () => {
+  const m = screen.parseMenu(L(`● Done.\n\n${'▔'.repeat(60)}\n  This session belongs to another account\n\n  Started as    another account\n  Logged in as  a@b.co\n\n  > Exit Claude Code\n    Change login\n    Copy to a@b.co and continue\n\n  enter to confirm · esc to exit`));
+  assert.deepStrictEqual(m.options, ['Exit Claude Code', 'Change login', 'Copy to a@b.co and continue']);
+  assert.strictEqual(screen.menuKind(m), 'Account'); assert.strictEqual(screen.menuKeys(m, 2), '\x1b[B\x1b[B\r');
+});
+test('claude asks once more before it copies a session to another account', () => {
+  const m = screen.parseMenu(L(`● one\n\n${'▔'.repeat(60)}\n  Copy this session to a@b.co?\n\n  Continuing this conversation in a new account shares its history, including the files that\n  Claude read, with that account.\n\n    Continue\n  ❯ Go Back\n\n  enter to confirm · esc to cancel`));
+  assert.deepStrictEqual(m.options, ['Continue', 'Go Back']); assert.strictEqual(screen.menuKind(m), 'Account'); assert.strictEqual(screen.menuKeys(m, 0), '\x1b[A\r');
+});

@@ -96,8 +96,16 @@ function menuKind(menu) {
   if (/trust (?:the (?:files in|contents of) )?this (?:folder|workspace|directory|project)/.test(all) && o.some(x => /trust|yes/.test(x)) && o.some(x => /\bno\b|exit|don.t|quit/.test(x))) return 'Trust folder';
   const yes = o.some(x => /^(?:yes|allow|approve|accept|proceed|run)\b/.test(x)), no = o.some(x => /^(?:no|deny|reject|decline|don.t|cancel|skip)\b/.test(x));
   if (yes && no) return 'Approve command';
+  if (isAccountMenu(menu)) return 'Account';
   return menu.numbered && menu.question ? 'Question' : null;
 }
+
+// Claude signed in to another account than the one this conversation began on: "This session belongs to another account …
+// > Exit Claude Code / Change login / Copy to x@y.z and continue". Enter takes the first row, so a message pasted into it
+// closed the agent and left a black terminal.
+// After "Copy to" it asks once more: "Copy this session to x@y.z? … Continue / > Go Back".
+const isAccountMenu = menu => !!menu && ((menu.options.some(o => /^exit claude code/i.test(o)) && menu.options.some(o => /^(?:change login|copy to \S+|continue\b)/i.test(o)))
+  || (menu.options.some(o => /^go back$/i.test(o)) && /copy this session to\b/i.test(`${menu.title} ${menu.question} ${menu.body}`)));
 
 // Claude out of quota: "What do you want to do?  1. Stop and wait for limit to reset  2. Upgrade your plan".
 const isLimitMenu = menu => !!menu && menu.options.some(o => /wait for (?:the |your )?(?:limit|usage|quota)|wait (?:until|for) .*reset/i.test(o));
@@ -130,4 +138,4 @@ function shownMode(provider, lines) {
 // Keys that pick option `to` in an open menu.
 const menuKeys = (menu, to) => (to > menu.selected ? '\x1b[B' : '\x1b[A').repeat(Math.abs(to - menu.selected)) + '\r';
 
-module.exports = { create, parseMenu, menuKind, menuKeys, isLimitMenu, agyState, shownMode };
+module.exports = { create, parseMenu, menuKind, menuKeys, isLimitMenu, isAccountMenu, agyState, shownMode };

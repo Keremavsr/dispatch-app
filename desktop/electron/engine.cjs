@@ -613,6 +613,7 @@ function readStatus(name, agent) {
   const file = statusPath(name); let at; try { at = fs.statSync(file).mtimeMs; } catch { return; }
   if (agent.statusAt === at) return; agent.statusAt = at;
   let s; try { s = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; }
+  if (agent.accountAskedAt && s.session_id && at > agent.accountAskedAt) agent.followSession?.(s.session_id);
   const w = s.context_window || {}, c = w.current_usage; if (!w.context_window_size) return;
   const cached = c?.cache_read_input_tokens || 0, fresh = (c?.input_tokens || 0) + (c?.cache_creation_input_tokens || 0);
   const limit = (label, l) => l && Number.isFinite(l.used_percentage) ? [{ label, usedPercent: Math.round(l.used_percentage), resetsAt: l.resets_at ? new Date(l.resets_at > 1e12 ? l.resets_at : l.resets_at * 1000).toISOString() : null }] : [];
@@ -844,11 +845,20 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
   };
   // A new agy conversation has no id until its file appears; a resumed one (--conversation) goes on in its own file.
   const watchSession = (provider === 'antigravity' || openCode) && !resumeSession ? null : session;
-  if (!demo) agent.stopActivity = activity.watch({ provider: cli, cwd: workspace, session: watchSession, name, accountDir: account?.dir, onUsage: u => setContext(name, agent, u, 'transcript'), onLive: l => applyLive(name, agent, l), onSession: id => { if (saved && (!saved.sessionId || provider === 'antigravity' || openCode)) { saved.sessionId = id; agent.session = id; saveOperation(); const chat = saved.chatId && readChat(name, saved.chatId); if (chat) { chat.sessionId = id; writeChat(name, chat); } } }, onEvent: e => {
+  const watchActivity = watched => activity.watch({ provider: cli, cwd: workspace, session: watched, name, accountDir: account?.dir, onUsage: u => setContext(name, agent, u, 'transcript'), onLive: l => applyLive(name, agent, l), onSession: id => { if (saved && (!saved.sessionId || provider === 'antigravity' || openCode)) { saved.sessionId = id; agent.session = id; saveOperation(); const chat = saved.chatId && readChat(name, saved.chatId); if (chat) { chat.sessionId = id; writeChat(name, chat); } } }, onEvent: e => {
     if (processes.get(name) !== agent) return;
     agent.eventAt = Date.now();
     if (provider === 'antigravity') agyEvent(agent, e); else onTurn(e);
   } });
+  if (!demo) agent.stopActivity = watchActivity(watchSession);
+  // "Copy to <account> and continue" goes on in a copy with an id of its own: follow it, or the chat shows nothing more
+  // and the next restart resumes the old one.
+  agent.followSession = id => {
+    if (demo || !saved || processes.get(name) !== agent || id === agent.session) return;
+    agent.stopActivity?.(); agent.session = id; saved.sessionId = id; saveOperation();
+    const chat = saved.chatId && readChat(name, saved.chatId); if (chat) { chat.sessionId = id; writeChat(name, chat); }
+    agent.stopActivity = watchActivity(id);
+  };
   // Messages received while stopped remain on disk; the watcher only emits an
   // add event once, so collect them again when this agent starts.
   const inbox = path.join(workspace, '.dispatch', 'inbox', name);
@@ -907,6 +917,9 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
     // for the others when the stream missed it.
     if (agy) { if (['Trust folder', 'Approve command', 'Question', 'Plugin question'].includes(detected)) detected = null; if (menu && (menu !== 'Question' || agent.turn)) detected = menu; }
     else if (!detected && menu === 'Approve command') detected = menu;
+    // The account was switched under a running conversation: the user chooses in the chat whether it is copied to the
+    // new account (Claude asks because that account's organization may read it). Dispatch never answers this itself.
+    else if (cli === 'claude' && menu === 'Account') { detected = 'Question'; agent.accountAskedAt = now; }
     // An agent that only writes or reads such a question (a task about this very code) has no chosen row on its screen.
     else if (detected === 'Approve command' && !demo && !lines.some(l => /^[ │|]*[❯›>●] *[0-9][.)] /.test(l))) detected = null;
     // Answered, and another menu is up already (or the same one came back): that one needs the user again.
@@ -947,7 +960,7 @@ function startAgent(name, template, enlistedBy, saved, resumeSession = true) {
       } else {
         setAttention(name, agent, detected);
         if (detected === 'Trust folder' && trusted()) answerTrust(agent);
-        if (agent.menu && menu && menu !== 'Trust folder' && (detected === 'Approve command' || (agy && detected === 'Question'))) showMenu(name, agent);
+        if (agent.menu && menu && menu !== 'Trust folder' && (detected === 'Approve command' || menu === 'Account' || (agy && detected === 'Question'))) showMenu(name, agent);
         if (detected === 'Plugin question' && agent.question?.kind !== 'plugin') {
           const parsed = parsePluginQuestion(agent.promptBuffer);
           showQuestion(name, agent, { id: `plugin-${Date.now()}`, kind: 'plugin', ...(parsed || { server: '', title: 'Plugin requests your input', message: '', fields: [], parseable: false, totalFields: 0 }) });
@@ -2629,7 +2642,8 @@ ipcMain.handle('attachments:save', async (_e, files) => {
   } catch (error) { await Promise.all(saved.map(file => fs.promises.unlink(file).catch(() => {}))); throw error; }
 });
 // A message typed in the chat while the agent waits on a one-question menu is the answer to it (a number picks).
-ipcMain.handle('send', (_e, to, text) => { const q = processes.get(to)?.question; if (q?.kind === 'menu' && /^\d{1,2}$/.test(String(text).trim()) && q.options[Number(text) - 1]) return answerQuestion(to, { label: q.options[Number(text) - 1] }); if (q && !q.kind && q.questions?.length === 1 && String(text || '').trim() && !/\n/.test(String(text).trim())) return answerQuestion(to, [replyAsAnswer(q.questions[0], text)]); return sendMessage(to, text); });
+// Written in Dispatch: the user is back at the desk, so replies stop going to the phone until the next Telegram message.
+ipcMain.handle('send', (_e, to, text) => { if (to === tgOwner()) tgWaiting = 0; const q = processes.get(to)?.question; if (q?.kind === 'menu' && /^\d{1,2}$/.test(String(text).trim()) && q.options[Number(text) - 1]) return answerQuestion(to, { label: q.options[Number(text) - 1] }); if (q && !q.kind && q.questions?.length === 1 && String(text || '').trim() && !/\n/.test(String(text).trim())) return answerQuestion(to, [replyAsAnswer(q.questions[0], text)]); return sendMessage(to, text); });
 ipcMain.handle('questions:list', () => Object.fromEntries([...processes].filter(([, a]) => a.question).map(([name, a]) => [name, a.question])));
 ipcMain.handle('question:answer', (_e, name, answers) => answerQuestion(String(name), answers));
 ipcMain.on('input', (_e, name, data) => { if (host.customTools?.input(name, data)) return; const shell = shells.get(name); if (shell) { if (!shell.exited) shell.terminal.write(data); return; } const agent = processes.get(name); if (!agent) return; agent.typedAt = data.endsWith(String.fromCharCode(13)) ? 0 : data.charCodeAt(0) >= 32 ? Date.now() : agent.typedAt; if (agent.attention === 'Trust folder') agent.trustInteracted = true; if (agent.blocked && /[\r\n]/.test(data)) { menuAnswered(agent); if (agent.question?.kind === 'menu') clearQuestion(name, agent); } agent.terminal.write(data); });
