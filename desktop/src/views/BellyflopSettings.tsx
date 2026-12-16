@@ -5,7 +5,7 @@ import { ModelPicker } from "../components/ModelPicker";
 import { labels } from "../lib/data";
 import type { CustomTool } from "../lib/types";
 
-type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; talkKey?: string; touch?: "pause" | "keep" | "stop"; helper: string; helperProvider: string };
+type Settings = { pointer: "own" | "real"; speed: "slow" | "normal" | "fast"; typing: "careful" | "normal" | "fast"; vision: string; visionProvider: string; pictures: "vision" | "agent"; driver: "self" | "helper"; live: "off" | "on"; mic: "always" | "hold"; talkKey?: string; speak?: "off" | "on"; touch?: "pause" | "keep" | "stop"; helper: string; helperProvider: string };
 type Test = { busy?: boolean; text?: string; error?: string; ms?: number; name?: string };
 const army = () => (window as any).army;
 // Tested on Evren (2026-12): reads pictures and gives accurate click spots in about 3 seconds.
@@ -72,6 +72,13 @@ export function BellyflopSettings() {
           <select aria-label="Microphone" value={s.mic || "always"} onChange={e => save({ mic: e.target.value as Settings["mic"] })}>
             <option value="always">Always on</option>
             <option value="hold">Hold a key to talk</option>
+          </select>
+        </div>}
+        {s.live === "on" && <div className="setting-row">
+          <div><b>Speak answers</b><p>Reads the short answers aloud with the computer's own voice (free, nothing is sent anywhere). They are always written on the strip too.</p></div>
+          <select aria-label="Speak answers" value={s.speak || "off"} onChange={e => save({ speak: e.target.value as "off" | "on" })}>
+            <option value="off">Off</option>
+            <option value="on">On</option>
           </select>
         </div>}
         {s.live === "on" && s.mic === "hold" && <div className="setting-row">

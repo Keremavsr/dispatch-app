@@ -75,7 +75,7 @@ function show() {
   on = true;
   watchStatus(true);
   watchHold(true);
-  send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3' });
+  send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3', speak: bf.get().speak === 'on' });
 }
 function hide() {
   on = false;
@@ -116,11 +116,11 @@ async function run(text) {
 function register(globalShortcut, rendererUrl) {
   load = rendererUrl;
   if (process.platform !== 'win32' || bf.get().live !== 'on') { if (on) hide(); return true; }
-  if (on) { watchHold(true); send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3' }); } // the mic setting changed while the strip is open
+  if (on) { watchHold(true); send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3', speak: bf.get().speak === 'on' }); } // the mic setting changed while the strip is open
   try { return globalShortcut.register(KEY, toggle); } catch { return false; }
 }
 
-ipcMain.on('bellyflop-live:ready', e => { if (!strip || e.sender !== strip.webContents) return; ready = true; if (on) send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3' }); });
+ipcMain.on('bellyflop-live:ready', e => { if (!strip || e.sender !== strip.webContents) return; ready = true; if (on) send({ listen: true, mic: bf.get().mic, key: bf.get().talkKey || '0xA3', speak: bf.get().speak === 'on' }); });
 ipcMain.on('bellyflop-live:said', (_e, text) => said(text));
 ipcMain.on('bellyflop-live:close', () => hide());
 ipcMain.on('bellyflop-live:mouse', (e, over) => { if (strip && e.sender === strip.webContents) strip.setIgnoreMouseEvents(!over, { forward: true }); });
