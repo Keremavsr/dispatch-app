@@ -37,13 +37,13 @@ Dispatch's Bellyflop screen (Tools, Bellyflop, Settings) writes `~/.dispatch/bel
 
 ## goggles support
 
-Some apps draw their own interface (game engines, image editors, games), so Windows lists almost none of their controls. Bellyflop reads the text of such a window with the OCR built into Windows. Turn on **goggles** on the Bellyflop page and it also finds the buttons, icons, links, fields and toggles in the picture, names them by the text on them and lists them by number like any other element. Icons without text are listed with their place in the window; `see` with their id tells what one is.
+Some apps draw their own interface (game engines, image editors, games), so Windows lists almost none of their controls. Bellyflop reads the text of such a window with the OCR built into Windows. Download **goggles** on the Bellyflop page and it also finds the buttons, icons, links, fields and toggles in the picture, names them by the text on them and lists them by number like any other element. Icons without text are listed with their place in the window; `see` with their id tells what one is.
 
-goggles is our own small detection model: code at [fatihacan1/goggles](https://github.com/fatihacan1/goggles), model at [huggingface.co/fatihacan1/goggles](https://huggingface.co/fatihacan1/goggles). It runs on this computer and sends nothing anywhere.
+goggles is our own small detection model, trained by us: code at [fatihacan1/goggles](https://github.com/fatihacan1/goggles), model at [huggingface.co/fatihacan1/goggles](https://huggingface.co/fatihacan1/goggles). It runs on this computer and sends nothing anywhere.
 
 - Choices: off (default), automatic, graphics card, processor. Any DirectX 12 graphics card works (ONNX Runtime with DirectML); CUDA is not needed.
 - It is only used for windows that list fewer than 15 elements.
-- Dispatch downloads the model and its runtime (about 140 MB) the first time it is turned on, into `~/.dispatch/tools/bellyflop/goggles`.
+- It does not come with Dispatch. The Download button on the Bellyflop page fetches the model and its runtime (140 MB) and switches it on; Remove deletes them. They live in `~/.dispatch/tools/bellyflop/goggles`.
 - `bellyflop goggles <file.png> [auto|gpu|cpu]` prints what it finds in a picture as JSON. `BELLYFLOP_GOGGLES` (off, auto, gpu, cpu) and `BELLYFLOP_GOGGLES_DIR` override the setting and the folder.
 
 ## Safety and feel

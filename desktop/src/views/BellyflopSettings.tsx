@@ -28,12 +28,14 @@ export function BellyflopSettings() {
     army().templates.list().then((r: any) => { setModels(r.models || {}); setLocals(r.localProviders || []); }).catch(() => {});
   }, []);
   const [goggles, setGoggles] = useState<Goggles | null>(null);
-  const gogglesOn = !!s && (s.goggles || "off") !== "off";
-  const fetchGoggles = () => army().bellyflop.goggles("download").then(setGoggles).catch(() => {});
-  useEffect(() => { if (gogglesOn) army().bellyflop.goggles("status").then(setGoggles).catch(() => {}); }, [gogglesOn]);
+  const askGoggles = (action: "status" | "download" | "remove") => army().bellyflop.goggles(action)
+    // the download switches it on when it ends and removing switches it off, so read the settings again too
+    .then(async (g: Goggles) => { setGoggles(g); if (!g.busy) setS((await army().bellyflop.get()).settings); })
+    .catch((e: Error) => setError(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "")));
+  useEffect(() => { askGoggles("status"); }, []);
   useEffect(() => {
     if (!goggles?.busy) return;
-    const t = setTimeout(() => army().bellyflop.goggles("status").then(setGoggles).catch(() => {}), 500);
+    const t = setTimeout(() => askGoggles("status"), 500);
     return () => clearTimeout(t);
   }, [goggles]);
   const save = (patch: Partial<Settings>) => { setError(""); army().bellyflop.set(patch).then(setS).catch((e: Error) => setError(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""))); };
@@ -99,20 +101,21 @@ export function BellyflopSettings() {
         </div>}
       </section>
       <section className="settings-group">
-        <h2 className="label">Apps that draw themselves</h2>
+        <h2 className="label">goggles</h2>
         <div className="setting-row">
-          <div><b>goggles</b><p>Game engines, image editors and games show Windows almost none of their buttons. goggles is our own small model that finds them in the window's picture, on this computer, so the agent can click them by number. The first time you turn it on it downloads about 140 MB.</p></div>
-          <select aria-label="goggles" value={s.goggles || "off"} onChange={e => { const v = e.target.value as Settings["goggles"]; save({ goggles: v }); if (v !== "off") fetchGoggles(); }}>
+          <div><b>Our own model</b><p>Image editors, game engines and games show Windows almost none of their buttons. goggles finds them in the window's picture, so the agent can click them by number. We trained this small model ourselves. It runs on this computer and sends nothing anywhere.</p>
+            <p role="status">{goggles?.busy ? `Downloading: ${Math.round(goggles.done / 1e6)} of ${Math.round(goggles.total / 1e6)} MB.` : goggles?.error ? goggles.error : goggles?.ready ? "Downloaded, 154 MB on disk." : "Not downloaded. The download is 140 MB."}</p></div>
+          <Button className="secondary" disabled={!goggles || goggles.busy} onClick={() => askGoggles(goggles?.ready ? "remove" : "download")}>{goggles?.busy ? `${Math.floor(goggles.done / goggles.total * 100)}%` : goggles?.ready ? "Remove" : goggles?.error ? "Try again" : "Download"}</Button>
+        </div>
+        <div className="setting-row">
+          <div><b>Run it on</b><p>{goggles?.ready ? "" : "Download the model first. "}Graphics card: any card with DirectX 12 (NVIDIA, AMD or Intel), uses about 300 MB of its memory and reads a screen in about 0.15 seconds (measured on an RTX 3070 Ti). Processor: needs no graphics card, about 1.3 seconds. Automatic uses the graphics card when it can.</p></div>
+          <select aria-label="Run goggles on" value={s.goggles || "off"} disabled={!goggles?.ready} onChange={e => save({ goggles: e.target.value as Settings["goggles"] })}>
             <option value="off">Off</option>
             <option value="auto">Automatic</option>
-            <option value="gpu">Graphics card (fastest)</option>
-            <option value="cpu">Processor (slower)</option>
+            <option value="gpu">Graphics card</option>
+            <option value="cpu">Processor</option>
           </select>
         </div>
-        {gogglesOn && goggles && !goggles.ready && <div className="setting-row">
-          <div><b>{goggles.busy ? "Downloading goggles" : goggles.error ? "goggles could not be downloaded" : "goggles is not downloaded yet"}</b><p role="status">{goggles.busy ? `${Math.round(goggles.done / 1e6)} of ${Math.round(goggles.total / 1e6)} MB. Until it is here, only the text of these windows is read.` : goggles.error || "Without its files, only the text of these windows is read."}</p></div>
-          <Button className="secondary" disabled={goggles.busy} onClick={fetchGoggles}>{goggles.busy ? `${Math.floor(goggles.done / goggles.total * 100)}%` : goggles.error ? "Try again" : "Download"}</Button>
-        </div>}
       </section>
       <section className="settings-group">
         <h2 className="label">Pictures</h2>

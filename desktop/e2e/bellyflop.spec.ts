@@ -13,7 +13,7 @@ test('bellyflop settings save live and list custom providers as image models', a
     { name: 'Evren', model: 'qwen3.8-flash-next', baseURL: 'https://example.invalid/v1', icon: 'default', api: 'chat' },
     { name: 'Evren', model: 'glm-5.3', baseURL: 'https://example.invalid/v1', icon: 'default', api: 'chat' },
   ]));
-  // goggles' files are already here, so turning it on downloads nothing
+  // goggles' files are already here, so nothing is downloaded
   const gogglesDir = path.join(home, '.dispatch', 'tools', 'bellyflop', 'goggles');
   if (!process.env.GOGGLES_DOWNLOAD) { fs.mkdirSync(gogglesDir, { recursive: true }); for (const f of ['goggles-r6.onnx', 'onnxruntime.dll', 'DirectML.dll']) fs.writeFileSync(path.join(gogglesDir, f), ''); }
   const env = { ...process.env, HOME: home, DISPATCH_TEST_HOME: home, DISPATCH_HOME: home, VITE_DEV_SERVER_URL: '' };
@@ -58,15 +58,25 @@ test('bellyflop settings save live and list custom providers as image models', a
     expect(onTop).toBe(true);
     await page.screenshot({ path: (process.env.BELLYFLOP_SHOT || 'e2e/screens/bellyflop-settings.png').replace(/\.png$/, '-picker.png') });
     await page.keyboard.press('Escape');
-    await expect(page.getByLabel('goggles', { exact: true })).toHaveValue('off');
-    await page.getByLabel('goggles', { exact: true }).selectOption('auto');
-    await expect.poll(() => saved().goggles).toBe('auto');
+    // goggles: nothing to choose before the model is here; then off, automatic, graphics card or processor
+    const gogglesOn = page.getByLabel('Run goggles on');
     if (process.env.GOGGLES_DOWNLOAD) {
-      await expect(page.getByText('Downloading goggles')).toBeVisible();
-      await page.waitForTimeout(700);
+      await expect(gogglesOn).toBeDisabled();
+      await gogglesOn.scrollIntoViewIfNeeded();
       await page.screenshot({ path: process.env.GOGGLES_DOWNLOAD });
-    }
-    await expect(page.getByText('goggles', { exact: false }).filter({ hasText: /^(Downloading goggles|goggles (is not|could not))/ })).toHaveCount(0, { timeout: 60000 });
+      await page.getByRole('button', { name: 'Download', exact: true }).click();
+      await expect.poll(() => saved().goggles, { timeout: 120000 }).toBe('auto');
+      await expect(gogglesOn).toHaveValue('auto');
+    } else await expect(gogglesOn).toHaveValue('off');
+    await gogglesOn.selectOption('cpu');
+    await expect.poll(() => saved().goggles).toBe('cpu');
+    await gogglesOn.selectOption('gpu');
+    await expect.poll(() => saved().goggles).toBe('gpu');
+    if (process.env.GOGGLES_DOWNLOAD) await page.screenshot({ path: process.env.GOGGLES_DOWNLOAD.replace('.png', '-ready.png') });
+    await page.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(gogglesOn).toBeDisabled();
+    await expect.poll(() => saved().goggles).toBe('off');
+    expect(fs.existsSync(path.join(gogglesDir, 'goggles-r6.onnx'))).toBe(false);
     await page.getByLabel('Pointer speed').selectOption('slow');
     await expect.poll(() => saved().speed).toBe('slow');
     await expect(page.getByRole('button', { name: 'Test' })).toBeVisible();

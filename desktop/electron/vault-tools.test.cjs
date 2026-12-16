@@ -9,6 +9,8 @@ const { create } = require('./memory.cjs');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-vt-'));
 const put = (root, rel, text) => { const f = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
 const rm = d => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+// a killed server keeps its index file open until it has really exited, and rm blocks the exit event while it retries
+const stop = servers => Promise.all(servers.map(c => c.exitCode !== null || c.signalCode !== null ? null : new Promise(r => { c.once('exit', r); c.kill(); })));
 const read = (root, rel) => fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
 async function withVault(fn) {
   const root = tmp(), state = tmp(); let v;
@@ -157,7 +159,7 @@ test('MCP: vault off keeps the tool list; vault on adds tools, writes wait for a
     const refused = await on.tool('memory_note_create', { path: 'notes/x.md', content: 'password: hunter22secret' });
     assert.equal(refused.isError, true); assert.match(refused.content[0].text, /Refused/);
     m.vault.close();
-  } finally { for (const c of servers) c.kill(); for (const d of [root, home, ws]) rm(d); }
+  } finally { await stop(servers); for (const d of [root, home, ws]) rm(d); }
 });
 
 // A workspace with vault mode on and every boss write asking first (askBeforeSave).
@@ -321,5 +323,5 @@ test('MCP: a write without its required fields is refused before it becomes a su
     const create = await on.tool('memory_note_edit', { path: 'notes/yeni.md', expected_sha256: null, content: 'Uydurma not.', note: 'Yeni not.' });
     assert.notEqual(create.isError, true, create.content[0].text);
     m.vault?.close();
-  } finally { for (const c of servers) c.kill(); w.done(); }
+  } finally { await stop(servers); w.done(); }
 });

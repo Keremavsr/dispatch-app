@@ -1,5 +1,5 @@
 // goggles (github.com/fatihacan1/goggles): the small model Bellyflop uses to find controls in windows that draw their own
-// interface. It is not in the installer (about 140 MB to download): its files come the first time the user turns it on, into
+// interface. It is not in the installer (about 140 MB to download): its files come when the user asks for them on the Bellyflop page, into
 // ~/.dispatch/tools/bellyflop/goggles, where bellyflop.exe looks for them. The runtime is ONNX Runtime with DirectML,
 // which runs on any DirectX 12 graphics card and on the processor, so nobody has to install CUDA.
 const fs = require('node:fs');
@@ -64,6 +64,7 @@ function ensure(sources = SOURCES, fetchImpl = fetch) {
   if (running) return running;
   const todo = missing(sources);
   error = '';
+  sweep();
   if (!todo.length) return Promise.resolve();
   done = sources.filter(s => !todo.includes(s)).reduce((n, s) => n + s.size, 0);
   running = (async () => {
@@ -90,4 +91,21 @@ function ensure(sources = SOURCES, fetchImpl = fetch) {
   return running;
 }
 
-module.exports = { dir, status, ensure, SOURCES };
+/** Deletes the model and its runtime. An agent at work may have the runtime loaded: Windows does not delete such a file
+ *  but lets it be renamed, so it is put aside and deleted later. */
+function remove(sources = SOURCES) {
+  if (running) throw new Error('goggles is still downloading.');
+  error = ''; done = 0;
+  for (const f of new Set(sources.flatMap(s => [...s.files, ...(s.zip || []).map(z => path.basename(z))]))) {
+    const file = path.join(dir(), f);
+    if (fs.existsSync(file)) fs.renameSync(file, `${file}.${Date.now()}.old`);
+  }
+  sweep();
+}
+function sweep() {
+  let names = [];
+  try { names = fs.readdirSync(dir()); } catch {}
+  for (const n of names) if (n.endsWith('.old')) try { fs.rmSync(path.join(dir(), n), { force: true }); } catch {} // still in use: next time
+}
+
+module.exports = { dir, status, ensure, remove, SOURCES };

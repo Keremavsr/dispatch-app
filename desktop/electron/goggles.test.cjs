@@ -26,5 +26,8 @@ test('goggles: downloads only what is missing, and never keeps a wrong file', as
     fs.rmSync(path.join(g.dir(), 'm.onnx')); // a file that goes missing comes back
     await g.ensure([src], get(body));
     assert.equal(fs.readFileSync(path.join(g.dir(), 'm.onnx'), 'utf8'), 'a model');
+    g.remove([src]);
+    assert.deepEqual(fs.readdirSync(g.dir()), []);
+    assert.equal(g.status([src]).ready, false);
   } finally { if (before === undefined) delete process.env.DISPATCH_HOME; else process.env.DISPATCH_HOME = before; fs.rmSync(home, { recursive: true, force: true }); }
 });
