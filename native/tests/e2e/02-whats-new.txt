@@ -1,0 +1,6 @@
+# The note of this version: one click opens it, Close puts it away.
+click id:whats-new
+see id:notes-no
+shot e2e-note
+click id:notes-no
+gone id:notes-no

@@ -1,0 +1,10 @@
+# The sample operation opens, a message goes out and an answer comes back.
+see label:"Message boss…"
+click label:"Message boss…"
+type selam
+key enter
+see label:"Received: selam"
+click id:Terminal
+gone label:"Message boss…"
+click id:Chat
+see label:"Message boss…"

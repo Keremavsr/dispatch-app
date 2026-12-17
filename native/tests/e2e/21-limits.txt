@@ -1,0 +1,16 @@
+# The limits card stays while the pointer goes into it, also slantwise over the neighbour, and Refresh can be pressed.
+move label:"Claude Code"
+see id:usage-refresh
+move id:usage-refresh
+wait 1
+see id:usage-refresh
+move label:"Claude Code"
+move label:"Codex"
+move id:usage-refresh
+wait 1
+see id:usage-refresh
+click id:usage-refresh
+wait 1
+see id:usage-refresh
+away
+gone id:usage-refresh

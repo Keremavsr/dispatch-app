@@ -97,6 +97,7 @@ export function Office({ boss = "boss", agents, messages, working, onReady, acti
       {kind && kind !== "music" && !running && <button type="button" className="office-load" onClick={() => setClicked(true)}><span>{current?.label}</span><small>Click to load the scene</small></button>}
       {/* One quiet pill with the current scene; pointing at it (or tabbing in) slides the other scenes out. */}
       <div className="office-bar" role="group" aria-label="Office scene">
+        <svg className="office-more" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 4.5 6 8l3.5 3.5" /></svg>
         {SCENES.map(s => <button key={s.id} type="button" className={"office-seg" + (s.id === kind ? " on" : "")} aria-pressed={s.id === kind} title={s.id === kind ? s.hint : undefined} onClick={() => pick(s.id)}>{s.label}</button>)}
       </div>
       {hint && running && current && (

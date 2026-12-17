@@ -1,0 +1,6 @@
+# The Ask panel opens and its button closes it. Closed, it stays loaded out of sight.
+click id:ask
+see id:aside-model
+click id:aside-close
+wait 1
+see id:ask

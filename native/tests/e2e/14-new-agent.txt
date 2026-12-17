@@ -1,0 +1,5 @@
+# The window for another agent opens from Team; escape puts it away.
+click id:enlist
+see id:enlist-yes
+key escape
+gone id:enlist-yes

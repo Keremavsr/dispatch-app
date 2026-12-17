@@ -1,0 +1,12 @@
+# The music is drawn by the window itself: there at once, and the other scenes are one click away.
+click id:office
+click label:"Music"
+see id:music-play
+click id:ask
+see id:music-play
+key escape
+key ctrl-j
+wait 1
+gone id:music-play
+key ctrl-j
+see id:music-play

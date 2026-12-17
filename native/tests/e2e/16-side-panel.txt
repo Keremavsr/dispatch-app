@@ -1,0 +1,6 @@
+# The right panel goes and comes back. Closed, it stays loaded out of sight, so only its return can be checked.
+see id:Activity
+click id:side
+wait 1
+click id:side
+see id:Activity

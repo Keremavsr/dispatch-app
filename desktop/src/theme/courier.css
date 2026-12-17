@@ -199,7 +199,7 @@
 
 /* ---------- Music scene: the courier woodblock behind the agent ---------- */
 :root[data-theme="courier"] .music-scene { background: #000; }
-:root[data-theme="courier"] .music-backdrop { inset: 0; background: #000 url("/scenes/courier.jpg") right 68% / cover no-repeat !important; filter: none; transform: none; animation: courier-pan 40s ease-in-out infinite alternate; }
+:root[data-theme="courier"] .music-backdrop { inset: 0 -4px 0 0; background: #000 url("/scenes/courier.jpg") right 68% / cover no-repeat !important; filter: none; transform: none; animation: courier-pan 40s ease-in-out infinite alternate; }
 :root[data-theme="courier"] .music-backdrop::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #000 0%, rgba(0,0,0,.72) 32%, rgba(0,0,0,0) 62%), linear-gradient(0deg, rgba(0,0,0,.55), transparent 40%); }
 @keyframes courier-pan { to { background-position: right 58%; } }
 /* Spotify-style: the cover big at the top left, the track and its controls under it */

@@ -786,6 +786,10 @@ main.main { grid-area: main; overflow: hidden; display: flex; flex-direction: co
 .office-seg.on { max-width: 90px; padding: 0 12px; opacity: 1; }
 .office-bar:hover .office-seg, .office-bar:focus-within .office-seg { max-width: 90px; padding: 0 12px; opacity: 1; }
 .office-bar:hover .office-seg:not(.on), .office-bar:focus-within .office-seg:not(.on) { transition-delay: 0ms, 0ms, 80ms, 0ms, 0ms; }
+/* A small arrow says that more scenes are folded away at the left; it goes when they are out. */
+.office-more { flex: none; align-self: center; width: 20px; height: 14px; fill: none; stroke: var(--text-2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: width 200ms ease, opacity 150ms ease; }
+.office-bar:hover .office-more, .office-bar:focus-within .office-more { width: 0; opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .office-more { transition: none; } }
 .office-seg:hover { background: var(--hover); color: var(--text); }
 .office-seg.on, .office-seg.on:hover { background: var(--primary); color: var(--text-on-primary); }
 .office-seg:focus-visible, .office-hint-x:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

@@ -1,0 +1,22 @@
+//! The language of the interface. English is the source; Turkish replaces whole strings of the interface. Chats, terminals
+//! and the editor are never touched.
+use gpui_kit::SharedString;
+use std::{collections::HashMap, sync::{LazyLock, atomic::{AtomicBool, Ordering::Relaxed}}};
+
+static WORDS: LazyLock<HashMap<String, String>> = LazyLock::new(|| serde_json::from_str(include_str!("tr.json")).expect("tr.json"));
+static TURKISH: AtomicBool = AtomicBool::new(false);
+pub fn turkish() -> bool { TURKISH.load(Relaxed) }
+pub fn code() -> &'static str { if turkish() { "tr" } else { "en" } }
+pub fn load() { TURKISH.store(crate::native::pref("lang").as_deref() == Some("tr"), Relaxed); }
+pub fn set(lang: &str) { crate::native::set_pref("lang", lang); TURKISH.store(lang == "tr", Relaxed); }
+/// The same words in the language of the interface.
+pub fn tr(text: impl Into<SharedString>) -> SharedString { let s = text.into(); if turkish() { known(&s).map(SharedString::from).unwrap_or(s) } else { s } }
+fn known(s: &str) -> Option<&'static str> { WORDS.get(s.trim()).map(|w| w.as_str()) }
+/// Capitals for headings: Turkish has two kinds of i, names keep theirs.
+pub fn heading(text: impl Into<SharedString>) -> String { let s = text.into(); if let Some(t) = known(&s).filter(|_| turkish()) { t.replace('i', "İ").replace('ı', "I").to_uppercase() } else { s.to_uppercase() } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[::core::prelude::v1::test] fn the_dictionary_is_whole() { assert!(WORDS.len() > 300); assert_eq!(known("Settings"), Some("Ayarlar")); assert_eq!(known("no such words"), None); assert!(WORDS.values().all(|v| !v.trim().is_empty())); }
+}

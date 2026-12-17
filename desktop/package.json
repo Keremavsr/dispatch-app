@@ -1,6 +1,6 @@
 {
   "name": "dispatch-desktop",
-  "version": "0.1.54",
+  "version": "0.2.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "main": "electron/main.cjs",
@@ -12,6 +12,7 @@
     "test": "vitest run && node --test electron/*.test.cjs",
     "e2e": "playwright test",
     "dist": "npm run build:core && npm run build && electron-builder && node scripts/clean-release.cjs",
+    "dist:native": "node scripts/dist-native.cjs",
     "clean:release": "node scripts/clean-release.cjs",
     "postinstall": "node scripts/postinstall.cjs"
   },

@@ -1,0 +1,19 @@
+{
+  "id": "courier",
+  "name": "Courier",
+  "colors": {
+    "bg": "#000000", "surface": "#111113", "raised": "#1c1c1e", "overlay": "#1c1c1e", "hover": "#232325",
+    "selected": "#2c2c2e", "line": "#242426", "line_strong": "#2f2f32",
+    "text": "#f5f5f7", "text_2": "#a1a1a6", "text_3": "#6e6e73", "on_primary": "#0b0b0c", "primary": "#f5f5f7",
+    "danger": "#ff453a", "focus": "#0a84ff", "working": "#30d158", "waiting": "#ff9f0a", "idle": "#6e6e73",
+    "diff_add": "#30d158", "diff_del": "#ff453a", "link": "#4ea4f6",
+    "term_bg": "#0a0a0b", "term_fg": "#e5e5ea", "term_cursor": "#f5f5f7", "term_selection": "#3a3a3c",
+    "card_ink": "#111111", "card_front": "#efe9dc", "switch_on": "#34c26b"
+  },
+  "cards": ["#e9b949", "#8fa08a", "#f46049", "#8b8ff0", "#d9a066", "#7fb4c9"],
+  "agents": ["#e9a46a", "#7fb4ff", "#c79cf2", "#6fd0b0", "#f08fb0", "#d6c66a", "#7fd0e0", "#e5846a"],
+  "ansi": ["#1c1c1e", "#ff453a", "#30d158", "#ffd60a", "#4ea4f6", "#bf5af2", "#64d2ff", "#d1d1d6", "#6e6e73", "#ff6961", "#5be07c", "#ffe066", "#7cbcff", "#d19bf7", "#9be3ff", "#ffffff"],
+  "fonts": { "ui": "Geist", "mono": "Geist Mono", "display": "Dispatch Display" },
+  "shape": { "sm": 8, "md": 12, "lg": 22, "gutter": 8 },
+  "motion": { "fast": 160, "base": 260, "slow": 420, "curve": [0.19, 1.0, 0.22, 1.0], "spring": [320, 30, 1] }
+}

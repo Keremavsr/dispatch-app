@@ -1,0 +1,11 @@
+# The office opens above the chat and loads nothing until a scene is picked; closed, it is gone.
+click id:office
+see label:"Click to load the scene"
+click label:"Studio"
+gone label:"Click to load the scene"
+key ctrl-j
+wait 1
+key ctrl-j
+see label:"Click to load the scene"
+key ctrl-j
+gone label:"Click to load the scene"

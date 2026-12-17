@@ -1,0 +1,9 @@
+# Sharing on the network: the link appears, and goes away again.
+click id:settings
+wait 1
+scroll 700 600 0 -520
+wait 1
+click id:rm-share
+see id:rm-copy
+click id:rm-share
+gone id:rm-copy

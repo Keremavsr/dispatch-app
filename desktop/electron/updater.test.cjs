@@ -26,3 +26,8 @@ test('updater: create in unpackaged mode returns disabled updater state', async 
     delete require.cache[require.resolve('./updater.cjs')];
   }
 });
+
+test('updater: only a real note counts', () => {
+  const { noteOf } = require('./updater.cjs');
+  assert.equal(noteOf({ releaseNotes: '- Faster\n' }), '- Faster'); assert.equal(noteOf({ releaseNotes: '<p>from GitHub</p>' }), ''); assert.equal(noteOf({ releaseNotes: 'No content.' }), ''); assert.equal(noteOf({}), '');
+});

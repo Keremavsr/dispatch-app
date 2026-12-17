@@ -1,0 +1,5 @@
+click id:settings
+click id:zoom-in
+see label:"110%"
+click id:zoom-out
+see label:"100%"

@@ -23,3 +23,21 @@ node_modules/
 
 # separate repo (screen element detector)
 /goggles/
+
+# native window: what tests and previews leave behind, notes and starters that only make sense on one computer
+/native/shots/
+/native/.preview-home/
+/native/parity/
+/native/target/
+/native/build.log
+/native/KALDIGIMIZ-YER.md
+/native/*.cmd
+/native/*.ps1
+/native/tools/__pycache__/
+/native/tools/real*
+/native/tools/talk.py
+/native/tools/luna.sh
+/native/tools/TEST-GUIDE.md
+/native/tools/tester.py
+/desktop/dist-office/
+/native/.cargo/

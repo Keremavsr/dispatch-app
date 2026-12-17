@@ -61,6 +61,8 @@ npm run build:core
 npm run dev
 ```
 
+On Windows the window itself is a Rust program in [native/](native) (it needs [Rust](https://rustup.rs)); the core it talks to is the one in `desktop/electron`. `npm run dist:native` builds the installer. The commands above run the interface that macOS uses.
+
 `npm run dev -- --demo` runs with fake agents, so you can try everything without any provider. More in [desktop/README.md](desktop/README.md).
 
 ## How agents talk

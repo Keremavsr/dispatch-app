@@ -1,0 +1,1 @@
+dispatch-display-700.ttf is Barlow Condensed Bold by the Barlow Project Authors, renamed because Windows takes "Condensed" in a family name for a width. Geist and Geist Mono by Vercel. All under the SIL Open Font License 1.1.

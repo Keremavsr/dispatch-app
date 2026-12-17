@@ -4,11 +4,18 @@
 // Installing restarts Dispatch; chats and settings live in ~/.dispatch, untouched.
 const { app } = require('electron');
 
+// What changed, when the release carries a note (desktop/release-notes.md). Without one GitHub's own page text arrives as
+// HTML, which is not meant for this window.
+const noteOf = i => { const n = typeof i?.releaseNotes === 'string' ? i.releaseNotes.trim() : ''; return !n || /^</.test(n) || n === 'No content.' ? '' : n.slice(0, 8000); };
+
 function create({ notify, onBeforeInstall = () => {} }) {
-  const state = { current: app.getVersion(), available: '', ready: false, progress: 0, checking: false, checked: 0, error: '', enabled: false };
+  const state = { current: app.getVersion(), available: '', ready: false, progress: 0, checking: false, checked: 0, error: '', enabled: false, notes: '' };
   // Mutate in place: the mac updater holds this same object, so a replaced copy would leave it reading ready=false forever.
   const set = patch => { Object.assign(state, patch); notify('update', { ...state }); };
-  if (!app.isPackaged || process.env.DISPATCH_TEST_HOME) return { status: () => state, check: async () => state, install: () => false, focus: () => {} };
+  if (!app.isPackaged || process.env.DISPATCH_TEST_HOME) {
+    if (process.env.DISPATCH_TEST_UPDATE) Object.assign(state, JSON.parse(process.env.DISPATCH_TEST_UPDATE)); // tests: another version, and an update that is ready
+    return { status: () => state, check: async () => state, install: () => { if (!state.ready) return false; set({ current: state.available, available: '', ready: false }); return true; }, focus: () => {} };
+  }
   if (process.platform === 'darwin') return macUpdater({ state, set, onBeforeInstall });
   const { autoUpdater } = require('electron-updater');
   state.enabled = true;
@@ -16,10 +23,10 @@ function create({ notify, onBeforeInstall = () => {} }) {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.logger = { info: m => console.log('[update]', m), warn: m => console.warn('[update]', m), error: m => console.error('[update]', m), debug: () => {} };
   // A newer release than the one already downloaded: that one is what Install gets once it is in (ready again on download).
-  autoUpdater.on('update-available', i => set({ available: i.version, error: '', ...(state.ready && i.version !== state.available ? { ready: false, progress: 0 } : {}) }));
+  autoUpdater.on('update-available', i => set({ available: i.version, notes: noteOf(i), error: '', ...(state.ready && i.version !== state.available ? { ready: false, progress: 0 } : {}) }));
   autoUpdater.on('update-not-available', () => set({ available: '', error: '' }));
   autoUpdater.on('download-progress', p => set({ progress: Math.round(p.percent || 0) }));
-  autoUpdater.on('update-downloaded', i => set({ available: i.version, ready: true, progress: 100 }));
+  autoUpdater.on('update-downloaded', i => set({ available: i.version, notes: noteOf(i), ready: true, progress: 100 }));
   autoUpdater.on('error', e => set({ checking: false, error: String(e?.message || e).split('\n')[0] }));
   let busy = false;
   // Keeps checking after an update is downloaded: when several releases come out before the user installs, it moves
@@ -108,4 +115,4 @@ open "$1"
   app.whenReady().then(() => { setTimeout(check, 8000); setInterval(check, 30 * 60e3).unref?.(); });
   return { status: () => state, check, focus: () => { if (Date.now() - state.checked > 10 * 60e3) void check(); }, install };
 }
-module.exports = { create };
+module.exports = { create, noteOf };

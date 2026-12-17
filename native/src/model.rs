@@ -1,0 +1,255 @@
+//! What the interface knows: the team, the conversation, who is working. Views read it and redraw when it changes.
+use crate::core::{Core, Event, home};
+use futures::{StreamExt, channel::mpsc};
+use gpui_kit::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, time::{Duration, Instant}};
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Message { pub id: String, pub from: String, pub to: String, pub text: String, #[serde(default)] pub time: String, #[serde(default)] pub via: Option<String>, #[serde(default)] pub kind: Option<String> }
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent { pub name: String, pub provider: String, pub model: String, pub effort: String, pub permission: String, pub stopped: bool, pub lead: String }
+impl Agent {
+    pub fn new(name: &str, t: &Value, stopped: bool) -> Self { let g = |k: &str| t[k].as_str().unwrap_or("").to_string(); Self { name: name.into(), provider: g("provider"), model: if g("model").is_empty() { "default".into() } else { g("model") }, effort: g("effort"), permission: g("permission"), stopped, lead: String::new() } }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Step { pub kind: String, pub id: String, pub tool: String, pub text: String, pub ok: Option<bool>, pub act: String, pub target: String, pub detail: Value, pub output: Option<String> }
+#[derive(Clone, Debug)]
+pub struct Trail { pub steps: Vec<Step>, pub live: bool, pub since: Instant, pub took: Option<Duration>, pub followed: bool }
+#[derive(Clone, PartialEq)]
+pub enum Link { Starting, Ready, Failed(String) }
+pub enum Feed { Terminal(String, String), Restarted(String), ProviderDone(Value), Accounts, Files(String), Note(String, Value) }
+
+pub struct Store {
+    pub core: Option<Core>, pub link: Link, pub project: PathBuf, pub workspace: String, pub operation: Option<String>, pub title: String,
+    pub agents: Vec<Agent>, pub selected: String, pub messages: Vec<Message>, pub trails: HashMap<String, Trail>, pub attention: HashMap<String, String>, /// What each agent asks the user, and how full its conversation is.
+    pub questions: HashMap<String, Value>, pub contexts: HashMap<String, Value>,
+    pub usage: Value, pub changes: Value, pub outputs: Vec<Value>, pub shells: Value, pub prefs: Value, pub pages: HashMap<String, Result<Value, String>>, pub error: Option<String>, pub toast: Option<(u64, String)>, pub templates: Value, pub tabs: Value, pub side: Value, pub recent: Vec<String>, loading: HashSet<String>, pending: u64, /// The size of each program's screen, when it last said something, whether this tab still needs a folder, and what is being opened.
+    pub dims: HashMap<String, (usize, usize)>, heard: HashMap<String, Instant>, pub needs_folder: bool, pub update: Value, pub remote: Value, turn: u64, pub starting: HashSet<String>, pub opening: Option<&'static str>,
+}
+impl EventEmitter<Feed> for Store {}
+
+fn agents_of(op: &Value) -> Vec<Agent> {
+    op["agents"].as_array().into_iter().flatten().filter_map(|a| { let mut t = a["template"].clone(); if !t.is_object() { t = json!({}); } for k in ["provider", "model"] { if t[k].as_str().is_none_or(str::is_empty) { t[k] = a[k].clone(); } } Some(Agent { lead: a["enlistedBy"].as_str().unwrap_or("").into(), ..Agent::new(a["name"].as_str()?, &t, a["stopped"] == json!(true)) }) }).collect()
+}
+pub fn steps_of(v: &Value) -> Vec<Step> { v.as_array().into_iter().flatten().map(|s| { let g = |k: &str| s[k].as_str().unwrap_or("").to_string(); Step { kind: g("kind"), id: g("id"), tool: g("tool"), text: g("text"), ok: s["result"]["ok"].as_bool(), act: g("act"), target: g("target"), detail: s["detail"].clone(), output: s["result"]["output"].as_str().map(String::from) } }).collect() }
+
+impl Store {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let home = home(); let tabs: Value = std::fs::read(home.join(".dispatch/tabs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); let project = tabs["active"].as_str().or(tabs["tabs"][0].as_str()).map(String::from).filter(|_| crate::core::live()).map_or_else(|| std::fs::read_to_string(home.join("last-project")), Ok).map(PathBuf::from).ok().filter(|p| p.is_dir()).unwrap_or_else(|| home.join("project"));
+        let mut s = Self { core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), questions: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, starting: HashSet::new(), opening: None };
+        if let Some((op, messages)) = crate::native::last_operation(&project) { s.take_operation(&op); s.messages = messages; }
+        s.boot(home, project, cx); s
+    }
+    fn take_operation(&mut self, op: &Value) { self.operation = op["id"].as_str().map(Into::into); self.title = op["name"].as_str().unwrap_or("").into(); self.agents = agents_of(op); if !self.agents.iter().any(|a| a.name == self.selected) { self.selected = self.agents.first().map(|a| a.name.clone()).unwrap_or_else(|| "boss".into()); } }
+
+    fn boot(&mut self, home: PathBuf, project: PathBuf, cx: &mut Context<Self>) {
+        let (tx, mut rx) = mpsc::unbounded::<Event>();
+        let start = cx.background_spawn(async move {
+            let core = Core::start(&home, &project)?; core.wait()?;
+            let c = core.clone(); std::thread::spawn(move || c.events(tx));
+            let mut info = core.invoke("info", json!([]))?;
+            if !crate::core::live() && std::env::var_os("DISPATCH_NATIVE_REAL").is_none() && info["operations"].as_array().is_none_or(|o| o.is_empty()) { core.invoke("dev:mock", json!([]))?; info = core.invoke("info", json!([]))?; }
+            if let Some(w) = info["workspace"].as_str() { if !crate::core::live() { let _ = std::fs::write(home.join("last-project"), w); } }
+            let op = match info["operations"][0]["id"].as_str() { Some(id) => core.invoke("operations:resume", json!([id]))?, None => Value::Null };
+            let c = core.clone(); std::thread::spawn(move || { let _ = c.invoke("core:restore-tabs", json!([])); });
+            anyhow::Ok((core, info, op))
+        });
+        cx.spawn(async move |this, cx| {
+            let got = start.await;
+            let ok = this.update(cx, |s, cx| {
+                match got {
+                    Ok((core, info, r)) => {
+                        s.core = Some(core); s.link = Link::Ready;
+                        if let Some(w) = info["workspace"].as_str() { s.project = w.into(); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
+                        s.needs_folder = info["needsFolder"] == json!(true) || std::env::var_os("DISPATCH_NATIVE_GATE").is_some(); cx.emit(Feed::Note("opened".into(), json!(!r.is_null()))); if !r.is_null() { s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } }
+                        for a in s.agents.clone() { s.started(a.name, cx); }
+                        s.refresh(cx); true
+                    }
+                    Err(e) if e.to_string() == crate::core::OTHER => { cx.quit(); false }
+                    Err(e) => { s.link = Link::Failed(e.to_string()); cx.notify(); false }
+                }
+            }).unwrap_or(false);
+            if !ok { return }
+            while let Some(e) = rx.next().await { if this.update(cx, |s, cx| s.on_event(e, cx)).is_err() { break } }
+        }).detach();
+        // Small data that the old interface also asked for every few seconds.
+        cx.spawn(async move |this, cx| { let mut n = 0u32; loop { cx.background_executor().timer(Duration::from_secs(1)).await; n += 1; if this.update(cx, |s, cx| { s.follow_quiet(cx); if n % 5 == 0 { s.refresh(cx); } }).is_err() { break } } }).detach();
+    }
+    fn started(&mut self, name: String, cx: &mut Context<Self>) { cx.emit(Feed::Restarted(name.clone())); self.wake(name, cx); }
+    /// Some programs draw nothing after their first question until their screen changes size (Claude's "trust this
+    /// folder"). So in its first seconds an agent that went quiet gets its size again: one column more and back.
+    pub fn wake(&self, name: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| for wait in [1500u64, 2500, 3000, 4000, 6000] {
+            cx.background_executor().timer(Duration::from_millis(wait)).await;
+            for more in [1, 0] {
+                let ok = this.update(cx, |s, cx| { if s.heard.get(&name).is_some_and(|h| more == 1 && h.elapsed() < Duration::from_millis(900)) || s.working(&name) { return } let (c, r) = s.dims.get(&name).copied().unwrap_or((118, 34)); if let Some(core) = s.core.clone() { let n = name.clone(); cx.background_spawn(async move { let _ = core.send("resize", json!([n, c + more, r])); }).detach(); } });
+                if ok.is_err() { return } cx.background_executor().timer(Duration::from_millis(150)).await;
+            }
+        }).detach();
+    }
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.fetch("usage:get", json!([]), cx, |s, v| { let new = s.usage != v; s.usage = v; new });
+        if self.templates.is_null() { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); }
+        self.fetch("tabs:list", json!([]), cx, |s, v| { let v = std::env::var("DISPATCH_NATIVE_TABS").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(v); let new = s.tabs != v; s.tabs = v; new });
+        if self.remote.is_null() { self.fetch("remote:state", json!([]), cx, |s, v| { s.remote = v; true }); }
+        if self.update.is_null() { self.fetch("update:status", json!([]), cx, |s, v| { s.update = std::env::var("DISPATCH_NATIVE_UPDATE").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(v); true }); }
+        if self.prefs.is_null() { self.fetch("ui:get", json!([]), cx, |s, v| { s.prefs = v; true }); }
+        self.fetch("git:changes", json!([]), cx, |s, v| { let new = s.changes != v; s.changes = v; new });
+        self.fetch("shell:list", json!([]), cx, |s, v| { let new = s.shells != v; s.shells = v; new });
+        self.fetch("outputs:list", json!([]), cx, |s, v| { let v = v.as_array().cloned().unwrap_or_default(); let new = s.outputs != v; s.outputs = v; new });
+        if std::env::var_os("DISPATCH_NATIVE_REHEARSAL").is_some() { return } // a played conversation has no agent behind it to ask
+        self.fetch("questions:list", json!([]), cx, |s, v| { let v: HashMap<String, Value> = serde_json::from_value(v).unwrap_or_default(); let new = s.questions != v; s.questions = v; new });
+        self.fetch("context:list", json!([]), cx, |s, v| { let v: HashMap<String, Value> = serde_json::from_value(v).unwrap_or_default(); let new = s.contexts != v; s.contexts = v; new });
+        self.fetch("attention:list", json!([]), cx, |s, v| { let v: HashMap<String, String> = serde_json::from_value(v).unwrap_or_default(); let new = s.attention != v; s.attention = v; new });
+    }
+    /// Shown at once and saved; what the core answers is what counts.
+    pub fn prefer(&mut self, patch: Value, cx: &mut Context<Self>) { if let (Some(v), Some(p)) = (self.prefs.as_object_mut(), patch.as_object()) { for (k, x) in p { v.insert(k.clone(), x.clone()); } } cx.notify(); }
+    /// Makes everything in the window bigger, smaller or normal again.
+    pub fn zoom(&mut self, dir: i32, cx: &mut Context<Self>) { let z = crate::zoom::next(crate::zoom::now(), dir); if z == crate::zoom::now() { return } crate::zoom::set(z); self.call("zoom:step", json!([dir]), cx, |_, _, _| {}); self.prefer(json!({ "zoom": z as f64 / 100. }), cx); }
+    /// The templates, models and added providers as they are now.
+    pub fn learn(&mut self, v: Value) { crate::assets::learn_icons(&v); self.templates = v; }
+    /// Runs a call off the UI thread and redraws only when `put` says something changed.
+    pub fn fetch(&mut self, channel: &'static str, args: Value, cx: &mut Context<Self>, put: impl FnOnce(&mut Self, Value) -> bool + 'static) {
+        let Some(core) = self.core.clone() else { return }; if !self.loading.insert(channel.into()) { return }
+        let job = cx.background_spawn(async move { core.invoke(channel, args) });
+        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { s.loading.remove(channel); if let Ok(v) = r && put(s, v) { cx.notify(); } }); }).detach();
+    }
+    pub fn load_page(&mut self, channel: &'static str, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else { return }; let key = format!("page:{channel}"); if !self.loading.insert(key.clone()) { return }
+        let job = cx.background_spawn(async move { core.invoke(channel, json!([])) });
+        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { s.loading.remove(&key); s.pages.insert(channel.into(), r.map_err(|e| e.to_string())); cx.notify(); }); }).detach();
+    }
+    /// Agents whose CLI reports no steps: ask whether they still work.
+    fn follow_quiet(&mut self, cx: &mut Context<Self>) {
+        let names: Vec<String> = self.trails.iter().filter(|(_, t)| t.live && !t.followed && t.since.elapsed() > Duration::from_secs(2)).map(|(n, _)| n.clone()).collect();
+        let Some(core) = self.core.clone() else { return };
+        for name in names { let (c, n) = (core.clone(), name.clone()); let job = cx.background_spawn(async move { c.invoke("agent:working", json!([n])) });
+            cx.spawn(async move |this, cx| { if let Ok(v) = job.await && v == json!(false) { let _ = this.update(cx, |s, cx| { s.end_turn(&name); cx.notify(); }); } }).detach(); }
+    }
+    fn end_turn(&mut self, name: &str) { if let Some(t) = self.trails.get_mut(name) && t.live { t.live = false; t.took = Some(t.since.elapsed()); } }
+
+    pub fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
+        let v = e.value; let name = v["name"].as_str().unwrap_or("").to_string();
+        match e.channel.as_str() {
+            "terminal" => { self.heard.insert(name.clone(), Instant::now()); cx.emit(Feed::Terminal(name, v["data"].as_str().unwrap_or("").into())); return }
+            "message" => if let Ok(m) = serde_json::from_value::<Message>(v) {
+                if self.messages.iter().any(|x| x.id == m.id) { return }
+                if m.to == "you" && self.trails.get(&m.from).is_some_and(|t| !t.followed) { self.end_turn(&m.from); }
+                match self.messages.iter_mut().find(|x| x.id.starts_with("pending-") && x.to == m.to && x.text == m.text) { Some(p) => *p = m, None => self.messages.push(m) }
+            },
+            "activity" => {
+                let t = self.trails.entry(name).or_insert_with(|| Trail { steps: vec![], live: true, since: Instant::now(), took: None, followed: true });
+                t.followed = true;
+                if v["turn"] == json!(true) { if !t.live || !t.steps.is_empty() { t.since = Instant::now(); } t.steps.clear(); t.live = true; t.took = None; }
+                t.steps.extend(steps_of(&v["steps"]));
+                for r in v["results"].as_array().into_iter().flatten() { if let Some(s) = t.steps.iter_mut().find(|s| !s.id.is_empty() && Some(s.id.as_str()) == r["id"].as_str()) { s.ok = r["ok"].as_bool(); s.output = r["output"].as_str().map(String::from); } }
+                if v["dropLastText"] == json!(true) && let Some(i) = t.steps.iter().rposition(|s| s.kind == "text") { t.steps.remove(i); }
+                let extra = t.steps.len().saturating_sub(80); t.steps.drain(..extra);
+                if v["turn"] == json!(false) { t.live = false; t.took = Some(t.since.elapsed()); }
+            }
+            "attention" => { match v["reason"].as_str() { Some(r) => { self.attention.insert(name, r.into()); } None => { self.attention.remove(&name); } } }
+            "question" => { if v["question"].is_null() { self.questions.remove(&name); } else { self.questions.insert(name, v["question"].clone()); } }
+            "core:gone" => { cx.quit(); return }
+            "tab-shown" => { self.reopen(cx); return }
+            "window:show" => { crate::shell::show(); return }
+            "window:badge" => { use base64::Engine as _; crate::shell::badge(base64::engine::general_purpose::STANDARD.decode(v["png"].as_str().unwrap_or("")).unwrap_or_default(), v["text"].as_str().unwrap_or("")); return }
+            "window:hide" => { crate::shell::hide(); return }
+            "moved-in" => { crate::lang::load(); cx.refresh_windows(); }
+            "update" => self.update = v,
+            // Another computer is there now, or this one again: everything on screen belongs to it.
+            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.reopen(cx); } }
+            "starting" => { if v["on"] == json!(true) { self.starting.insert(name); } else { self.starting.remove(&name); } }
+            "context" => { self.contexts.insert(name, v["context"].clone()); }
+            "enlisted" => if !self.agents.iter().any(|a| a.name == name) { let t = &v["template"]; self.agents.push(Agent::new(&name, t, false)); self.wake(name, cx); },
+            "agent-action" => match v["action"].as_str() { Some("dismiss") => self.agents.retain(|a| a.name != name), Some(a) => { let stop = a == "stop"; if let Some(x) = self.agents.iter_mut().find(|x| x.name == name) { x.stopped = stop; } if a == "restart" { self.started(name, cx); } } None => {} },
+            "agent-setting-applied" => { let x = v["value"].as_str().unwrap_or("").to_string(); self.set_field(&name, v["field"].as_str().unwrap_or(""), x); }
+            "tabs" => self.tabs = v,
+            "side-chat" => { self.load_side(cx); return }
+            "provider:done" => { cx.emit(Feed::ProviderDone(v)); return }
+            "templates-changed" | "teams-changed" | "workflows-changed" => { if e.channel == "templates-changed" { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); } cx.emit(Feed::Files(e.channel)); return }
+            "files-changed" | "tool:done" | "custom-tools-changed" | "connectors-changed" | "telegram" | "schedules" | "skills-changed" | "memory-changed" | "servers-changed" | "vpns-changed" | "servers-log" | "memory-candidates" | "move-clone" | "pack-open" | "tray-nav" | "voice-toggle" | "voice-live" | "voice-result" | "media:update" | "mobile:status" | "remote:dialog" => { cx.emit(Feed::Note(e.channel, v)); return }
+            "accounts-changed" => { cx.emit(Feed::Accounts); return }
+            "usage:update" => self.usage = v,
+            "tasks" => { self.pages.insert("tasks:list".into(), Ok(v)); }
+            "outputs" => self.outputs.extend(v.as_array().cloned().unwrap_or_default()),
+            "shells-changed" => { self.fetch("shell:list", json!([]), cx, |s, v| { s.shells = v; true }); return }
+            "send-error" => self.error = Some(v.as_str().unwrap_or("The message was not sent").into()),
+            _ => return,
+        }
+        cx.notify();
+    }
+    pub fn say(&mut self, to: String, text: String, cx: &mut Context<Self>) {
+        self.pending += 1; let id = format!("pending-{}", self.pending);
+        self.messages.push(Message { id: id.clone(), from: "you".into(), to: to.clone(), text: text.clone(), time: jiff::Timestamp::now().to_string(), via: None, kind: None });
+        self.trails.insert(to.clone(), Trail { steps: vec![], live: true, since: Instant::now(), took: None, followed: false });
+        cx.notify();
+        let Some(core) = self.core.clone() else { self.error = Some("Dispatch is still starting".into()); return };
+        if let Some(file) = std::env::var_os("DISPATCH_NATIVE_REHEARSAL") { return self.rehearse(file.into(), to, cx) }
+        let agent = to.clone(); let job = cx.background_spawn(async move { if text.trim() == "/compact" { core.invoke("context:compact", json!([to])) } else { core.invoke("send", json!([to, text])) } });
+        cx.spawn(async move |this, cx| { if let Err(e) = job.await { let _ = this.update(cx, |s, cx| { s.error = Some(e.to_string()); s.messages.retain(|m| m.id != id); s.end_turn(&agent); cx.notify(); }); } }).detach();
+    }
+    /// Preview only: plays a recorded turn (steps, then the answer) through the same path as real events, because the
+    /// sample agents do not report steps. Lines: {"after": ms, "channel": "...", "value": {...}}.
+    fn rehearse(&mut self, file: PathBuf, to: String, cx: &mut Context<Self>) {
+        let lines: Vec<Value> = std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect(); self.pending += 1; let n = self.pending;
+        cx.spawn(async move |this, cx| for mut l in lines {
+            cx.background_executor().timer(Duration::from_millis(l["after"].as_u64().unwrap_or(0))).await; let mut v = l["value"].take(); let channel = l["channel"].as_str().unwrap_or("").to_string();
+            if channel == "message" { v["id"] = json!(format!("rehearsal-{n}")); v["from"] = json!(to); v["to"] = json!("you"); v["time"] = json!(jiff::Timestamp::now().to_string()); } else { v["name"] = json!(to); }
+            if this.update(cx, |s, cx| s.on_event(Event { channel, value: v }, cx)).is_err() { break }
+        }).detach();
+    }
+    pub fn load_side(&mut self, cx: &mut Context<Self>) { self.fetch("side:state", json!([]), cx, |s, v| { let new = s.side != v; s.side = v; new }); }
+    fn set_field(&mut self, name: &str, field: &str, value: String) { if let Some(a) = self.agents.iter_mut().find(|a| a.name == name) { match field { "model" => a.model = value, "effort" => a.effort = value, "permission" => a.permission = value, _ => {} } } }
+    /// A short note that goes away by itself.
+    pub fn say_toast(&mut self, text: String, cx: &mut Context<Self>) {
+        self.pending += 1; let n = self.pending; self.toast = Some((n, text)); cx.notify();
+        cx.spawn(async move |this, cx| { cx.background_executor().timer(Duration::from_secs(5)).await; let _ = this.update(cx, |s, cx| if s.toast.as_ref().is_some_and(|t| t.0 == n) { s.toast = None; cx.notify(); }); }).detach();
+    }
+    /// Calls the core and hands the answer to `then`; a failure shows as the error note.
+    pub fn call(&mut self, channel: &'static str, args: Value, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Value, &mut Context<Self>) + 'static) {
+        let Some(core) = self.core.clone() else { self.error = Some("Dispatch is still starting".into()); cx.notify(); return }; let job = cx.background_spawn(async move { core.invoke(channel, args) });
+        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { match r { Ok(v) => then(s, v, cx), Err(e) => s.error = Some(e.to_string()) } cx.notify(); }); }).detach();
+    }
+    /// field: model, effort or permission. The core says whether it applied at once, waits, or restarted the agent.
+    pub fn set(&mut self, name: String, field: &'static str, value: String, cx: &mut Context<Self>) {
+        let channel = match field { "model" => "agent:set-model", "effort" => "agent:set-effort", _ => "agent:set-permission" };
+        self.call(channel, json!([name, value]), cx, move |s, r, cx| { let mode = r["mode"].as_str().unwrap_or("").to_string(); if mode != "queued" { s.set_field(&name, field, value); }
+            let how = match mode.as_str() { "applied" => "switched right away", "queued" => "queued; it applies when the agent is idle", "restarted" => "it restarted in the same conversation", "fresh" => "it cannot reopen this conversation, so it starts a new one", _ => "it applies when the agent starts" };
+            let field = match field { "model" => "Model", "effort" => "Effort", _ => "Permission mode" }; s.say_toast(format!("{field} changed for {name}: {how}."), cx); });
+    }
+    /// A new operation: a boss, or a whole team.
+    pub fn start(&mut self, args: Value, cx: &mut Context<Self>) { self.call("start", args, cx, |s, _, cx| s.reopen(cx)); }
+    pub fn resume(&mut self, id: String, cx: &mut Context<Self>) { self.call("operations:resume", json!([id]), cx, |s, r, cx| { s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.selected = "boss".into(); s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } for a in s.agents.clone() { s.started(a.name, cx); } }); }
+    /// Workspaces opened before, without the ones in temporary folders.
+    pub fn load_recent(&mut self, cx: &mut Context<Self>) { self.fetch("info", json!([]), cx, |s, v| { let l: Vec<String> = v["workspaces"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).filter(|w| !w.split(['/', '\\']).any(|p| p.eq_ignore_ascii_case("temp") || p.eq_ignore_ascii_case("tmp"))).map(String::from).collect(); let new = s.recent != l; s.recent = l; new }); }
+    /// Same agents, empty conversation.
+    /// The boss runs on something else now; `gone` is the agent that took its place.
+    pub fn new_boss(&mut self, template: &Value, gone: Option<String>, cx: &mut Context<Self>) {
+        if let Some(g) = gone { self.agents.retain(|a| a.name != g); } if let Some(a) = self.agents.iter_mut().find(|a| a.name == "boss") { *a = Agent::new("boss", template, false); }
+        self.selected = "boss".into(); self.trails.remove("boss"); self.questions.remove("boss"); self.contexts.remove("boss"); self.started("boss".into(), cx); self.refresh(cx); cx.notify();
+    }
+    pub fn new_chat(&mut self, cx: &mut Context<Self>) {
+        self.call("operation:reset", json!([]), cx, |s, r, cx| {
+            s.agents = agents_of(&json!({ "agents": r })); s.messages.clear(); s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); for a in s.agents.clone() { s.started(a.name, cx); } if !s.agents.iter().any(|a| a.name == s.selected && !a.stopped) { s.selected = "boss".into(); }
+            let bad: Vec<_> = r.as_array().into_iter().flatten().filter_map(|a| a["error"].as_str()).collect(); if !bad.is_empty() { s.error = Some(bad.join(" ")); }
+        });
+    }
+    /// Another project came to the front: read its team and conversation.
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        self.turn += 1; let turn = self.turn;
+        self.call("info", json!([]), cx, move |s, info, cx| {
+            if s.turn != turn { return } // yet another tab came to the front meanwhile
+            s.needs_folder = info["needsFolder"] == json!(true); let any = info["operations"][0]["id"].is_string(); s.operation = None; cx.emit(Feed::Note("opened".into(), json!(any))); if !any { s.opening = None; }
+            if let Some(w) = info["workspace"].as_str() { s.project = w.into(); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
+            s.agents.clear(); s.messages.clear(); s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.pages.clear(); s.templates = Value::Null; s.selected = "boss".into(); s.refresh(cx);
+            if let Some(id) = info["operations"][0]["id"].as_str() { if s.opening.is_some() { s.opening = Some("Resuming operation"); } s.call("operations:resume", json!([id]), cx, move |s, r, cx| { if s.turn != turn { return } s.opening = None; s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } for a in s.agents.clone() { s.started(a.name, cx); } }); }
+        });
+    }
+    pub fn act(&mut self, channel: &'static str, args: Value, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else { return }; let job = cx.background_spawn(async move { core.invoke(channel, args) });
+        cx.spawn(async move |this, cx| { if let Err(e) = job.await { let _ = this.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }); } }).detach();
+    }
+    pub fn working(&self, name: &str) -> bool { self.trails.get(name).is_some_and(|t| t.live) }
+}

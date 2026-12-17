@@ -111,6 +111,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Dispatch window dependencies (Dispatch.exe, built from native/)
+Rust crates compiled into Dispatch.exe, among them gpui and its Windows platform (Apache-2.0, Zed Industries), gpui-component and gpui-kit (Apache-2.0), alacritty_terminal (Apache-2.0), wry (Apache-2.0 OR MIT, Tauri), cpal (Apache-2.0), windows (MIT OR Apache-2.0, Microsoft), image, serde and serde_json (MIT OR Apache-2.0). The full list with versions is in native/Cargo.lock; full texts are on each crate's page on crates.io.
+
 ## Bellyflop dependencies (resources/bin/bellyflop.exe, built from tools/bellyflop)
 Rust crates compiled into bellyflop.exe, each under a permissive license (the first listed option applies):
 - MIT OR Apache-2.0: windows, windows-core and the other windows-* crates (Microsoft), image, png, serde_json, base64, flate2, crc32fast, fdeflate, bitflags, cfg-if, itoa, num-traits, proc-macro2, quote, syn, serde_core

@@ -1,0 +1,7 @@
+# The files open beside the chat and go away again.
+click id:show-files
+wait 2
+see id:ide-close
+see label:"Refresh files"
+click id:ide-close
+see id:show-files

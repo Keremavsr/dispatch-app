@@ -1,0 +1,7 @@
+click id:search
+type Settings
+key enter
+see label:"Notify when the boss finishes"
+click id:search
+key escape
+see label:"Notify when the boss finishes"

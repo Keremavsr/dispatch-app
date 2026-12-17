@@ -1,0 +1,14 @@
+click id:home
+click id:overview
+see label:"Tasks"
+click id:providers
+click id:extensions
+see label:"Tools"
+click id:agents
+click id:brain
+see label:"Memory"
+click id:share
+see label:"Export"
+click id:servers
+click id:settings
+click id:chat

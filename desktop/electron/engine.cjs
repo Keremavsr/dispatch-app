@@ -2322,6 +2322,7 @@ ipcMain.handle('dev:mock', () => {
   const team = teams.list(workspace).find(t => t.scope === 'project');
   const { boss, members } = teams.resolve(team, templates.list(workspace));
   newOperation(); operation.name = 'Daily short · Wi-Fi at night';
+  if (process.env.DISPATCH_MOCK_LOG) fs.appendFileSync(logPath(), fs.readFileSync(process.env.DISPATCH_MOCK_LOG)); // tests: a long conversation
   for (const [from, to, text] of mock.MESSAGES) fs.appendFileSync(logPath(), JSON.stringify({ id: crypto.randomBytes(8).toString('hex'), from, to, text, kind: 'send', time: new Date().toISOString() }) + '\n');
   for (const [name, template, enlistedBy] of [['boss', boss, undefined], ...members.map(m => [m.name, m.template, m.name === 'studio-lead' ? 'boss' : 'studio-lead'])]) {
     const saved = { name, template, provider: template.provider, model: template.model || '', enlistedBy };

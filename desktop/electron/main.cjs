@@ -558,9 +558,16 @@ function createTray() {
   trayPlace = height => {
     const b = tray.getBounds(), wa = screen.getDisplayNearestPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 }).workArea, w = 280, h = Math.min(Math.max(height, 80), wa.height);
     trayWin.setBounds({ x: Math.round(Math.min(Math.max(b.x + b.width / 2 - w / 2, wa.x), wa.x + wa.width - w)), y: Math.round(Math.min(Math.max(b.y < wa.y + wa.height / 2 ? b.y + b.height : b.y - h, wa.y), wa.y + wa.height - h)), width: w, height: h });
+    // A hidden window still holds the picture of last time, in last time's size: it comes up unseen and is shown once the
+    // new menu is painted. Without this the menu seemed to open twice.
+    const fresh = !trayWin.isVisible(); if (fresh) trayWin.setOpacity(0);
     trayWin.shownAt = Date.now(); trayWin.show(); trayWin.focus();
+    if (fresh) setTimeout(() => { if (trayWin && !trayWin.isDestroyed()) trayWin.setOpacity(1); }, 70);
   };
+  let trayAsked = 0;
   const showTrayMenu = () => {
+    // One press, one menu: Windows can report the same right click twice.
+    if (Date.now() - trayAsked < 250) return; trayAsked = Date.now();
     const open = openTabs(), sum = open.reduce((a, t) => { const s = t.engine.status(); return { running: a.running + s.running, needs: a.needs + s.needs }; }, { running: 0, needs: 0 });
     let recent = []; try { recent = JSON.parse(fs.readFileSync(path.join(globalDir(), 'workspaces.json'), 'utf8')); } catch {}
     trayWin.webContents.send('tray:state', { icon: nativeImage.createFromPath(iconPath()).resize({ width: 44 }).toDataURL(), folder: open.map(tabName).join(', ') || 'No project', running: sum.running, attention: sum.needs, recent: recent.filter(w => !open.some(t => same(t.engine.workspace(), w)) && !path.resolve(w).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase()) && fs.existsSync(w)).slice(0, 5).map(w => ({ name: path.basename(w) || w, path: w })) });
