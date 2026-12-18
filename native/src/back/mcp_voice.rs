@@ -74,6 +74,8 @@ fn handle(m: &Value, next: &AtomicU64) -> Option<Value> {
     // Listing the tools must not launch the app: every agent asks at start-up. Only a real call starts VoiceStudio.
     if m["method"] == "tools/list" && !up() { return reply(json!({ "result": { "tools": idle_tools() } })) }
     if m["method"] == "ping" { return reply(json!({ "result": {} })) }
+    // Only a tool call needs the app; anything else (prompts, resources, logging, ...) is answered empty.
+    if m["method"] != "tools/call" && m["method"] != "tools/list" { return reply(json!({ "result": match m["method"].as_str() { Some("resources/list") => json!({ "resources": [] }), Some("resources/templates/list") => json!({ "resourceTemplates": [] }), Some("prompts/list") => json!({ "prompts": [] }), _ => json!({}) } })) }
     let r = (|| -> Result<Value> {
         connect()?; let mut up_msg = m.clone(); up_msg["id"] = next.fetch_add(1, Ordering::Relaxed).into();
         let Some(r) = post(&up_msg)? else { return Ok(json!({ "result": {} })) };
