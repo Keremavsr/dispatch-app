@@ -65,7 +65,26 @@ fn answers(url: &str) -> bool { ureq::Agent::new_with_config(ureq::Agent::config
 fn favicon(page: &str, own: &str) -> Option<(String, Image)> {
     let o = origin(page)?; let mut urls: Vec<String> = if own.starts_with("http") { vec![own.into()] } else { vec![] }; urls.extend(["/favicon.svg", "/favicon.png", "/favicon.ico"].map(|p| format!("{o}{p}")));
     let net = ureq::Agent::new_with_config(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).tls_config(crate::back::net::tls()).build());
-    urls.into_iter().find_map(|u| { let mut r = net.get(&u).call().ok()?; let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").to_string(); let bytes = r.body_mut().with_config().limit(2 << 20).read_to_vec().ok()?; let f = ImageFormat::from_mime_type(&kind).or_else(|| if u.ends_with(".svg") { Some(ImageFormat::Svg) } else { None })?; (!bytes.is_empty()).then(|| (u, Image::from_bytes(f, bytes))) })
+    urls.into_iter().find_map(|u| { let mut r = net.get(&u).call().ok()?; let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").to_string(); let bytes = r.body_mut().with_config().limit(2 << 20).read_to_vec().ok()?; let f = icon_format(&u, &kind, &bytes)?; Some((u, Image::from_bytes(f, bytes))) })
+}
+/// What an answer to an icon address really holds. A one-page app (Wolf) answers every address with its page: an HTML page at
+/// /favicon.svg was taken for an SVG by its name and drawn over the good icon the tool had, so the rail showed nothing.
+fn icon_format(url: &str, kind: &str, bytes: &[u8]) -> Option<ImageFormat> {
+    if bytes.is_empty() || kind.starts_with("text/html") { return None }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).trim_start_matches('\u{feff}').trim_start().to_lowercase();
+    let svg = head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg"));
+    match ImageFormat::from_mime_type(kind) { Some(ImageFormat::Svg) | None if svg => Some(ImageFormat::Svg), Some(ImageFormat::Svg) => None, Some(f) => Some(f), None if url.ends_with(".png") && bytes.starts_with(b"\x89PNG") => Some(ImageFormat::Png), None if url.ends_with(".ico") && bytes.starts_with(&[0, 0, 1, 0]) => Some(ImageFormat::Ico), None => None }
+}
+#[cfg(test)] mod icon_answers {
+    use super::icon_format; use gpui_kit::ImageFormat;
+    #[test] fn a_page_at_an_icon_address_is_no_icon() {
+        assert!(icon_format("http://h/favicon.svg", "text/html", b"<!doctype html><html>").is_none());
+        assert!(icon_format("http://h/favicon.svg", "", b"<!doctype html><html>").is_none());
+        assert!(matches!(icon_format("http://h/favicon.svg", "image/svg+xml", b"<svg xmlns='x'/>"), Some(ImageFormat::Svg)));
+        assert!(matches!(icon_format("http://h/favicon.svg", "", b"<?xml version='1.0'?><svg/>"), Some(ImageFormat::Svg)));
+        assert!(matches!(icon_format("http://h/favicon.png", "image/png", b"\x89PNG...."), Some(ImageFormat::Png)));
+        assert!(matches!(icon_format("http://h/favicon.png", "", b"\x89PNG...."), Some(ImageFormat::Png)));
+    }
 }
 fn word_icon(x: &str) -> Option<&'static str> { Some(match x.to_lowercase().as_str() { "tool" | "wrench" => "wrench", "cube" => "cube", "code" => "code", "beaker" => "lesson", "phone" => "phone", "link" => "link", "folder" => "folder", "search" => "search", "globe" => "globe", "grid" => "box", _ => return None }) }
 
