@@ -51,10 +51,10 @@ pub fn bites(text: &str) -> Vec<String> {
 pub struct Recipients(pub Point<Pixels>);
 impl EventEmitter<Recipients> for Chat {}
 /// Round picture with a ring in the sender's colour: the crown is the boss, the others show their provider.
-fn avatar(name: &str, mine: bool, who: &str, tone: Hsla, cx: &App) -> Div { let th = t(cx); row().size(px(36.)).flex_none().justify_center().rounded_full().bg(th.raised).border_2().border_color(tone).child(if mine { icon("user", 18., th.text).into_any_element() } else if name == "boss" { img("crown.svg").size(px(20.)).into_any_element() } else { provider(who, 18.).into_any_element() }) }
+fn avatar(name: &str, mine: bool, who: &str, tone: Hsla, cx: &App) -> Div { let th = t(cx); row().size(px(36.)).flex_none().justify_center().rounded_full().bg(th.raised).border_2().border_color(tone).child(if mine { icon("user", 18., th.text).into_any_element() } else if name == "boss" { img("crown.svg").size(px(20.)).into_any_element() } else if who.is_empty() { icon("terminal", 18., th.text_2).into_any_element() } else { provider(who, 18.).into_any_element() }) }
 
 impl Chat {
-    fn provider_of(&self, name: &str, cx: &App) -> String { self.store.read(cx).agents.iter().find(|a| a.name == name).map(|a| a.provider.clone()).unwrap_or_default() }
+    fn provider_of(&self, name: &str, cx: &App) -> String { let s = self.store.read(cx); s.agents.iter().find(|a| a.name == name).map(|a| a.provider.clone()).filter(|p| !p.is_empty()).or_else(|| s.providers.get(name).cloned()).unwrap_or_default() }
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 9).submit_on_enter(true));
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
