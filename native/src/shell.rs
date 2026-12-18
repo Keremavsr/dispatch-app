@@ -32,8 +32,42 @@ pub fn first() -> bool {
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("com.dispatch.desktop"));
         let held = CreateMutexW(None, false, w!("Local\\DispatchWindow")); let there = GetLastError() == ERROR_ALREADY_EXISTS; std::mem::forget(held);
         if there { let _ = AllowSetForegroundWindow(ASFW_ANY); crate::core::hand_over(); }
+        if !there && crate::core::installed().is_some() { std::thread::spawn(|| { let _ = shortcuts(); }); }
         !there
     }
+}
+
+/// Windows takes a notification's icon and name from the Start menu shortcut that carries the app's id. An update keeps the
+/// shortcuts it finds, and those of 0.2.0 point at DispatchCore.exe, which is gone: notifications came without our icon.
+/// At every start the Start menu and desktop shortcuts point at this program again, and the Start menu one is made if missing.
+fn shortcuts() -> windows::core::Result<()> {
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath}};
+    let me = std::env::current_exe().map_err(|_| windows::core::Error::empty())?;
+    let menu = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Microsoft\\Windows\\Start Menu\\Programs\\Dispatch.lnk");
+    let desk = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }.ok().map(|p| { let s = unsafe { p.to_string() }.unwrap_or_default(); unsafe { CoTaskMemFree(Some(p.0 as *const _)) }; std::path::PathBuf::from(s).join("Dispatch.lnk") });
+    fix_links(&me, &[(Some(menu), true), (desk, false)])
+}
+/// Each shortcut that is there points at `me`; where `make` (the Start menu one) it also carries the app's id, and is made when missing.
+fn fix_links(me: &std::path::Path, links: &[(Option<std::path::PathBuf>, bool)]) -> windows::core::Result<()> {
+    use windows::{Win32::{Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::Com::{CoTaskMemFree, IPersistFile, STGM_READWRITE}, UI::Shell::{IShellLinkW, PropertiesSystem::IPropertyStore, SHStrDupW, ShellLink}, System::{Com::StructuredStorage::{PROPVARIANT, PropVariantClear, PropVariantToStringAlloc}, Variant::VT_LPWSTR}}, core::{Interface, PCWSTR}};
+    const ID: &str = "com.dispatch.desktop"; let dir = me.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+    for (lnk, make) in links {
+        let make = *make; let Some(lnk) = lnk else { continue }; let there = lnk.is_file(); if !there && !make { continue }
+        let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)? }; let file: IPersistFile = link.cast()?; let path = HSTRING::from(lnk.as_os_str());
+        if there {
+            unsafe { file.Load(PCWSTR(path.as_ptr()), STGM_READWRITE)?; }
+            let mut buf = [0u16; 1024]; unsafe { link.GetPath(&mut buf, std::ptr::null_mut(), 0)?; }
+            let now = String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(0)]);
+            let store: IPropertyStore = link.cast()?; let id = unsafe { store.GetValue(&PKEY_AppUserModel_ID).and_then(|mut v| { let s = PropVariantToStringAlloc(&v); let _ = PropVariantClear(&mut v); s }).map(|p| { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as *const _)); s }) }.unwrap_or_default();
+            if now.eq_ignore_ascii_case(&me.to_string_lossy()) && (!make || id == ID) { continue }
+        }
+        let exe = HSTRING::from(me.as_os_str());
+        unsafe { link.SetPath(PCWSTR(exe.as_ptr()))?; link.SetIconLocation(PCWSTR(exe.as_ptr()), 0)?; link.SetWorkingDirectory(PCWSTR(HSTRING::from(dir.as_os_str()).as_ptr()))?; }
+        if make { let store: IPropertyStore = link.cast()?; unsafe { let mut v = PROPVARIANT::default(); (*v.Anonymous.Anonymous).vt = VT_LPWSTR; (*v.Anonymous.Anonymous).Anonymous.pwszVal = SHStrDupW(&HSTRING::from(ID))?; let r = store.SetValue(&PKEY_AppUserModel_ID, &v); let _ = PropVariantClear(&mut v); r?; store.Commit()?; } }
+        unsafe { file.Save(PCWSTR(path.as_ptr()), true)?; }
+    }
+    Ok(())
 }
 pub fn begin(win: &mut Window, _: &mut App) { if let Ok(h) = HasWindowHandle::window_handle(win) && let RawWindowHandle::Win32(h) = h.as_raw() { BOX.store(h.hwnd.get(), Relaxed); } }
 // From another thread: Windows answers these calls with messages that the app handles between two of its own steps.
@@ -63,5 +97,20 @@ pub fn capture() -> Option<Vec<u8>> {
         if !got { return None }
         for p in px.chunks_exact_mut(4) { p.swap(0, 2); p[3] = 255; }
         let img = image::RgbaImage::from_raw(wd as u32, ht as u32, px)?; let mut out = std::io::Cursor::new(vec![]); img.write_to(&mut out, image::ImageFormat::Png).ok()?; Some(out.into_inner())
+    }
+}
+
+#[cfg(test)] mod shortcut_repair {
+    /// A shortcut left by 0.2.0 points at DispatchCore.exe, gone since: it is turned to this program, with the app's id.
+    #[test] fn an_old_shortcut_points_at_this_program_again() {
+        let dir = std::env::temp_dir().join(format!("dispatch-lnk-{}", std::process::id())); std::fs::create_dir_all(&dir).unwrap();
+        let me = std::env::current_exe().unwrap(); let menu = dir.join("Dispatch.lnk"); let desk = dir.join("Desk.lnk"); let none = dir.join("None.lnk");
+        let ps = |l: &std::path::Path, target: &str| std::process::Command::new("powershell").args(["-NoProfile", "-Command", &format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{target}'; $s.Save()", l.display())]).status().unwrap();
+        ps(&menu, "C:\\nowhere\\DispatchCore.exe"); ps(&desk, "C:\\nowhere\\DispatchCore.exe");
+        super::fix_links(&me, &[(Some(menu.clone()), true), (Some(desk.clone()), false), (Some(none.clone()), false)]).unwrap();
+        let read = |l: &std::path::Path| String::from_utf8_lossy(&std::process::Command::new("powershell").args(["-NoProfile", "-Command", &format!("$f=(New-Object -ComObject Shell.Application).Namespace('{}').ParseName('{}'); (New-Object -ComObject WScript.Shell).CreateShortcut('{}').TargetPath; $f.ExtendedProperty('System.AppUserModel.ID')", dir.display(), l.file_name().unwrap().to_string_lossy(), l.display())]).output().unwrap().stdout).trim().to_string();
+        let m = read(&menu); let d = read(&desk); let _ = std::fs::remove_dir_all(&dir);
+        assert!(m.to_lowercase().starts_with(&me.to_string_lossy().to_lowercase()), "{m}"); assert!(m.ends_with("com.dispatch.desktop"), "{m}");
+        assert!(d.to_lowercase().starts_with(&me.to_string_lossy().to_lowercase()), "{d}"); assert!(!none.exists());
     }
 }
