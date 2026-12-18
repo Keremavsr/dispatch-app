@@ -1,6 +1,6 @@
 # Dispatch kasası (vault): tasarım
 
-Dispatch hafızasını tek bir Markdown kasasına bağlayan mod. Fikirler avenoxai/avenoxbeyin (MIT) projesinden uyarlandı; Python kodu alınmadı, davranış `desktop/electron/vault*.cjs` içinde JS olarak yeniden yazıldı. Uyarlanan dosyaların başında kaynak notu, `desktop/THIRD_PARTY_LICENSES.md` içinde lisans metni var.
+Dispatch hafızasını tek bir Markdown kasasına bağlayan mod. Fikirler avenoxai/avenoxbeyin (MIT) projesinden uyarlandı; Python kodu alınmadı, davranış önce JS olarak yazıldı, 0.2.1'den beri Rust'ta: `native/src/back/vault*.rs` (eski JS yalnızca testler için `desktop/old-core` içinde; aşağıdaki `.cjs` adları onun dosyaları). Uyarlanan dosyaların başında kaynak notu, `desktop/THIRD_PARTY_LICENSES.md` içinde lisans metni var.
 
 ## 1. Temel karar
 - **Kasa modu global ayardır, varsayılan kapalı.** Kapalıyken kod yolu bugünküyle aynıdır: boss istemi bayt bayt aynı, MCP araç listesi aynı (testle). Fatih ve diğer kullanıcılar hiçbir şey görmez.

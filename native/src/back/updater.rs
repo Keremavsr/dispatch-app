@@ -65,7 +65,7 @@ impl Updater {
         self.set(json!({ "checking": false, "checked": js::now() }));
     }
     fn look_once(&self) -> Result<()> {
-        let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().new_agent();
+        let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).tls_config(super::net::tls()).build().new_agent();
         let mut r = agent.get(format!("{}latest.yml", self.feed)).header("cache-control", "no-cache").call()?; if r.status() != 200 { bail!("Update check failed ({}).", r.status().as_u16()) }
         let i = read_feed(&r.body_mut().read_to_string()?)?; let version = js::text(&i["version"]); let current = js::text(&self.status()["current"]);
         if !newer(&version, &current) { self.inner.lock().unwrap().staged.clear(); self.set(json!({ "available": "", "ready": false, "error": "" })); return Ok(()) }
@@ -79,7 +79,7 @@ impl Updater {
         std::fs::create_dir_all(&self.dir)?; let file = self.dir.join(format!("Dispatch-Setup-{}.exe", js::text(&i["version"]))); let part = PathBuf::from(format!("{}.part", file.display())); let want = js::text(&i["sha512"]);
         if file.exists() && sum_of(&file).as_deref() == Some(&want) { return Ok(file) }
         let url = format!("{}{}", self.feed, url::form_urlencoded::byte_serialize(js::text(&i["file"]).as_bytes()).collect::<String>().replace('+', "%20"));
-        let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent(); let mut r = agent.get(&url).call()?;
+        let agent = ureq::Agent::config_builder().http_status_as_error(false).tls_config(super::net::tls()).build().new_agent(); let mut r = agent.get(&url).call()?;
         if r.status() != 200 { bail!("Download failed ({}).", r.status().as_u16()) }
         let total = i["size"].as_f64().filter(|n| *n > 0.).or_else(|| r.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse().ok())).unwrap_or(0.);
         let mut body = r.body_mut().with_config().limit(u64::MAX).reader(); let mut out = std::fs::File::create(&part)?; let mut h = sha2::Sha512::new(); let (mut got, mut told) = (0f64, -1i64); let mut b = vec![0; 1 << 16];

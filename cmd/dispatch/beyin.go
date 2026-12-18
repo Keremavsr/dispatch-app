@@ -8,7 +8,7 @@ package main
 // Adapted from avenoxai/avenoxbeyin (MIT; see desktop/THIRD_PARTY_LICENSES.md): the ideas of its quick capture
 // ("yakala") and its global hook bridge. No code taken. This command never writes into the vault itself: it drops
 // a JSON request into <global>/vault-inbox/ and the Dispatch app applies it with the vault's lock, secret filter and
-// atomic writes (desktop/electron/vault-capture.cjs). "ekle" waits a few seconds for the app's answer; when the app
+// atomic writes (native/src/back/vault_capture.rs). "ekle" waits a few seconds for the app's answer; when the app
 // is not running the note stays queued. Hooks never fail a session: every problem exits 0 without output.
 
 import (

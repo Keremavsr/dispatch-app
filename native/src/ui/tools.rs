@@ -60,11 +60,11 @@ window.toolCommand=c=>f.contentWindow.postMessage({type:'dispatch:tool-command',
 /// The address with Dispatch's language in it, safe inside the page that holds it.
 fn address(url: &str) -> String { let (head, hash) = url.split_once('#').map_or((url, String::new()), |(a, b)| (a, format!("#{b}"))); format!("{head}{}lang={}{hash}", if head.contains('?') { "&" } else { "?" }, crate::lang::code()).replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;") }
 fn origin(url: &str) -> Option<String> { let (scheme, rest) = url.split_once("://")?; Some(format!("{scheme}://{}", rest.split(['/', '?', '#']).next()?)) }
-fn answers(url: &str) -> bool { ureq::Agent::new_with_config(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(3))).http_status_as_error(false).build()).get(url).call().is_ok() }
+fn answers(url: &str) -> bool { ureq::Agent::new_with_config(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(3))).http_status_as_error(false).tls_config(crate::back::net::tls()).build()).get(url).call().is_ok() }
 /// The page's own icon, the way a browser looks for it.
 fn favicon(page: &str, own: &str) -> Option<(String, Image)> {
     let o = origin(page)?; let mut urls: Vec<String> = if own.starts_with("http") { vec![own.into()] } else { vec![] }; urls.extend(["/favicon.svg", "/favicon.png", "/favicon.ico"].map(|p| format!("{o}{p}")));
-    let net = ureq::Agent::new_with_config(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).build());
+    let net = ureq::Agent::new_with_config(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).tls_config(crate::back::net::tls()).build());
     urls.into_iter().find_map(|u| { let mut r = net.get(&u).call().ok()?; let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").to_string(); let bytes = r.body_mut().with_config().limit(2 << 20).read_to_vec().ok()?; let f = ImageFormat::from_mime_type(&kind).or_else(|| if u.ends_with(".svg") { Some(ImageFormat::Svg) } else { None })?; (!bytes.is_empty()).then(|| (u, Image::from_bytes(f, bytes))) })
 }
 fn word_icon(x: &str) -> Option<&'static str> { Some(match x.to_lowercase().as_str() { "tool" | "wrench" => "wrench", "cube" => "cube", "code" => "code", "beaker" => "lesson", "phone" => "phone", "link" => "link", "folder" => "folder", "search" => "search", "globe" => "globe", "grid" => "box", _ => return None }) }

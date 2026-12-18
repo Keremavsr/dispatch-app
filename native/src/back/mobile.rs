@@ -94,7 +94,7 @@ impl Push {
         }
         if pushes.is_empty() { return 0 } let Some((url, token, anon)) = auth else { return 0 }; let mut sent = 0;
         for (batch, devs) in pushes.chunks(20).zip(devices.chunks(20)) {
-            let mut req = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent().post(format!("{url}/functions/v1/dispatch-push")).header("content-type", "application/json").header("accept", "application/json").header("authorization", &format!("Bearer {token}"));
+            let mut req = ureq::Agent::config_builder().http_status_as_error(false).tls_config(super::net::tls()).build().new_agent().post(format!("{url}/functions/v1/dispatch-push")).header("content-type", "application/json").header("accept", "application/json").header("authorization", &format!("Bearer {token}"));
             if !anon.is_empty() { req = req.header("apikey", &anon); }
             match req.send(json!({ "pushes": batch }).to_string()) {
                 Ok(mut r) => { let code = r.status().as_u16(); if code == 404 || code == 501 { *self.disabled_until.lock().unwrap() = t + 3_600_000; return sent } if !(200..300).contains(&code) { continue }
@@ -114,7 +114,7 @@ impl Supa {
     fn storage_key(&self) -> String { let host = url::Url::parse(&self.url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default(); format!("sb-{}-auth-token", host.split('.').next().unwrap_or("")) }
     fn read_session(&self) -> Value { let all = js::read_json(&self.session_file).unwrap_or(Value::Null); let v = &all[self.storage_key()]; match v { Value::String(t) => serde_json::from_str(t).unwrap_or(Value::Null), Value::Object(_) => v.clone(), _ => Value::Null } }
     fn write_session(&self, v: &Value) { let mut all = js::read_json(&self.session_file).filter(Value::is_object).unwrap_or_else(|| json!({})); all[self.storage_key()] = json!(v.to_string()); let _ = std::fs::write(&self.session_file, serde_json::to_string_pretty(&all).unwrap_or_default()); *self.session.lock().unwrap() = v.clone(); }
-    fn agent() -> ureq::Agent { ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().new_agent() }
+    fn agent() -> ureq::Agent { ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).tls_config(super::net::tls()).build().new_agent() }
     fn auth_post(&self, path: &str, body: Value) -> Result<Value> {
         let mut r = Self::agent().post(format!("{}/auth/v1/{path}", self.url)).header("apikey", &self.key).header("authorization", &format!("Bearer {}", self.key)).header("content-type", "application/json").send(body.to_string())?;
         let code = r.status().as_u16(); let v: Value = serde_json::from_str(&r.body_mut().read_to_string()?).unwrap_or(Value::Null);

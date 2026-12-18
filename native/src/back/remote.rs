@@ -24,7 +24,7 @@ pub fn parse_link(text: &str) -> Result<Value> {
     let mut hosts = vec![m[1].to_string()]; hosts.extend(q.iter().filter(|(k, _)| k == "alt").map(|(_, v)| v.clone()));
     Ok(json!({ "hosts": hosts, "port": m[2].parse::<u16>().unwrap_or(0), "token": &m[3], "name": q.iter().find(|(k, _)| k == "name").map_or(m[1].to_string(), |(_, v)| v.clone()) }))
 }
-fn agent(timeout: Duration) -> ureq::Agent { ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().new_agent() }
+fn agent(timeout: Duration) -> ureq::Agent { ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).tls_config(super::net::tls()).build().new_agent() }
 fn ping(host: &str, port: u64, token: &str) -> Value {
     match agent(Duration::from_secs(3)).get(format!("http://{host}:{port}/ping?token={}", enc(token))).call() {
         Ok(mut r) => { let code = r.status().as_u16(); match r.body_mut().read_to_string().ok().and_then(|b| serde_json::from_str::<Value>(&b).ok()) { Some(v) if code == 200 => json!({ "ok": true, "name": v["name"] }), Some(v) => json!({ "ok": false, "error": if js::truthy(&v["error"]) { s(&v["error"]) } else { format!("HTTP {code}") } }), None => json!({ "ok": false, "error": "That address is not a Dispatch computer." }) } }
@@ -170,7 +170,7 @@ impl Away {
     pub fn settle(&self, remote: &Remote) { if remote.target().is_object() { self.st.lock().unwrap().target = remote.target(); self.reach_out(remote); } }
     fn listen(&self, era: u64) {
         while self.ear.load(Ordering::Relaxed) == era {
-            if let Ok(url) = self.there("/events") && let Ok(mut r) = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent().get(url).call() {
+            if let Ok(url) = self.there("/events") && let Ok(mut r) = ureq::Agent::config_builder().http_status_as_error(false).tls_config(super::net::tls()).build().new_agent().get(url).call() {
                 if r.status() != 200 { if self.ear.load(Ordering::Relaxed) == era { self.set("failed", "The other computer refused the connection. Its link may have changed."); } return }
                 self.set("connected", ""); if let Some(me) = self.me.upgrade() { std::thread::spawn(move || me.compare()); }
                 for line in BufReader::new(r.body_mut().as_reader()).lines() {

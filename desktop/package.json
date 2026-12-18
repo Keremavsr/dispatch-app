@@ -1,12 +1,11 @@
 {
   "name": "dispatch-desktop",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "scripts": {
     "build:core": "node scripts/build-core.cjs",
     "build:office": "vite build --config office.vite.mjs",
-    "test": "vitest run src",
     "dist:native": "node scripts/dist-native.cjs"
   },
   "dependencies": {
@@ -25,7 +24,6 @@
     "electron-builder": "^26.0.0",
     "typescript": "^5.9.0",
     "vite": "^7.2.0",
-    "vitest": "^4.0.0",
     "@supabase/supabase-js": "^2.120.0",
     "@xterm/headless": "^6.0.0",
     "chokidar": "^4.0.3",
