@@ -6,7 +6,6 @@ use std::time::Instant;
 
 fn main() {
     if back::fake::answer() { return }
-    #[cfg(feature = "ui-driver")] if back::answer() { return }
     if let Some(code) = back::proxy_tunnel::run().or_else(back::pty::end_console).or_else(back::mcp::run) { std::process::exit(code) }
     if let Some(code) = desk::picture() { std::process::exit(code) }
     if let Some(code) = shell::as_node() { std::process::exit(code) }

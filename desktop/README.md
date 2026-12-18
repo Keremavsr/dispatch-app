@@ -11,7 +11,6 @@ npm run dist:native    # the Windows installer (release-native/)
 ```
 
 - `public/`, `resources/` and `build/` hold the pictures, the helper programs and the installer's icons.
-- `old-core/` is the JavaScript core of 0.2.0 and earlier, frozen: only the parity tests (`native/tests/parity`) use it.
 
 Code map: the core is `native/src/back/` (one module per feature, e.g. `telegram.rs`, `schedules.rs`, `memory.rs`, `vault_ui.rs`), the window `native/src/ui/`.
 

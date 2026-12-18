@@ -24,7 +24,6 @@ node_modules/
 # native window: what tests and previews leave behind, notes and starters that only make sense on one computer
 /native/shots/
 /native/.preview-home/
-/native/parity/
 /native/target/
 /native/build.log
 /native/KALDIGIMIZ-YER.md
@@ -40,3 +39,4 @@ node_modules/
 /native/.cargo/
 .playwright-mcp/
 .DS_Store
+/native/parity/

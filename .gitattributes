@@ -1,4 +1,0 @@
-# Not part of Dispatch: the frozen JavaScript core of 0.2.0 and earlier, kept only as the reference the parity tests compare the
-# Rust core against, and those tests. GitHub's language bar leaves them out.
-desktop/old-core/** linguist-vendored
-native/tests/parity/** linguist-vendored

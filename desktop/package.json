@@ -23,16 +23,7 @@
     "@vitejs/plugin-react": "^5.1.0",
     "electron-builder": "^26.0.0",
     "typescript": "^5.9.0",
-    "vite": "^7.2.0",
-    "@supabase/supabase-js": "^2.120.0",
-    "@xterm/headless": "^6.0.0",
-    "chokidar": "^4.0.3",
-    "ignore": "^7.0.14",
-    "node-pty": "^1.1.0",
-    "qrcode": "^1.5.4",
-    "tree-sitter-wasms": "^0.1.13",
-    "web-tree-sitter": "^0.25.10",
-    "ws": "^8.23.1"
+    "vite": "^7.2.0"
   },
   "build": {
     "appId": "com.dispatch.desktop",
@@ -73,5 +64,5 @@
     }
   },
   "repository": "https://github.com/fatihacan1/dispatch-app",
-  "description": "Dispatch for Windows: the 3D office scenes (office.html), the old core kept for the parity tests (old-core/), and the release script."
+  "description": "Dispatch for Windows: the 3D office scenes (office.html) and the release script."
 }
