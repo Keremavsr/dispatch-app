@@ -71,6 +71,9 @@ fn handle(m: &Value, next: &AtomicU64) -> Option<Value> {
     let reply = |r: Value| { let mut o = json!({ "jsonrpc": "2.0", "id": m["id"] }); if let Some(x) = r.as_object() { for (k, v) in x { o[k.as_str()] = v.clone(); } } Some(o) };
     if m["method"] == "initialize" { return reply(json!({ "result": { "protocolVersion": js::or(&m["params"]["protocolVersion"], &"2025-06-18".into()), "capabilities": { "tools": {} }, "serverInfo": { "name": "dispatch-voicestudio", "version": "1.0.0" } } })) }
     m.get("id")?;
+    // Listing the tools must not launch the app: every agent asks at start-up. Only a real call starts VoiceStudio.
+    if m["method"] == "tools/list" && !up() { return reply(json!({ "result": { "tools": idle_tools() } })) }
+    if m["method"] == "ping" { return reply(json!({ "result": {} })) }
     let r = (|| -> Result<Value> {
         connect()?; let mut up_msg = m.clone(); up_msg["id"] = next.fetch_add(1, Ordering::Relaxed).into();
         let Some(r) = post(&up_msg)? else { return Ok(json!({ "result": {} })) };
@@ -87,4 +90,12 @@ pub fn serve() -> i32 {
         std::thread::spawn(move || if let Some(r) = handle(&m, &next) { let mut o = out.lock().unwrap(); let _ = writeln!(o, "{r}"); let _ = o.flush(); });
     }
     0
+}
+
+/// The tool names shown while VoiceStudio is off; the first call starts the app and runs the real tool.
+fn idle_tools() -> Value {
+    let any = json!({ "type": "object", "additionalProperties": true });
+    let t = |n: &str, d: &str| json!({ "name": n, "description": format!("{d} (VoiceStudio starts on the first call.)"), "inputSchema": any.clone() });
+    json!([t("check_health", "Check that VoiceStudio is running"), t("clone_voice", "Clone a voice from a sample"), t("describe_voice", "Describe a voice"), t("design_voice", "Design a new voice from a description"),
+        t("generate_speech", "Generate speech from text"), t("list_languages", "List supported languages"), t("list_personalities", "List personalities"), t("list_voices", "List voices"), t("transcribe", "Transcribe audio to text")])
 }
