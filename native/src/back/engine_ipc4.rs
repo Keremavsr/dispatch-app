@@ -153,7 +153,7 @@ impl Engine {
             "voice:warm" => { let Some(w) = self.host.whisper() else { reply(Err(anyhow!("Voice typing is not available here."))); return None }; let lang = self.voice_lang(); go(reply, move || { w.ensure(&lang)?; Ok(true.into()) }) }
             "voice:transcribe" => {
                 let Some(w) = self.host.whisper() else { reply(Err(anyhow!("Voice typing is not available here."))); return None }; let lang = self.voice_lang();
-                let wav: Vec<u8> = match arg(&a, 0) { Value::Array(l) => l.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect(), Value::String(b) => { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).unwrap_or_default() } Value::Object(o) => o.get("data").and_then(Value::as_array).map(|l| l.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect()).unwrap_or_default(), _ => vec![] };
+                let wav: Vec<u8> = match arg(&a, 0) { Value::Array(l) => l.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect(), Value::String(b) => { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).unwrap_or_default() } Value::Object(o) if o.get("__bin").is_some_and(Value::is_string) => { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(o["__bin"].as_str().unwrap_or("")).unwrap_or_default() } Value::Object(o) => o.get("data").and_then(Value::as_array).map(|l| l.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect()).unwrap_or_default(), _ => vec![] };
                 go(reply, move || Ok(w.transcribe(&wav, &lang)?.into()))
             }
             _ => return Some(reply),
