@@ -1,10 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 extern crate gpui_kit as gpui;
-mod assets; mod brain; mod core; mod mic; mod media; mod sound; mod model; mod motion; mod native; mod pic; mod term; mod theme; mod shell; mod lang; mod ui; mod zoom;
+mod assets; mod back; mod brain; mod core; mod desk; mod mic; mod media; mod sound; mod model; mod motion; mod native; mod pic; mod term; mod theme; mod shell; mod lang; mod ui; mod zoom;
 use gpui_kit::*;
 use std::time::Instant;
 
 fn main() {
+    if back::fake::answer() { return }
+    #[cfg(feature = "ui-driver")] if back::answer() { return }
+    if let Some(code) = back::proxy_tunnel::run().or_else(back::pty::end_console).or_else(back::mcp::run) { std::process::exit(code) }
+    if let Some(code) = desk::picture() { std::process::exit(code) }
     if let Some(code) = shell::as_node() { std::process::exit(code) }
     let start = Instant::now(); if !shell::first() { return } lang::load();
     // What went wrong is written down before the window is gone: the last ten, in crash.log next to the settings.
@@ -15,7 +19,7 @@ fn main() {
     gpui_kit::application().with_assets(assets::Source).run(move |cx| {
         gpui_kit::init(cx); theme::load(cx).expect("the built-in theme is valid");
         cx.bind_keys([KeyBinding::new("ctrl-b", ui::ToggleSide, None), KeyBinding::new("ctrl-t", ui::ToggleTerminal, None), KeyBinding::new("ctrl-k", ui::ToggleSearch, None), KeyBinding::new("ctrl-q", ui::Quit, None)]);
-        cx.on_action(|_: &ui::Quit, cx| cx.quit()); cx.on_window_closed(|cx, _| if cx.windows().is_empty() { cx.quit() }).detach();
+        cx.on_action(|_: &ui::Quit, cx| cx.quit()); cx.on_app_quit(|_| { desk::close(); async {} }).detach(); cx.on_window_closed(|cx, _| if cx.windows().is_empty() { cx.quit() }).detach();
         // Tests open the window off screen and leave the keyboard with whatever the user is doing.
         let quiet = std::env::var_os("DISPATCH_NATIVE_QUIET").is_some();
         let options = WindowOptions { focus: !quiet, window_bounds: if quiet { Some(WindowBounds::Windowed(Bounds::new(point(px(-4000.), px(100.)), size(px(1440.), px(900.))))) } else { Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)) }, window_min_size: Some(size(px(900.), px(600.))), titlebar: Some(TitlebarOptions { title: Some("Dispatch".into()), appears_transparent: true, traffic_light_position: None }), ..Default::default() };

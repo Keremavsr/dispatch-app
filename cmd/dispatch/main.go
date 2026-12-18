@@ -288,6 +288,7 @@ func main() {
 		prompt := f.String("prompt", "", "role prompt for a temporary agent (no template is saved)")
 		provider := f.String("provider", "", "provider for a temporary agent (default: same as the caller)")
 		model := f.String("model", "", "model for a temporary agent")
+		effort := f.String("effort", "", "reasoning effort, e.g. low, medium, high (works with --template too)")
 		toolsList := f.String("tools", "", "comma-separated Dispatch tools for a temporary agent, e.g. comfyui,unreal")
 		taskFile := f.String("task-file", "", "read the task from this file (keeps line breaks and quotes)")
 		autoApprove := f.Bool("auto-approve", false, "run without stopping for command approvals (works with --template too)")
@@ -311,7 +312,7 @@ func main() {
 		}
 		ref := *tpl
 		if *prompt != "" {
-			inline, err := json.Marshal(map[string]any{"name": *name, "provider": *provider, "model": *model, "body": *prompt, "tools": *toolsList, "temporary": true, "autoApprove": *autoApprove, "apps": *apps})
+			inline, err := json.Marshal(map[string]any{"name": *name, "provider": *provider, "model": *model, "effort": *effort, "body": *prompt, "tools": *toolsList, "temporary": true, "autoApprove": *autoApprove, "apps": *apps})
 			fatal(err)
 			ref = string(inline)
 		} else {
@@ -321,6 +322,9 @@ func main() {
 			}
 			if *apps != "" {
 				ref += "+apps=" + strings.ReplaceAll(*apps, "+", "")
+			}
+			if *effort != "" {
+				ref += "+effort=" + strings.ReplaceAll(*effort, "+", "")
 			}
 		}
 		fatal(b.Send(bus.Message{From: from, To: "orchestrator", Kind: "spawn", Text: *name + "\n" + ref + "\n" + *task}))

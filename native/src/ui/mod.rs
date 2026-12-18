@@ -1,5 +1,5 @@
 //! The window: top bar, rail, the page in the middle and the team on the right.
-pub mod actions; pub mod bars; pub mod boot; pub mod cards; pub mod chat; pub mod context; pub mod enlist; pub mod extensions; pub mod files; pub mod home; pub mod kit; pub mod map; pub mod memory; pub mod mention; pub mod moving; pub mod note; pub mod overlay; pub mod overview; pub mod pages; pub mod parts; pub mod picker; pub mod providers; pub mod question; pub mod roster; pub mod search; pub mod servers; pub mod settings; pub mod share; pub mod side; pub mod skills; pub mod steps; pub mod strip; pub mod tools; pub mod custom_ai; pub mod bellyflop; pub mod vault; pub mod update; pub mod remote; pub mod music; mod web; pub mod windows;
+pub mod actions; pub mod bars; pub mod boot; pub mod cards; pub mod chat; pub mod context; pub mod enlist; pub mod extensions; pub mod files; pub mod home; pub mod kit; pub mod map; pub mod memory; pub mod mention; pub mod moving; pub mod note; pub mod overlay; pub mod overview; pub mod pages; pub mod panels; pub mod parts; pub mod picker; pub mod providers; pub mod question; pub mod roster; pub mod search; pub mod servers; pub mod settings; pub mod share; pub mod side; pub mod skills; pub mod steps; pub mod strip; pub mod tools; pub mod custom_ai; pub mod bellyflop; pub mod vault; pub mod update; pub mod remote; pub mod music; mod web; pub mod windows;
 use crate::{model::{Link, Store}, motion, term::TerminalView, theme::t};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use kit::*;
@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq)] pub enum Mode { Chat, Terminal }
 #[derive(Clone, Copy, PartialEq)] pub enum Tab { Changes, Outputs, Terminals }
-pub struct Shell { store: Entity<Store>, chat: Entity<chat::Chat>, terms: HashMap<String, Entity<TerminalView>>, page: &'static str, visit: u64, mode: Mode, tab: Tab, side: bool, search: Option<Entity<search::Search>>,
+pub struct Shell { account_ask: Option<(String, Entity<question::Question>, Subscription)>, account_off: std::collections::HashSet<String>, panels: panels::Panels, store: Entity<Store>, chat: Entity<chat::Chat>, terms: HashMap<String, Entity<TerminalView>>, page: &'static str, visit: u64, mode: Mode, tab: Tab, side: bool, search: Option<Entity<search::Search>>,
     office: Entity<web::Office>, column: Option<Entity<side::Column>>, column_seen: std::time::Instant, player: Option<Entity<web::Player>>, boot: boot::Boot, picker: Entity<remote::Picker>, notes: Option<Entity<gpui_kit::component::text::TextViewState>>, badge: String, seen: bool, mine: bool, menu: Option<overlay::Menu>, confirm: Option<overlay::Confirm>, aside: Option<Entity<overlay::Aside>>, aside_open: bool, auto: Option<Entity<overlay::Automations>>, enlist: Option<Entity<enlist::Enlist>>, home: Entity<home::Home>, overview: Entity<overview::Overview>, settings: Entity<settings::Settings>, providers: Entity<providers::Providers>, roster: Entity<roster::Roster>, extensions: Entity<extensions::Extensions>, servers: Entity<servers::Servers>, skills: Entity<skills::Skills>, memory: Entity<memory::Memory>, vault: Entity<vault::Vault>, share: Entity<share::Share>, bubble: Entity<memory::Bubble>, brain: usize, folded: HashSet<&'static str>, card: Option<cards::Card>, card_turn: u64, card_over: bool, card_hot: Option<cards::About>, reading: Option<&'static str>, hot: Option<usize>, menus: u64, ctx: bool, look: Option<Entity<strip::Look>>, sheet: Option<Entity<windows::Sheet>>, tools: Entity<tools::Tools>, files: Entity<files::Files>, tab_menu: bool, trust: Entity<windows::Trust>, focus: FocusHandle }
 actions!(dispatch, [ToggleSide, ToggleTerminal, ToggleSearch, Quit]);
 
@@ -38,6 +38,7 @@ impl Shell {
         window.defer(cx, move |w, cx| c.update(cx, |c, cx| c.focus(w, cx)));
         cx.subscribe_in(&store, window, |s: &mut Self, _, e: &crate::model::Feed, w, cx| if let crate::model::Feed::Note(c, v) = e { match c.as_str() {
             "opened" => { s.terms.clear(); if *v == serde_json::json!(false) { s.go("home", w, cx); } else if s.page == "home" || s.page == "chat" { s.go("chat", w, cx); } }
+            "desk" => s.panel(v, cx),
             "tray-nav" => if let Some(p) = v["view"].as_str().and_then(|p| pages::PAGES.iter().find(|x| x.id == p)) { s.go(p.id, w, cx); },
             "voice-toggle" => { if s.page != "chat" || s.mode != Mode::Chat { s.mode = Mode::Chat; s.go("chat", w, cx); } s.chat.update(cx, |c, cx| c.voice_key(w, cx)); }
             "voice-result" => { let x = v.as_str().unwrap_or("").to_string(); if s.page != "chat" || s.mode != Mode::Chat { s.mode = Mode::Chat; s.go("chat", w, cx); } s.chat.update(cx, |c, cx| c.add_words(&x, w, cx)); }
@@ -50,7 +51,7 @@ impl Shell {
         cx.observe_window_activation(window, |s: &mut Self, w, cx| { let on = w.is_window_active(); s.store.update(cx, |s, cx| if s.core.is_some() { s.act("window:state", serde_json::json!([if on { serde_json::json!({ "focus": true, "visible": true }) } else { serde_json::json!({ "focus": false }) }]), cx) }); }).detach();
         let picker = { let s = store.clone(); cx.new(|cx| remote::Picker::new(s, window, cx)) };
         let office = { let s = store.clone(); cx.new(|cx| web::Office::new(s, window, cx)) }; cx.observe(&office, |_, _, cx| cx.notify()).detach();
-        Self { office, column: None, column_seen: std::time::Instant::now(), player: None, boot: Default::default(), notes: None, picker, badge: String::new(), seen: crate::native::pref("notes-seen").as_deref() == Some(env!("CARGO_PKG_VERSION")), mine: false, store, chat, terms: HashMap::new(), page: "chat", visit: 0, mode: Mode::Chat, tab: Tab::Changes, side: true, search: None, menu: None, confirm: None, aside: None, aside_open: false, auto: None, enlist: None, home, overview, settings, providers, roster, extensions, servers, skills, memory, vault, share, bubble, brain: 0, folded: side::folded(), card: None, card_turn: 0, card_over: false, card_hot: None, reading: None, hot: None, menus: 0, ctx: false, look: None, sheet: None, tools, files, tab_menu: false, trust, focus }
+        Self { account_ask: None, account_off: Default::default(), panels: Default::default(), office, column: None, column_seen: std::time::Instant::now(), player: None, boot: Default::default(), notes: None, picker, badge: String::new(), seen: crate::native::pref("notes-seen").as_deref() == Some(env!("CARGO_PKG_VERSION")), mine: false, store, chat, terms: HashMap::new(), page: "chat", visit: 0, mode: Mode::Chat, tab: Tab::Changes, side: true, search: None, menu: None, confirm: None, aside: None, aside_open: false, auto: None, enlist: None, home, overview, settings, providers, roster, extensions, servers, skills, memory, vault, share, bubble, brain: 0, folded: side::folded(), card: None, card_turn: 0, card_over: false, card_hot: None, reading: None, hot: None, menus: 0, ctx: false, look: None, sheet: None, tools, files, tab_menu: false, trust, focus }
     }
     /// A sound or a video plays inside the window.
     fn play(&mut self, title: String, path: std::path::PathBuf, video: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -122,6 +123,24 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// Claude's question after its account was switched ("copy this conversation to the new account?", then "Continue / Go back")
+    /// in the middle of the window, on every page and in the terminal too, so it is not missed. Closing it leaves the card in the chat.
+    fn account_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let found = self.store.read(cx).questions.iter().find(|(_, q)| q["account"] == serde_json::json!(true) && !self.account_off.contains(q["id"].as_str().unwrap_or(""))).map(|(a, q)| (a.clone(), q.clone()));
+        let Some((agent, q)) = found else { self.account_ask = None; return None };
+        let id = q["id"].as_str().unwrap_or("").to_string();
+        if self.account_ask.as_ref().is_none_or(|(i, _, _)| *i != id) {
+            let store = self.store.clone(); let a = agent.clone(); let e = cx.new(|cx| question::Question::new(store, a, q.clone(), window, cx));
+            let (i2, a2) = (id.clone(), agent.clone());
+            let sub = cx.subscribe_in(&e, window, move |s, _, _: &question::InTerminal, w, cx| { s.account_off.insert(i2.clone()); s.mode = Mode::Terminal; s.select(a2.clone(), w, cx); cx.notify(); });
+            self.account_ask = Some((id.clone(), e, sub));
+        }
+        let e = self.account_ask.as_ref().map(|(_, e, _)| e.clone())?; let me = cx.entity().downgrade();
+        let close: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let _ = me.update(cx, |s, cx| { s.account_off.insert(id.clone()); cx.notify(); }); });
+        Some(overlay::modal("account-question", format!("{agent}: the Claude account changed"), 600., e.into_any_element(), div().into_any_element(), close, window, cx))
+    }
+}
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let th = t(cx); let g = px(th.shape.gutter); let page = self.page; let side_w = 340. + th.shape.gutter;
@@ -142,7 +161,7 @@ impl Render for Shell {
             .child(row().flex_1().min_h_0().items_stretch().px(g).child(self.rail(window, cx)).child(div().w(g).flex_none()).when(page == "chat", |d| d.child(self.files_slot(window, cx))).child(main)
                 .child(div().h_full().flex_none().overflow_hidden().with_spring("side-w", SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(if side_on { 1f32 } else { 0f32 }), move |e, v| e.w(px(side_w * v.max(0.))).opacity(v.clamp(0., 1.))).map_element(move |e| e.children(side))))
             .child(self.foot(cx)).children(gate).child(boot).children(self.remote_gate(cx)).child(self.picker.clone()).children(self.notes_view(window, cx)).children(self.card_view(window, cx)).when_some(aside, |d, a| d.child(a)).when_some(self.auto.clone(), |d, a| d.child(a)).when_some(self.enlist.clone(), |d, a| d.child(a)).when_some(self.search.clone(), |d, s| d.child(s))
-            .child(self.bubble.clone()).children(self.servers.update(cx, |s, cx| s.approval(window, cx))).child(self.trust.clone()).when_some(self.sheet.clone(), |d, s| d.child(s)).children(self.context_panel(window, cx)).when_some(self.player.clone(), |d, p| d.child(p)).when_some(self.look.clone(), |d, l| d.child(deferred(l).with_priority(3))).when_some(self.confirm.clone(), |d, c| d.child(deferred(overlay::confirm(&c, cx)).with_priority(4))).when_some(self.menu.clone(), |d, m| d.child(deferred(overlay::menu(&m, window, cx)).with_priority(5))).children(clock.map(|c| deferred(c).with_priority(9)))
+            .children(self.account_modal(window, cx)).child(self.bubble.clone()).children(self.servers.update(cx, |s, cx| s.approval(window, cx))).child(self.trust.clone()).when_some(self.sheet.clone(), |d, s| d.child(s)).children(self.context_panel(window, cx)).when_some(self.player.clone(), |d, p| d.child(p)).when_some(self.look.clone(), |d, l| d.child(deferred(l).with_priority(3))).when_some(self.confirm.clone(), |d, c| d.child(deferred(overlay::confirm(&c, cx)).with_priority(4))).when_some(self.menu.clone(), |d, m| d.child(deferred(overlay::menu(&m, window, cx)).with_priority(5))).children(clock.map(|c| deferred(c).with_priority(9)))
             .when_some(self.store.read(cx).toast.clone(), |d, (n, text)| d.child(div().absolute().bottom(px(52.)).left_0().right_0().flex().justify_center().child(motion::rise(row().px(px(18.)).py(px(11.)).rounded_full().bg(t(cx).overlay).border_1().border_color(t(cx).line_strong).shadow_lg().text_size(px(13.)).child(text), ("toast", n), 16., 0, cx))))
             .when_some(error, |d, e| d.child(div().absolute().bottom(px(28.)).left_0().right_0().flex().justify_center().child(motion::rise(row().id("error").control("Dismiss").gap(px(12.)).px(px(18.)).py(px(12.)).rounded(px(th.shape.md)).bg(th.overlay).border_1().border_color(th.danger).cursor_pointer().child(icon("circle-x", 15., th.danger)).child(div().max_w(px(620.)).text_size(px(13.)).child(e)).on_click(cx.listener(|s, _, _, cx| s.store.update(cx, |s, cx| { s.error = None; if matches!(s.link, Link::Failed(_)) { s.link = Link::Starting; } cx.notify(); }))), "error-in", 18., 0, cx))))
     }

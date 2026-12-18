@@ -47,7 +47,7 @@ Download the installer from [Releases](https://github.com/fatihacan1/dispatch-ap
 
 You also need at least one agent CLI, for example [Claude Code](https://code.claude.com/docs/en/overview) or [Codex](https://github.com/openai/codex). The Providers page shows what is installed and can install, update and sign in to them for you.
 
-Windows is the main platform today. macOS and Linux builds are not tested yet; help is welcome.
+Dispatch runs on Windows.
 
 ## Build from source
 
@@ -58,12 +58,13 @@ git clone https://github.com/fatihacan1/dispatch-app
 cd dispatch-app/desktop
 npm install
 npm run build:core
-npm run dev
+npm run build:office
+cd ../native
+cargo run
 ```
 
-On Windows the window itself is a Rust program in [native/](native) (it needs [Rust](https://rustup.rs)); the core it talks to is the one in `desktop/electron`. `npm run dist:native` builds the installer. The commands above run the interface that macOS uses.
-
-`npm run dev -- --demo` runs with fake agents, so you can try everything without any provider. More in [desktop/README.md](desktop/README.md).
+Dispatch is a Windows program written in Rust, in [native/](native) (it needs [Rust](https://rustup.rs) and Go). `npm run dist:native`
+in `desktop/` builds the installer. More in [desktop/README.md](desktop/README.md) and [native/](native).
 
 ## How agents talk
 
@@ -80,7 +81,7 @@ Your chats, operations, templates and memory stay on your computer, in `~/.dispa
 
 ## Contributing
 
-Dispatch is source-available and free for everyone, built to make developers' work easier. It is far from finished and needs the community: bug reports, provider support, macOS and Linux testing, new tools, translations and design help are all welcome.
+Dispatch is source-available and free for everyone, built to make developers' work easier. It is far from finished and needs the community: bug reports, provider support, new tools, translations and design help are all welcome.
 
 - Found a bug or have an idea? [Open an issue](https://github.com/fatihacan1/dispatch-app/issues).
 - Want to fix something? Fork, make a branch, and open a pull request. Small focused PRs are easiest to review.

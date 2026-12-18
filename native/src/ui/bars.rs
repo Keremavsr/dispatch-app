@@ -51,12 +51,14 @@ impl Shell {
         let left = f32::from(window.viewport_size().width) - 140. - wide("ptabs", 120.) - 42. - if badge.is_some() { 170. } else { 0. } - if need > 0 { 182. } else { 0. } - 36. - 80. - 138. - 110.;
         let (roomy, meters, words) = (left > 202. + limits, left > 40. + limits, left > 40.);
         let needs = || motion::rise(row().gap(px(7.)).h(px(30.)).px(px(12.)).flex_none().rounded_full().bg(th.surface).text_size(px(12.5)).child(motion::pulse(div().size(px(7.)).rounded_full().bg(th.waiting), "needs-dot", 0.35, 1200)).child(if words { format!("{need} {} you", if need == 1 { "agent needs" } else { "agents need" }) } else { need.to_string() }), "needs", -8., 0, cx);
+        let (timed, asks, runs) = clock(s.pages.get("schedules:list").and_then(|r| r.as_ref().ok())); let clock_says = if asks > 0 { format!("Schedules, {asks} waiting for approval") } else if runs { "Schedules, active".into() } else { "Schedules".to_string() };
         // Only the empty parts move the window; everything else is a control.
         row().h(px(56.)).flex_none().gap(px(12.))
             .child(row().h_full().pl(px(16.)).gap(px(8.)).flex_none().window_control_area(WindowControlArea::Drag).child(img("logo-small.png").size(px(24.)).rounded(px(7.))).child(display("Dispatch", 22., cx)))
             .child(div().id("tabs-room").pl(px(8.)).min_w_0().overflow_x_scroll().child(div().flex().child(tabs))).children(badge).child(div().flex_1().h_full().min_w(px(20.)).window_control_area(WindowControlArea::Drag))
             .when(need > 0, |d| d.child(needs())).when(meters, |d| d.child(row().flex_none().gap(px(6.)).children(usage)))
-            .child(row().id("schedules").control("Schedules").w(px(36.)).h(px(28.)).flex_none().justify_center().rounded_full().bg(th.surface).border_1().border_color(th.line_strong).cursor_pointer().soft(h).child(icon("clock", 15., th.text)).on_click(cx.listener(|s, _, w, cx| s.open_automations(w, cx))))
+            // Green while something will run by itself, with the count; the border turns when one waits for approval.
+            .child(row().id("schedules").control(clock_says).min_w(px(36.)).h(px(28.)).px(px(9.)).gap(px(5.)).flex_none().justify_center().rounded_full().bg(th.surface).border_1().border_color(if asks > 0 { th.waiting } else { th.line_strong }).cursor_pointer().soft(h).child(icon("clock", 15., if asks == 0 && runs { th.working } else { th.text })).when(timed > 0, |d| d.text_size(px(12.)).child(timed.to_string())).on_click(cx.listener(|s, _, w, cx| s.open_automations(w, cx))))
             .child(row().id("ask").control("Ask").h(px(34.)).px(px(15.)).gap(px(8.)).flex_none().rounded_full().bg(ask_bg).text_color(ask_fg).cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).when(!on, |d| d.soft(h)).child(icon("message-circle-more", 15., ask_fg)).child(tr("Ask")).on_click(cx.listener(|s, _, w, cx| s.toggle_aside(w, cx))))
             .child(row().id("search").control("Search").w(px(if roomy { 202. } else { 40. })).h(px(34.)).px(px(if roomy { 16. } else { 13. })).gap(px(8.)).flex_none().rounded_full().bg(th.surface).cursor_pointer().text_size(px(13.)).text_color(th.text_3).soft(h).child(icon("search", 14., th.text_3)).when(roomy, |d| d.child(tr("Search")).child(div().flex_1()).child(mono("Ctrl K", 11., cx).text_color(th.text_3))).on_click(cx.listener(|s, _, w, cx| s.toggle_search(w, cx))))
             .when(!window.is_fullscreen(), |d| d.child(row().items_start().h_full().flex_none().child(ctl("Minimise", "minus", WindowControlArea::Min)).child(ctl("Maximise", "square", WindowControlArea::Max)).child(ctl("Close", "x", WindowControlArea::Close))))
@@ -108,5 +110,18 @@ impl Shell {
         row().h(px(40.)).flex_none().px(px(18.)).gap(px(18.)).child(servers).child(div().flex_1())
             .child(row().id("site").control("Visit site").cursor_pointer().child(mono("Visit site", 11., cx).text_color(th.text_3)).hover(|s| s.opacity(0.7)).on_click(|_, _, cx| cx.open_url(SITE)))
             .children(self.notes_button(cx)).child(self.version(cx))
+    }
+}
+
+/// What the clock shows: how many schedules are not done, how many wait for approval, and whether one is running.
+fn clock(list: Option<&serde_json::Value>) -> (usize, usize, bool) {
+    let all = list.and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default(); let n = |st: &str| all.iter().filter(|s| s["status"] == st).count(); (all.len() - n("done"), n("pending"), n("active") > 0)
+}
+#[cfg(test)]
+mod clock_tests {
+    use super::clock; use serde_json::json;
+    #[::core::prelude::v1::test] fn the_clock_counts_what_is_still_to_run() {
+        assert_eq!(clock(None), (0, 0, false)); assert_eq!(clock(Some(&json!([{ "status": "done" }]))), (0, 0, false));
+        assert_eq!(clock(Some(&json!([{ "status": "active" }, { "status": "done" }, { "status": "paused" }]))), (2, 0, true)); assert_eq!(clock(Some(&json!([{ "status": "pending" }, { "status": "active" }]))), (2, 1, true));
     }
 }

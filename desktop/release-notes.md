@@ -1,8 +1,11 @@
-0.2.0
-**Dispatch has a new engine.** The whole window was rewritten in Rust with [GPUI](https://www.gpui.rs), the interface library made for the Zed editor. It opens faster and scrolls and animates more smoothly.
+0.2.1
+**Electron is gone.** The window has been a Rust program since 0.2.0; now everything behind it is Rust too, inside the same program. No Node.js, no Electron.
 
+- **Smaller and lighter.** One program instead of a window and a background core.
 - **Nothing to set up again.** Your chats, agents, templates, memory, servers, connected apps and saved passwords are all still here.
-- **Files and folders.** There is a clear place to drop them into the chat.
-- **Other computers.** When two connected computers have different versions, Dispatch says so and updates the older one with one click.
-- **Update notes.** Read what changed before you install, or any time from the notes button next to the version.
+- **Effort for new agents.** `dispatch spawn --effort high` starts an agent at the effort you choose.
+- **Claude's own helpers in Team.** The sub-agents Claude Code starts show under its card: what they do and whether they still run.
+- **Account switch, answered in the window.** When Claude asks whether to copy a chat to your new account, the question opens in the middle of the window, also in the terminal view.
+- **Limits stay in the top bar** while they are being read again.
+- **The terminal scrolls three lines a notch** again, not six.
 - **Going back.** Dispatch 0.1.54 stays on the [releases page](https://github.com/fatihacan1/dispatch-app/releases/tag/v0.1.54) and uses the same settings and chats.

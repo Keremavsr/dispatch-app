@@ -1,0 +1,16 @@
+{
+  "key": "0707070707070707070707070707070707070707070707070707070707070707",
+  "topic": "dispatch:00000000-0000-4000-8000-000000000001",
+  "seal": [
+    {
+      "text": "{\"t\":\"req\",\"id\":\"1\",\"ch\":\"tabs:list\",\"args\":[],\"w\":1,\"ts\":1700000000000}",
+      "nonce": "000102030405060708090a0b",
+      "sealed": "AAECAwQFBgcICQoLY6OdUicrqywGkMm-izxOwMMNlKI6AR8TLOwX2-ykV2m3HDLAu-1Qj5OW4YwHqpkRgxJmSPj3kOVTdYW7kPAr_31_M4yqYyjt8UAev8Cfnj_QY8HFOU8juQ"
+    },
+    {
+      "text": "{\"t\":\"evt\",\"ch\":\"chat:update\",\"data\":{\"text\":\"Merhaba dünya ✓\"},\"w\":1,\"ts\":1700000000000}",
+      "nonce": "0c0d0e0f1011121314151617",
+      "sealed": "DA0ODxAREhMUFRYX2vmkTWoSL-WEj6sll_KUIVMu0TqO3yl2McSKSfYhHt2IV89kORyLnv_Mhme_N3D2seEWSMeOf6qT8St6Xy__Snuk2jvLjYRLBLQEJzwhHk0xSt9qwjUoA0FzKsxv0R45GSh47ITWCEBsDE-c"
+    }
+  ]
+}

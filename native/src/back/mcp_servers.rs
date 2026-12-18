@@ -1,0 +1,12 @@
+//! Tools for the SSH servers the user saved. Dispatch itself checks each server's access, asks the user where it is set to "ask", runs ssh.
+use super::mcp::{Server, Tool, Work};
+
+pub static SERVER: Server = Server { id: "servers", name: "dispatch-servers", version: "1.0.0", work: Work::App { address: "DISPATCH_SERVERS_URL", away: "Dispatch is not running, so servers are not available." }, tools: &[
+    Tool { name: "servers_list", about: "List the SSH servers the user allowed agents to use, with what is on them. Call this before using a server.", takes: r#"{"type":"object","properties":{}}"# },
+    Tool { name: "server_run", about: "Run a shell command on one of the user's servers over SSH and return its output. Non-interactive: no sudo password prompts, no editors, no pagers (use --no-pager, -y). Servers marked \"ask\" wait for the user to approve each command, so batch related steps into one command. Never run destructive commands the user did not ask for.",
+        takes: r#"{"type":"object","properties":{"server":{"type":"string","description":"Server name from servers_list"},"command":{"type":"string"},"timeout_s":{"type":"number","description":"Default 120, max 1800"}},"required":["server","command"]}"# },
+    Tool { name: "server_add", about: "Save a new SSH server in Dispatch when the user asks you to (never edit servers.json). It starts with each command needing the user's approval.",
+        takes: r#"{"type":"object","properties":{"name":{"type":"string"},"host":{"type":"string"},"port":{"type":"number"},"user":{"type":"string"},"key_file":{"type":"string","description":"Path to a private key; omit to use ssh-agent and ~/.ssh"},"password":{"type":"string","description":"Only if the user gave it"},"passphrase":{"type":"string","description":"Key passphrase, only if the user gave it"},"note":{"type":"string","description":"What is on it"}},"required":["name","host"]}"# },
+    Tool { name: "server_upload", about: "Copy a local file or folder (path on this computer) to a path on the server (scp).", takes: r#"{"type":"object","properties":{"server":{"type":"string"},"local_path":{"type":"string"},"remote_path":{"type":"string"}},"required":["server","local_path","remote_path"]}"# },
+    Tool { name: "server_download", about: "Copy a file or folder from the server to a local path on this computer (scp).", takes: r#"{"type":"object","properties":{"server":{"type":"string"},"remote_path":{"type":"string"},"local_path":{"type":"string"}},"required":["server","remote_path","local_path"]}"# },
+] };

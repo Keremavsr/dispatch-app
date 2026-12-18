@@ -98,7 +98,9 @@ impl TerminalView {
     }
     fn up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) { if std::mem::take(&mut self.held) { self.report(0, e.position, false, &e.modifiers, cx); } self.drag = false; }
     fn wheel(&mut self, e: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll += e.delta.pixel_delta(self.cell.height).y / self.cell.height; let n = self.scroll.trunc() as i32; if n == 0 { return } self.scroll -= n as f32; let mode = *self.term.mode();
+        // The window's smooth wheel hands on each wheel line as 33 pixels (motion::smooth_wheel); measured in cell heights that was twice
+        // the lines a terminal scrolls, so pixels count as those lines here and a notch moves the usual three.
+        self.scroll += match e.delta { ScrollDelta::Lines(l) => l.y, ScrollDelta::Pixels(p) => f32::from(p.y) / 33. }; let n = self.scroll.trunc() as i32; if n == 0 { return } self.scroll -= n as f32; let mode = *self.term.mode();
         if mode.intersects(TermMode::MOUSE_MODE) && !e.modifiers.shift { for _ in 0..n.abs().min(8) { self.report(if n > 0 { 64 } else { 65 }, e.position, true, &e.modifiers, cx); } }
         else if mode.contains(TermMode::ALT_SCREEN) { if let Some(k) = bytes_for(if n > 0 { "up" } else { "down" }, None, false, false, false, mode.contains(TermMode::APP_CURSOR)) { self.send(k.repeat(n.unsigned_abs().min(8) as usize), cx); } }
         else { self.term.scroll_display(Scroll::Delta(n)); cx.notify(); }

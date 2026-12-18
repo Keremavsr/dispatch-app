@@ -62,7 +62,7 @@ impl Store {
                 match got {
                     Ok((core, info, r)) => {
                         s.core = Some(core); s.link = Link::Ready;
-                        if let Some(w) = info["workspace"].as_str() { s.project = w.into(); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
+                        if let Some(w) = info["workspace"].as_str() { s.project = w.into(); crate::core::set_project(Some(&s.project)); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
                         s.needs_folder = info["needsFolder"] == json!(true) || std::env::var_os("DISPATCH_NATIVE_GATE").is_some(); cx.emit(Feed::Note("opened".into(), json!(!r.is_null()))); if !r.is_null() { s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } }
                         for a in s.agents.clone() { s.started(a.name, cx); }
                         s.refresh(cx); true
@@ -90,7 +90,7 @@ impl Store {
         }).detach();
     }
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.fetch("usage:get", json!([]), cx, |s, v| { let new = s.usage != v; s.usage = v; new });
+        self.fetch("usage:get", json!([]), cx, |s, v| { let v = keep_usage(&s.usage, v, false); let new = s.usage != v; s.usage = v; new });
         if self.templates.is_null() { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); }
         self.fetch("tabs:list", json!([]), cx, |s, v| { let v = std::env::var("DISPATCH_NATIVE_TABS").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(v); let new = s.tabs != v; s.tabs = v; new });
         if self.remote.is_null() { self.fetch("remote:state", json!([]), cx, |s, v| { s.remote = v; true }); }
@@ -98,6 +98,7 @@ impl Store {
         if self.prefs.is_null() { self.fetch("ui:get", json!([]), cx, |s, v| { s.prefs = v; true }); }
         self.fetch("git:changes", json!([]), cx, |s, v| { let new = s.changes != v; s.changes = v; new });
         self.fetch("shell:list", json!([]), cx, |s, v| { let new = s.shells != v; s.shells = v; new });
+        self.fetch("schedules:list", json!([]), cx, |s, v| { let new = s.pages.get("schedules:list").and_then(|r| r.as_ref().ok()) != Some(&v); s.pages.insert("schedules:list".into(), Ok(v)); new });
         self.fetch("outputs:list", json!([]), cx, |s, v| { let v = v.as_array().cloned().unwrap_or_default(); let new = s.outputs != v; s.outputs = v; new });
         if std::env::var_os("DISPATCH_NATIVE_REHEARSAL").is_some() { return } // a played conversation has no agent behind it to ask
         self.fetch("questions:list", json!([]), cx, |s, v| { let v: HashMap<String, Value> = serde_json::from_value(v).unwrap_or_default(); let new = s.questions != v; s.questions = v; new });
@@ -130,6 +131,13 @@ impl Store {
     }
     fn end_turn(&mut self, name: &str) { if let Some(t) = self.trails.get_mut(name) && t.live { t.live = false; t.took = Some(t.since.elapsed()); } }
 
+    /// The helpers an agent's own CLI started (Claude Code's sub-agents, Codex's spawned agents): kind, what it does, how it ended
+    /// (None while it runs), newest last.
+    pub fn helpers(&self, name: &str) -> Vec<(String, String, Option<bool>)> {
+        let Some(t) = self.trails.get(name) else { return vec![] };
+        let l: Vec<_> = t.steps.iter().filter(|s| s.act == "agent").map(|s| { let kind = s.detail["agent"].as_str().filter(|k| !k.is_empty()).unwrap_or("sub-agent").to_string(); (kind, s.target.clone(), if t.live { s.ok } else { s.ok.or(Some(true)) }) }).collect();
+        let skip = l.len().saturating_sub(5); l.into_iter().skip(skip).collect()
+    }
     pub fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
         let v = e.value; let name = v["name"].as_str().unwrap_or("").to_string();
         match e.channel.as_str() {
@@ -152,7 +160,8 @@ impl Store {
             "attention" => { match v["reason"].as_str() { Some(r) => { self.attention.insert(name, r.into()); } None => { self.attention.remove(&name); } } }
             "question" => { if v["question"].is_null() { self.questions.remove(&name); } else { self.questions.insert(name, v["question"].clone()); } }
             "core:gone" => { cx.quit(); return }
-            "tab-shown" => { self.reopen(cx); return }
+            "tab-shown" => { crate::core::set_project(None); self.reopen(cx); return }
+            "desk" => { if v["op"] == json!("panel") { cx.emit(Feed::Note(e.channel, v)); } else if let Some(c) = self.core.clone() { crate::desk::on(v, c); } return }
             "window:show" => { crate::shell::show(); return }
             "window:badge" => { use base64::Engine as _; crate::shell::badge(base64::engine::general_purpose::STANDARD.decode(v["png"].as_str().unwrap_or("")).unwrap_or_default(), v["text"].as_str().unwrap_or("")); return }
             "window:hide" => { crate::shell::hide(); return }
@@ -169,9 +178,10 @@ impl Store {
             "side-chat" => { self.load_side(cx); return }
             "provider:done" => { cx.emit(Feed::ProviderDone(v)); return }
             "templates-changed" | "teams-changed" | "workflows-changed" => { if e.channel == "templates-changed" { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); } cx.emit(Feed::Files(e.channel)); return }
-            "files-changed" | "tool:done" | "custom-tools-changed" | "connectors-changed" | "telegram" | "schedules" | "skills-changed" | "memory-changed" | "servers-changed" | "vpns-changed" | "servers-log" | "memory-candidates" | "move-clone" | "pack-open" | "tray-nav" | "voice-toggle" | "voice-live" | "voice-result" | "media:update" | "mobile:status" | "remote:dialog" => { cx.emit(Feed::Note(e.channel, v)); return }
+            "schedules" => { self.pages.insert("schedules:list".into(), Ok(v.clone())); cx.emit(Feed::Note(e.channel, v)); }
+            "files-changed" | "tool:done" | "custom-tools-changed" | "connectors-changed" | "telegram" | "skills-changed" | "memory-changed" | "servers-changed" | "vpns-changed" | "servers-log" | "memory-candidates" | "move-clone" | "pack-open" | "tray-nav" | "voice-toggle" | "voice-live" | "voice-result" | "media:update" | "mobile:status" | "remote:dialog" => { cx.emit(Feed::Note(e.channel, v)); return }
             "accounts-changed" => { cx.emit(Feed::Accounts); return }
-            "usage:update" => self.usage = v,
+            "usage:update" => self.usage = keep_usage(&self.usage, v, true),
             "tasks" => { self.pages.insert("tasks:list".into(), Ok(v)); }
             "outputs" => self.outputs.extend(v.as_array().cloned().unwrap_or_default()),
             "shells-changed" => { self.fetch("shell:list", json!([]), cx, |s, v| { s.shells = v; true }); return }
@@ -242,7 +252,7 @@ impl Store {
         self.call("info", json!([]), cx, move |s, info, cx| {
             if s.turn != turn { return } // yet another tab came to the front meanwhile
             s.needs_folder = info["needsFolder"] == json!(true); let any = info["operations"][0]["id"].is_string(); s.operation = None; cx.emit(Feed::Note("opened".into(), json!(any))); if !any { s.opening = None; }
-            if let Some(w) = info["workspace"].as_str() { s.project = w.into(); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
+            if let Some(w) = info["workspace"].as_str() { s.project = w.into(); crate::core::set_project(Some(&s.project)); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
             s.agents.clear(); s.messages.clear(); s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.pages.clear(); s.templates = Value::Null; s.selected = "boss".into(); s.refresh(cx);
             if let Some(id) = info["operations"][0]["id"].as_str() { if s.opening.is_some() { s.opening = Some("Resuming operation"); } s.call("operations:resume", json!([id]), cx, move |s, r, cx| { if s.turn != turn { return } s.opening = None; s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } for a in s.agents.clone() { s.started(a.name, cx); } }); }
         });
@@ -252,4 +262,26 @@ impl Store {
         cx.spawn(async move |this, cx| { if let Err(e) = job.await { let _ = this.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }); } }).detach();
     }
     pub fn working(&self, name: &str) -> bool { self.trails.get(name).is_some_and(|t| t.live) }
+}
+
+/// New usage numbers over the shown ones. An answer without numbers (a refresh that failed or came back empty) keeps the last good
+/// numbers, so a limit does not vanish from the bar while it is being read again; "off" is taken as it is. `add`: only some providers came.
+pub fn keep_usage(old: &Value, new: Value, add: bool) -> Value {
+    let Some(n) = new.as_object() else { return if add { old.clone() } else { new } };
+    let mut out = if add { old.as_object().cloned().unwrap_or_default() } else { serde_json::Map::new() };
+    for (k, v) in n {
+        let empty = v["windows"].as_array().is_none_or(|w| w.is_empty()); let had = old[k]["windows"].as_array().is_some_and(|w| !w.is_empty());
+        out.insert(k.clone(), if empty && had && v["errorCode"] != json!("off") { old[k].clone() } else { v.clone() });
+    }
+    Value::Object(out)
+}
+#[cfg(test)] mod usage_kept {
+    use serde_json::json;
+    #[test] fn a_failed_refresh_keeps_the_last_numbers() {
+        let old = json!({ "codex": { "windows": [{ "used": 40 }] }, "antigravity": { "windows": [{ "used": 10 }] } });
+        let r = super::keep_usage(&old, json!({ "codex": { "windows": [], "error": "timeout" }, "antigravity": { "windows": [{ "used": 12 }] } }), false);
+        assert_eq!(r, json!({ "codex": { "windows": [{ "used": 40 }] }, "antigravity": { "windows": [{ "used": 12 }] } }));
+        let off = super::keep_usage(&old, json!({ "codex": { "windows": [], "errorCode": "off" } }), true);
+        assert_eq!(off["codex"]["errorCode"], "off"); assert_eq!(off["antigravity"]["windows"][0]["used"], 10);
+    }
 }

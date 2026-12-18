@@ -1,15 +1,14 @@
-//! Where the interface gets its data. Calls keep the names the old app used (`files:read`, `send`, ...). A call that is
-//! already written in Rust is answered by `native`; every other one goes to the old core over its local bridge, so no
-//! feature is missing while the modules move over.
+//! Where the interface gets its data. Calls keep the names the old app used (`files:read`, `send`, ...); the core runs in
+//! this program (back::app), with an engine per project tab.
 use anyhow::{Result, anyhow};
 use futures::channel::mpsc::UnboundedSender;
 use serde_json::{Value, json};
-use std::{io::{BufRead, BufReader}, path::{Path, PathBuf}, process::{Child, Command}, sync::{Arc, Mutex}, time::Duration};
+use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
 
 pub struct Event { pub channel: String, pub value: Value }
 
-/// The folder of the installed app: this program lies there as Dispatch.exe, next to the core.
-pub fn installed() -> Option<PathBuf> { let dir = std::env::current_exe().ok()?.parent()?.to_path_buf(); dir.join("DispatchCore.exe").is_file().then_some(dir) }
+/// The folder of the installed app: this program lies there as Dispatch.exe, next to resources\bin.
+pub fn installed() -> Option<PathBuf> { let dir = std::env::current_exe().ok()?.parent()?.to_path_buf(); dir.join("resources").join("bin").join("dispatch.exe").is_file().then_some(dir) }
 /// Works on the user's own settings and projects. Every test and the preview run in a home of their own.
 pub fn live() -> bool { static L: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("DISPATCH_NATIVE_HOME").is_none() && (installed().is_some() || std::env::var_os("DISPATCH_NATIVE_LIVE").is_some())); *L }
 /// The home folder that holds .dispatch.
@@ -24,75 +23,91 @@ static AWAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 static HERE: Mutex<Option<Core>> = Mutex::new(None);
 pub fn away() -> bool { AWAY.load(std::sync::atomic::Ordering::Relaxed) }
 pub fn set_away(v: &Value) { AWAY.store(!matches!(v["state"].as_str(), None | Some("local")), std::sync::atomic::Ordering::Relaxed); }
+/// The project in front. Unknown while the tab changes: then the old core answers, which always knows.
+static PROJECT: Mutex<Option<PathBuf>> = Mutex::new(None);
+pub fn project() -> Option<PathBuf> { PROJECT.lock().ok()?.clone() }
+pub fn set_project(p: Option<&Path>) { if let Ok(mut x) = PROJECT.lock() { *x = p.map(Into::into); } }
 /// Asks the core from anywhere. Blocking: call it off the UI thread.
 pub fn ask(channel: &str, args: Value) -> Result<Value> { let c = HERE.lock().ok().and_then(|c| c.clone()).ok_or_else(|| anyhow!("The core did not start"))?; c.invoke(channel, args) }
 /// A file this computer can open: itself, or a copy when it lies on the other computer. Blocking.
 pub fn fetch(kind: &str, file: &Path) -> Result<PathBuf> { if !away() { return Ok(file.into()) } ask("core:fetch", json!([kind, file.to_string_lossy()]))?.as_str().map(PathBuf::from).ok_or_else(|| anyhow!("This file is not available")) }
+/// The Documents folder, also when it was moved (OneDrive).
+pub fn documents() -> Option<PathBuf> { use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath}}; unsafe { let p = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?; let s = p.to_string().ok(); CoTaskMemFree(Some(p.0 as _)); s.map(PathBuf::from) } }
 /// Another Dispatch runs already, so this one only brought it to the front.
 pub const OTHER: &str = "Dispatch is already running";
 
 #[derive(Clone)]
 pub struct Core { inner: Arc<Inner> }
-struct Inner { port: u16, token: String, agent: ureq::Agent, child: Mutex<Option<(Child, Option<win32job::Job>)>> }
+struct Inner { app: Mutex<Option<Arc<crate::back::app::App>>>, tx: Mutex<Option<UnboundedSender<Event>>>, early: Mutex<Vec<Event>>, gone: std::sync::atomic::AtomicBool }
+
+/// The pipe a second start hands its arguments over.
+const PIPE: &str = r"\\.\pipe\dispatch-window";
+/// Another Dispatch window is there: it gets this start's arguments and comes to the front.
+pub fn hand_over() { use std::io::Write as _; if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(PIPE) { let _ = f.write_all(serde_json::to_string(&std::env::args().skip(1).collect::<Vec<_>>()).unwrap_or_default().as_bytes()); } }
+fn listen_pipe(app: std::sync::Weak<crate::back::app::App>) {
+    use windows::{Win32::{Storage::FileSystem::*, System::Pipes::*, Foundation::*}, core::HSTRING};
+    std::thread::spawn(move || loop {
+        let h = unsafe { CreateNamedPipeW(&HSTRING::from(PIPE), PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 0, 65536, 0, None) };
+        if h.is_invalid() { return }
+        let _ = unsafe { ConnectNamedPipe(h, None) }; let mut all = vec![]; let mut buf = [0u8; 4096];
+        loop { let mut n = 0u32; if unsafe { ReadFile(h, Some(&mut buf), Some(&mut n), None) }.is_err() || n == 0 { break } all.extend_from_slice(&buf[..n as usize]); }
+        unsafe { let _ = DisconnectNamedPipe(h); let _ = CloseHandle(h); }
+        let argv: Vec<String> = serde_json::from_slice(&all).unwrap_or_default(); let Some(a) = app.upgrade() else { return }; let mut full = vec![String::new()]; full.extend(argv); a.second(&full);
+    });
+}
 
 impl Core {
+    /// One that nobody answers, for tests.
+    #[cfg(test)] pub fn nobody() -> Self { Self { inner: Arc::new(Inner { app: Mutex::new(None), tx: Mutex::new(None), early: Mutex::new(vec![]), gone: Default::default() }) } }
+    /// Starts the core in this program: the engines of the project tabs and what they share.
     pub fn start(home: &Path, project: &Path) -> Result<Self> {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-        let token: String = { use std::hash::{BuildHasher, Hasher}; (0..3).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect() };
         std::fs::create_dir_all(home.join(".dispatch"))?; let live = live();
-        let mut cmd = match installed() { Some(dir) => Command::new(dir.join("DispatchCore.exe")), None => { let root = Path::new(env!("CARGO_MANIFEST_DIR")); let mut c = Command::new(root.join("../desktop/node_modules/electron/dist/electron.exe")); c.arg(root.join("bridge/host.cjs")); c } };
-        for k in ["DISPATCH_AGENT", "MYARMY_AGENT", "MYARMY_HOME", "ELECTRON_RUN_AS_NODE", "DISPATCH_HOME", "DISPATCH_TEST_HOME", "VITE_DEV_SERVER_URL", "DISPATCH_NATIVE_LIVE"] { cmd.env_remove(k); }
-        cmd.args(std::env::args_os().skip(1)).env("DISPATCH_TEST_HIDDEN", "1").env("DISPATCH_BRIDGE_PORT", port.to_string()).env("DISPATCH_BRIDGE_TOKEN", &token).env("DISPATCH_PARENT", std::process::id().to_string())
-            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        // Ends the core and every agent it started when this program ends, even after a crash. Not for the real app: there the
-        // core sees that the window is gone and quits in order, and an update it started must outlive both.
-        let job = if live { cmd.env("DISPATCH_CORE_LIVE", "1").current_dir(home); if let (Some(_), Ok(me)) = (installed(), std::env::current_exe()) { cmd.env("DISPATCH_FRONT", me); } None } else {
+        // Started from inside an agent or a Claude Code session: their variables would point Dispatch elsewhere.
+        for k in ["DISPATCH_AGENT", "MYARMY_AGENT", "MYARMY_HOME", "DISPATCH_INDEX_INFO", "AGENT_BROWSER_CONFIG", "CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT", "ELECTRON_RUN_AS_NODE"] { unsafe { std::env::remove_var(k) } }
+        let mut demo = std::env::args().any(|a| a == "--demo");
+        if live { unsafe { std::env::remove_var("DISPATCH_HOME"); std::env::remove_var("DISPATCH_TEST_HOME"); } let _ = std::env::set_current_dir(home); }
+        else {
             // Its own temporary folder: two previews at once would clean away each other's sample project.
-            let temp = home.join("tmp"); std::fs::create_dir_all(&temp)?; std::fs::create_dir_all(project)?;
-            cmd.current_dir(project).env("DISPATCH_HOME", home).env("TEMP", &temp).env("TMP", &temp);
+            let temp = home.join("tmp"); std::fs::create_dir_all(&temp)?; std::fs::create_dir_all(project)?; std::env::set_current_dir(project)?;
+            unsafe { std::env::set_var("DISPATCH_HOME", home); std::env::set_var("TEMP", &temp); std::env::set_var("TMP", &temp); std::env::set_var("DISPATCH_TEST_HIDDEN", "1"); }
             // Real agents with the accounts of this computer, but settings and projects of the preview home (for our own tests).
-            if std::env::var_os("DISPATCH_NATIVE_REAL").is_none() { cmd.arg("--demo").env("HOME", home).env("DISPATCH_TEST_HOME", home).env("VITE_DEV_SERVER_URL", "http://127.0.0.1:1"); if std::env::var_os("DISPATCH_TEST_TABS").is_some() { cmd.env("DISPATCH_TEST_TABS", "1"); } }
-            let job = win32job::Job::create()?; let mut info = job.query_extended_limit_info()?; info.limit_kill_on_job_close(); job.set_extended_limit_info(&info)?; Some(job)
-        };
-        let child = cmd.spawn()?; if let Some(job) = &job { use std::os::windows::io::AsRawHandle; job.assign_process(child.as_raw_handle() as isize)?; }
-        let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
-        Ok(Self { inner: Arc::new(Inner { port, token, agent, child: Mutex::new(Some((child, job))) }) })
+            if std::env::var_os("DISPATCH_NATIVE_REAL").is_none() { demo = true; unsafe { std::env::set_var("HOME", home); std::env::set_var("USERPROFILE", home); std::env::set_var("DISPATCH_TEST_HOME", home); } }
+        }
+        let bin_dir = match installed() { Some(d) => d.join("resources").join("bin"), None => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("desktop").join("resources").join("bin") };
+        let opts = crate::back::engine::Opts { demo, bin: Some(bin_dir.join("dispatch.exe")).filter(|b| b.exists()), packaged: installed().is_some(), test_home: std::env::var_os("DISPATCH_TEST_HOME").map(PathBuf::from), demo_script: std::env::var_os("DISPATCH_DEMO_SCRIPT").map(PathBuf::from) };
+        let inner = Arc::new(Inner { app: Mutex::new(None), tx: Mutex::new(None), early: Mutex::new(vec![]), gone: Default::default() });
+        let weak = Arc::downgrade(&inner);
+        let emit: Box<crate::back::app::Emit> = Box::new(move |channel, value| { let Some(i) = weak.upgrade() else { return }; if channel == "core:quit" { let i2 = i.clone(); std::thread::spawn(move || Core { inner: i2 }.quit()); return } Core { inner: i }.tell(channel, value); });
+        let app = crate::back::app::App::start(emit, opts, bin_dir);
+        if live && installed().is_some() { listen_pipe(Arc::downgrade(&app)); }
+        *inner.app.lock().unwrap() = Some(app);
+        Ok(Self { inner })
     }
-    /// What the core ended with, when it has.
-    fn ended(&self) -> Option<i32> { self.inner.child.lock().unwrap().as_mut().and_then(|(c, _)| c.try_wait().ok().flatten()).map(|s| s.code().unwrap_or(0)) }
-    fn url(&self, p: &str) -> String { format!("http://127.0.0.1:{}{}?token={}&client=native", self.inner.port, p, self.inner.token) }
-    /// Waits until the old core answers. Blocking: call it off the UI thread.
+    fn tell(&self, channel: &str, value: Value) {
+        let e = Event { channel: channel.into(), value };
+        match self.inner.tx.lock().unwrap().as_ref() { Some(t) => { let _ = t.unbounded_send(e); } None => self.inner.early.lock().unwrap().push(e) }
+    }
+    fn app(&self) -> Result<Arc<crate::back::app::App>> { self.inner.app.lock().unwrap().clone().ok_or_else(|| anyhow!("The core did not start")) }
+    /// Ready once a tab is open; also says whether the work is done on another computer.
     pub fn wait(&self) -> Result<()> {
-        for _ in 0..1200 { match self.ended() { Some(17) => return Err(anyhow!(OTHER)), Some(c) => return Err(anyhow!("The core stopped while it started (code {c})")), None => {} } if let Ok(r) = self.inner.agent.get(self.url("/ping")).call() && r.status() == 200 { if let Ok(mut c) = HERE.lock() { *c = Some(self.clone()); } if let Ok(v) = self.invoke("remote:state", json!([])) { set_away(&v); } return Ok(()) } std::thread::sleep(Duration::from_millis(50)); }
-        Err(anyhow!("The core did not start"))
+        let app = self.app()?; if app.active().is_none() { return Err(anyhow!("The core did not start")) }
+        if let Ok(mut c) = HERE.lock() { *c = Some(self.clone()); } if let Ok(v) = self.invoke("remote:state", json!([])) { set_away(&v); } Ok(())
     }
-    pub fn invoke(&self, channel: &str, args: Value) -> Result<Value> {  if live() { crate::shell::allow_front(); }
+    pub fn invoke(&self, channel: &str, args: Value) -> Result<Value> { if live() { crate::shell::allow_front(); }
         if let Some(r) = crate::native::call(channel, &args) { return r }
-        self.post("/invoke", channel, args).map(|v| v.get("value").cloned().unwrap_or(Value::Null))
+        self.app()?.invoke(channel, args)
     }
     /// Fire and forget (keystrokes, sizes).
-    pub fn send(&self, channel: &str, args: Value) -> Result<()> { self.post("/send", channel, args).map(|_| ()) }
-    fn post(&self, p: &str, channel: &str, args: Value) -> Result<Value> {
-        let body = self.inner.agent.post(self.url(p)).header("Content-Type", "text/plain").send(json!({ "channel": channel, "args": args }).to_string())?.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string()?;
-        let v: Value = serde_json::from_str(&body)?;
-        match v.get("error").and_then(Value::as_str) { Some(e) => Err(anyhow!("{e}")), None => Ok(v) }
-    }
-    /// Reads live events until the receiver is gone. Blocking: give it its own thread.
+    pub fn send(&self, channel: &str, args: Value) -> Result<()> { self.app()?.send(channel, args); Ok(()) }
+    /// Passes live events on until the receiver is gone. Blocking: give it its own thread.
     pub fn events(&self, tx: UnboundedSender<Event>) {
-        while !tx.is_closed() {
-            if let Ok(mut r) = self.inner.agent.get(self.url("/events")).call() {
-                for line in BufReader::new(r.body_mut().as_reader()).lines() {
-                    let Ok(line) = line else { break };
-                    let Some(data) = line.strip_prefix("data: ") else { continue };
-                    let Ok(mut v) = serde_json::from_str::<Value>(data) else { continue };
-                    let channel = v["channel"].as_str().unwrap_or("").to_string();
-                    if tx.unbounded_send(Event { channel, value: v["value"].take() }).is_err() { return }
-                }
-            }
-            if self.ended().is_some() { let _ = tx.unbounded_send(Event { channel: "core:gone".into(), value: Value::Null }); return }
-            std::thread::sleep(Duration::from_millis(400));
-        }
+        { let mut t = self.inner.tx.lock().unwrap(); for e in self.inner.early.lock().unwrap().drain(..) { let _ = tx.unbounded_send(e); } *t = Some(tx.clone()); }
+        while !tx.is_closed() && !self.inner.gone.load(std::sync::atomic::Ordering::Relaxed) { std::thread::sleep(Duration::from_millis(400)); }
     }
-    /// Asks the core to quit: its agents stop in order and their operation is saved.
-    pub fn quit(&self) { let _ = self.post("/invoke", "core:quit", json!([])); }
+    /// Quits: the agents stop in order and their operation is saved, then the window closes.
+    pub fn quit(&self) {
+        if self.inner.gone.swap(true, std::sync::atomic::Ordering::Relaxed) { return }
+        if let Some(a) = self.inner.app.lock().unwrap().take() { a.quit(); }
+        if let Some(t) = self.inner.tx.lock().unwrap().as_ref() { let _ = t.unbounded_send(Event { channel: "core:gone".into(), value: Value::Null }); }
+    }
 }

@@ -45,6 +45,8 @@ impl Ear {
         if self.last_voice.is_none_or(|t| now.duration_since(t) > SILENCE) || self.samples.len() > LONGEST { return self.close() }
         Heard::Growing(self.samples.clone())
     }
+    /// When a voice was last heard.
+    pub fn spoke(&self) -> Option<Instant> { self.last_voice }
     /// Ends the open sentence, whatever its length.
     pub fn close(&mut self) -> Heard { let enough = self.speech >= LEAST; self.speech = 0; let s = std::mem::take(&mut self.samples); if enough { Heard::Finished(s) } else { Heard::Nothing } }
 }

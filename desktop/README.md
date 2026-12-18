@@ -1,19 +1,19 @@
 # Dispatch desktop
 
-The Electron app. See the [main README](../README.md) for what it does.
+Since 0.2.1 the app is the Rust program in [`native/`](../native) with the core inside it; there is no Electron and no Node.js in it.
+This folder keeps what it is built with:
 
 ```
 npm install
-npm run build:core   # builds the bundled dispatch CLI (needs Go)
-npm run dev          # starts the app; npm run dev -- --demo uses fake agents
+npm run build:core     # the bundled dispatch CLI and helpers (needs Go)
+npm run build:office   # the 3D office scenes the window shows (office.html -> dist-office/)
+npm run dist:native    # the Windows installer (release-native/)
 ```
 
-- `npm test` runs the unit tests, `npm run e2e` the Playwright tests (they start Electron in demo mode).
-- `npm run dist` builds the installer into `release/`.
-- In `npm run dev`, the beaker button at the bottom of the rail loads a mock workspace with agents, messages, memory, skills and schedules, so you can work on any screen without real providers.
-- README screenshots: start `npx vite --port 5199`, then `node e2e/readme-shots.cjs ../docs/images "Operation:chat,Agent templates:teams,Tools:tools,Boss memory:memory,Skills:skills"`.
+- `public/`, `resources/` and `build/` hold the pictures, the helper programs and the installer's icons.
+- `old-core/` is the JavaScript core of 0.2.0 and earlier, frozen: only the parity tests (`native/tests/parity`) use it.
 
-Code map: `electron/` is the main process (one module per feature, e.g. `telegram.cjs`, `schedules.cjs`, `memory.cjs`, `skills.cjs`), `src/views/` the screens, `src/office/` the 3D office scenes.
+Code map: the core is `native/src/back/` (one module per feature, e.g. `telegram.rs`, `schedules.rs`, `memory.rs`, `vault_ui.rs`), the window `native/src/ui/`.
 
 ## Custom tools: their own screen in the rail
 

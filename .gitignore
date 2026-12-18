@@ -9,10 +9,7 @@ dist/
 
 .myarmy/
 
-.DS_Store
-desktop/e2e/screens/
 ai-api.md
-.playwright-mcp/
 
 desktop/release*/
 
@@ -41,3 +38,5 @@ node_modules/
 /native/tools/tester.py
 /desktop/dist-office/
 /native/.cargo/
+.playwright-mcp/
+.DS_Store

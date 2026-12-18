@@ -4,7 +4,11 @@ use anyhow::Result;
 use serde_json::Value;
 use std::{fs, path::Path};
 
-pub fn call(_channel: &str, _args: &Value) -> Option<Result<Value>> { None }
+/// Not while the work is done on another computer: there its own core answers.
+pub fn call(channel: &str, _args: &Value) -> Option<Result<Value>> {
+    if crate::core::away() { return None }
+    Some(Ok(match channel { "git:changes" => crate::back::git::changes(&crate::core::project()?), _ => return None }))
+}
 
 /// Small choices of the interface itself (a tab that stays, a view), kept in one file.
 pub fn pref(name: &str) -> Option<String> { serde_json::from_slice::<Value>(&fs::read(crate::core::own_files().join("interface.json")).ok()?).ok()?[name].as_str().map(String::from) }

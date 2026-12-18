@@ -1,0 +1,36 @@
+const { test, assert, fs, path, old, rust, js, same, temp } = require('./common.cjs'), { execFileSync } = require('node:child_process');
+
+test('voice shortcut', async () => {
+  const v = old('voice-key.cjs');
+  for (const k of ['Control+Alt+Space', 'F9', 'F24', 'F25', 'F0', 'F01', 'Control+Control+A', 'a', 'A', '7', '77', 'Alt+num5', 'num12', 'Super+Shift+Plus', 'Control+', '', '+', 'Control+Alt', 'Meta+A', 'Control+`', 'Control+\\', 'Shift+MediaStop', 'Control+Alt+Shift+Super+PageDown', 'X'.repeat(61), null, 5, 'Ş']) { await same('voice-key.valid', [k], () => v.valid(k)); await same('voice-key.of', [{ voiceShortcut: k }], () => v.of({ voiceShortcut: k })); }
+  await same('voice-key.of', [null], () => v.of(null));
+});
+test('schedules: words and times', async () => {
+  const s = old('schedules.cjs');
+  for (const t of ['', '30m', '5m', '4m', '2h', '1 day', ' 3 Weeks ', '1.5h', 'h', '10', '2 mins', '7minutes', '1month', '0d', '-5m', '90 MIN']) await same('schedules.parseEvery', [t], () => s.parseEvery(t));
+  for (const t of ['', '9:00', '09:30', '23:59', '24:00', '9:60', '2027-01-05 8:15', '2027-01-05T18:15', '2027-13-05 8:15', '2027-02-30 10:00', '2028-02-29 10:00', '2027-01-32 10:00', '2027-01-05 24:00', '2027-01-05 24:10', '2027-01-05 25:00', '2027-01-05', 'tomorrow', '2027-01-05  8:15', '2027-00-10 10:00']) await same('schedules.parseAt', [t], () => s.parseAt(t));
+  const now = Date.now();
+  for (const x of [{ every: 18e5 }, { time: '09:00' }, { time: '09:00', every: 864e5 * 7 }, { time: '00:00', every: 36e5 }, { once: now + 5000 }, { once: now - 5000 }, { every: 27e5 }, { every: 36e5 * 3 }, { every: 864e5 * 14 }, { every: 300001 }]) { for (const at of [now, 1767225600000, 1782864000000]) await same('schedules.nextRun', [x, at], () => s.nextRun(x, at)); await same('schedules.describe', [x], () => s.describe(x)); }
+  const team = [{ name: 'a', enlistedBy: 'boss' }, { name: 'b', enlistedBy: 'a' }, { name: 'c', enlistedBy: 'b' }, { name: 'd', enlistedBy: 'c' }, { name: 'a', enlistedBy: 'd' }]; for (const who of ['boss', 'you', 'user', 'a', 'b', 'd', 'x']) await same('schedules.access', [who, team], () => { const r = s.access(who, team); return r && { ...r, team: r.team && [...r.team] }; });
+});
+test('schedules: the store, step by step, down to the bytes of the file', async () => {
+  const s = old('schedules.cjs'), A = temp(), B = temp(), store = s.create({ dir: A }), ids = [], tidy = x => JSON.parse(JSON.stringify(x), (k, v) => k === 'id' ? ids.indexOf(v) < 0 ? 'id' : ids.indexOf(v) : ['created', 'next', 'last', 't'].includes(k) ? (v ? Math.round(v / 20000) : v) : v);
+  const both = async (name, args, fn) => { const a = await js(fn), b = await rust('schedules.' + name, B, ...args(1)); assert.deepEqual(tidy(b), tidy(a), name); const f = d => { try { return fs.readFileSync(path.join(d, 'schedules.json'), 'utf8').replace(/"(created|next|last|t)": \d{6,}/g, '"$1": 0').replace(/"id": "\w+"/g, ''); } catch { return ''; } }; assert.equal(f(B), f(A), 'file after ' + name); return [a, b]; };
+  const pairs = [], add = async (i, who) => { const [a, b] = await both('add', () => [i, who], () => store.add(i, who)); if (a.value) pairs.push([a.value.id, b.value.id]); };
+  const boss = { by: 'boss', approved: true }; await add({ task: ' Videoyu yap 🎬 ', why: 'Her gün', every: '1d', at: '09:00' }, boss); await add({ task: 'x'.repeat(200), why: '🎬'.repeat(200), every: '30m', to: 'grunt' }, { by: 'lead', approved: false }); await add({ task: 'Bir kez', at: '2030-05-01 10:00', why: '' }, { by: 'you', approved: true }); await add({ task: 'nedensiz', every: '2h' }, { by: 'you', approved: true });
+  for (const i of [{}, { task: ' ' }, { task: 'a' }, { task: 'a', why: 'b' }, { task: 'a', why: 'b', every: '1d', at: '2030-05-01 10:00' }, { task: 'a', why: 'b', at: '2020-05-01 10:00' }, { task: 'a', why: 'b', every: '1m' }]) await add(i, boss);
+  const on = (n, i, ...more) => both(n, () => [pairs[i][1], ...more], () => store[n](pairs[i][0], ...more));
+  await both('list', () => [], () => store.list()); await on('runNow', 1); await on('setStatus', 1, 'active'); await on('runNow', 1); await on('note', 0, 'Sent to boss'); for (let i = 0; i < 12; i++) await on('note', 1, 'line ' + i); const later = Date.now() + 864e5 * 3; await both('due', () => [later], () => store.due(later)); await both('due', () => [later], () => store.due(later)); const far = Date.parse('2031-01-01'); await both('due', () => [far], () => store.due(far)); await on('runNow', 2);
+  await on('edit', 2, { task: 'yeni', every: '2h' }); await on('edit', 0, { task: '' }); await on('edit', 0, { task: 'a', title: 'Başlık', why: 'n', at: '07:05', to: 'ali' }); await on('remove', 1); await both('remove', () => ['zzz'], () => store.remove('zzz')); await both('list', () => [], () => store.list());
+  fs.writeFileSync(path.join(A, 'schedules.json'), '{broken'); fs.writeFileSync(path.join(B, 'schedules.json'), '{broken'); await both('list', () => [], () => store.list());
+});
+test('git: changes of one repository, of a folder of them, and the exclude line', async () => {
+  const g = old('git.cjs'), x = old('git-exclude.cjs'), D = temp(), git = (d, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...a], { cwd: d, stdio: 'pipe' }), w = (d, f, t) => { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), t); };
+  const repo = n => { const d = path.join(D, n); fs.mkdirSync(d); git(d, 'init', '-q'); w(d, 'a.txt', '1\n2\n3\n'); w(d, 'eski ad.txt', 'aynı içerik\n'.repeat(9)); w(d, 'sil.txt', 'x\n'); w(d, 'r.bin', Buffer.from([0, 1, 2])); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'i'); return d; };
+  const one = repo('bir'), two = repo('İki'); w(one, 'a.txt', '1\nx\n3\n4'); git(one, 'mv', 'eski ad.txt', 'yeni ğ ad.txt'); fs.rmSync(path.join(one, 'sil.txt')); w(one, 'yeni/klasör/b.md', 'a\nb'); w(one, 'boş.txt', ''); w(one, 'r.bin', Buffer.from([0, 9])); w(one, 'yeni.bin', Buffer.from([1, 0, 10, 10])); w(one, 'iki.txt', 'a\nb\n'); git(one, 'add', 'iki.txt'); w(two, 'q', 'z\n'); git(D.slice(0), 'init', '-q', path.join(D, 'boş depo')); w(path.join(D, 'boş depo'), 'ilk.txt', 'a\n'); fs.mkdirSync(path.join(D, 'düz'));
+  for (const d of [one, two, D, path.join(D, 'düz'), path.join(one, 'yeni'), path.join(D, 'boş depo'), path.join(D, 'yok')]) await same('git.changes', [d], () => g.changes(d));
+  for (let i = 0; i < 620; i++) w(two, `çok/${i}.txt`, 'a\n'); await same('git.changes', [two], () => g.changes(two));
+  await same('git.changes', [path.join(__dirname, '../../..')], () => g.changes(path.join(__dirname, '../../..')));
+  git(one, 'worktree', 'add', '-q', path.join(D, 'ağaç')); const ex = path.join(one, '.git/info/exclude');
+  for (const [d, start] of [[one, '# a'], [one, 'b\n/.dispatch\n'], [one, 'b\r\n .dispatch/ \r\n'], [path.join(D, 'ağaç'), ''], [path.join(D, 'düz'), ''], [path.join(one, 'yeni'), '']]) { fs.writeFileSync(ex, start); const a = await js(() => x.excludeDispatch(d)), left = fs.readFileSync(ex, 'utf8'); fs.writeFileSync(ex, start); const b = await rust('git.exclude', d); assert.deepEqual(b, a, d); assert.equal(fs.readFileSync(ex, 'utf8'), left); }
+});
