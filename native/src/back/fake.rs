@@ -37,6 +37,15 @@ pub fn answer() -> bool {
         let Some(m) = re.captures(&l) else { prompt(); continue };
         let (from, id, text) = (m[1].to_string(), m[2].to_string(), m[3].to_string()); let you = from == "you" || from == "user";
         if name == "boss" && !you { prompt(); continue }
+        // A question as Claude Code draws it, with a clock running above it.
+        if ci("ask permission", &text) {
+            *waiting.lock().unwrap() = "approval".into(); let w = waiting.clone();
+            std::thread::spawn(move || for s in 1.. {
+                if w.lock().unwrap().is_empty() { return } let (bar, thin) = ("─".repeat(60), "╌".repeat(60));
+                out(&format!("\x1b[2J\x1b[H● Running 2 shell commands\r\n  waited {s}s so far\r\n{bar}\r\n PowerShell command\r\n List the text files\r\n\r\n{thin}\r\n foreach ($f in Get-ChildItem *.txt) {{ Write-Output \"name: $f\" }}; python -c \"print(42)\"\r\n{thin}\r\n\r\n Do you want to proceed?\r\n \u{276f} 1. Yes\r\n   2. No\r\n\r\n Esc to cancel"));
+                std::thread::sleep(Duration::from_secs(1));
+            }); continue
+        }
         let jobs: Vec<Vec<String>> = if name == "boss" && ci("create template", &text) { vec![vec!["template", "create", "--name", "demo-specialist", "--provider", "codex", "--description", "Demo specialist", "--role", "Complete assigned work and report back."].into_iter().map(String::from).collect(), vec!["spawn".into(), "--template".into(), "demo-specialist".into(), "--name".into(), "specialist-1".into(), "--task".into(), text.clone()]] }
             else if name == "boss" && ci(r"spawn|enlist|build.*team", &text) { vec![vec!["spawn".into(), "--template".into(), "coder".into(), "--name".into(), "coder-1".into(), "--task".into(), text.clone()]] }
             else if name == "boss" && ci("ask scout", &text) { vec![vec!["ask".into(), "--to".into(), "scout".into(), text.clone(), "--wait".into()]] }
