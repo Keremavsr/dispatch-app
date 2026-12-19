@@ -108,7 +108,7 @@ impl Render for Question {
             if !text.is_empty() {
                 let tones = paint(&text).into_iter().map(|(r, k)| (r, HighlightStyle { color: Some(match k { Ink::Word => th.ansi[4], Ink::Key => th.ansi[5], Ink::Text => th.ansi[2], Ink::Name => th.ansi[6], Ink::Number => th.ansi[3], Ink::Flag => th.text_2, Ink::Quiet => th.text_3, Ink::Added => th.diff_add, Ink::Removed => th.diff_del }), ..Default::default() })).collect::<Vec<_>>();
                 let tones = if g(&q, "code").is_empty() { vec![] } else { tones };
-                card = card.child(div().id("question-body").max_h(px(280.)).overflow_y_scroll().px(px(12.)).py(px(9.)).rounded(px(th.shape.sm)).border_1().border_color(th.line_strong).font_family(th.fonts.mono.clone()).text_size(px(12.5)).line_height(relative(1.6)).text_color(if tones.is_empty() { th.text_2 } else { th.text }).child(StyledText::new(text).with_highlights(tones)));
+                card = card.child(div().id("question-body").max_h(px(280.)).overflow_y_scroll().px(px(12.)).py(px(9.)).rounded(px(th.shape.sm)).bg(th.surface).border_1().border_color(th.line_strong).font_family(th.fonts.mono.clone()).text_size(px(12.5)).line_height(relative(1.6)).text_color(if tones.is_empty() { th.text_2 } else { th.text }).child(StyledText::new(text).with_highlights(tones)));
             }
             // Where the rules are changed in the terminal is of no use here.
             let note = note.lines().filter(|l| !l.starts_with('/')).collect::<Vec<_>>().join("\n"); if !note.is_empty() { card = card.child(hint(note)); }
