@@ -12,16 +12,23 @@ struct Row { key: u64, id: String, mine: bool, from: String, to: String, text: S
 /// What is being dragged over the window.
 #[derive(Clone, PartialEq)]
 struct Drop { name: String, dir: bool, mention: bool, over: bool }
+/// The message box grows up to this many lines, then it scrolls.
+const ROWS: usize = 9;
 pub struct Chat { sending: bool, drop: Option<Drop>, store: Entity<Store>, agent: String, rows: Vec<Row>, scroller: Entity<MessageScrollerState>, input: Entity<TextareaState>, next: u64, tail: bool, opened: Instant, sent: u64, copied: Option<u64>, files: Vec<PathBuf>, strip: Option<Entity<Strip>>, voice: Voice,
     /// What is open (a turn, a step, a folded message), what is closing, and how tall each one is.
     pub(super) shown: HashSet<u64>, pub(super) shut: HashMap<u64, Instant>, pub(super) heights: RefCell<HashMap<u64, Rc<Cell<f32>>>>, pub(super) notes: HashMap<u64, (String, Entity<TextViewState>)>,
-    pics: HashMap<String, Load>, question: Option<Entity<Question>>, mention: Entity<Mention>, at_sign: Option<usize>, jump: u64, _subs: Vec<Subscription> }
+    pics: HashMap<String, Load>, question: Option<Entity<Question>>, mention: Entity<Mention>, at_sign: Option<usize>, jump: u64,
+    /// The project in front, and what was being written in the others.
+    place: PathBuf, drafts: HashMap<PathBuf, Draft>, _subs: Vec<Subscription> }
+/// A message that was not sent yet: its words, the place of the caret and its files.
+#[derive(Default)] struct Draft { text: String, caret: usize, files: Vec<PathBuf> }
 /// What the chat asks the window to do.
 pub enum Want { Play(String, PathBuf, bool), Look(Vec<(String, PathBuf)>, usize), Terminal, File(String) }
 impl EventEmitter<Want> for Chat {}
 #[derive(Clone, Copy, PartialEq, Default)] enum Phase { #[default] Off, Starting, On }
-/// Speaking into the message box. `base` is the text without the sentence that is still open, `at` where words go.
-#[derive(Default)] struct Voice { phase: Phase, mic: Option<Mic>, base: String, at: usize, open: String, shown: String, stop: bool, send: bool,
+/// Speaking into the message box. `base` is the text without the sentence that is still open, `at` where words go, `caret`
+/// where it was left after the last ones.
+#[derive(Default)] struct Voice { phase: Phase, mic: Option<Mic>, base: String, at: usize, caret: usize, open: String, shown: String, stop: bool, send: bool,
     /// When the last words were asked for: pressing again a while later gives up on them. `turn` tells an old listener that it is over.
     ending: Option<Instant>, turn: u64, wave: Rc<RefCell<motion::Wave>> }
 
@@ -31,7 +38,13 @@ fn stamp(iso: &str) -> i64 { iso.parse::<jiff::Timestamp>().map(|s| s.as_millise
 pub fn came_from(text: &str) -> (Option<&'static str>, &str) { for (a, b) in [("[via Telegram", "telegram"), ("[via Mobile", "mobile")] { if text.starts_with(a) && let Some(i) = text.find(']') { return (Some(b), text[i + 1..].trim_start()) } } (None, text) }
 /// Orders and reports between agents stay out of the way: one sentence until clicked.
 fn folds(from: &str, to: &str, text: &str) -> bool { !matches!(from, "you" | "user") && !matches!(to, "you" | "user") && text.chars().count() > 220 }
-pub fn links(text: &str) -> Vec<String> { let mut out: Vec<String> = vec![]; for w in text.split(|c: char| c.is_whitespace() || "<>\"'`".contains(c)) { if let Some(i) = w.find("http://").or_else(|| w.find("https://")) { let u = w[i..].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']); if u.len() > 9 && !out.iter().any(|x| x == u) { out.push(u.into()); } } } out.truncate(6); out }
+/// Where the web links are in a text, without the punctuation around them.
+fn link_spots(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = vec![]; let mut from = 0;
+    for w in text.split_inclusive(|c: char| c.is_whitespace() || "<>\"'`".contains(c)) { let at = from; from += w.len(); let w = w.trim_end_matches(|c: char| c.is_whitespace() || "<>\"'`".contains(c)); if let Some(i) = w.find("http://").or_else(|| w.find("https://")) { let u = w[i..].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']); if u.len() > 9 { out.push(at + i..at + i + u.len()); } } }
+    out
+}
+pub fn links(text: &str) -> Vec<String> { let mut out: Vec<String> = vec![]; for r in link_spots(text) { let u = &text[r]; if !out.iter().any(|x| x == u) { out.push(u.into()); } } out.truncate(6); out }
 fn link_label(u: &str) -> String { let x = u.split_once("://").map_or(u, |x| x.1); let x = x.split(['?', '#']).next().unwrap_or(x); x.strip_prefix("www.").unwrap_or(x).trim_end_matches('/').into() }
 fn picture_file(p: &std::path::Path) -> bool { p.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].contains(&e.to_string_lossy().to_lowercase().as_str())) }
 
@@ -58,21 +71,28 @@ fn avatar(name: &str, mine: bool, who: &str, tone: Hsla, cx: &App) -> Div { let 
 impl Chat {
     fn provider_of(&self, name: &str, cx: &App) -> String { let s = self.store.read(cx); s.agents.iter().find(|a| a.name == name).map(|a| a.provider.clone()).filter(|p| !p.is_empty()).or_else(|| s.providers.get(name).cloned()).unwrap_or_default() }
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 9).submit_on_enter(true));
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, ROWS).submit_on_enter(true));
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom));
         let mention = { let s = store.clone(); cx.new(|cx| Mention::new(s, cx)) };
         let subs = vec![
             cx.observe_in(&store, window, |s: &mut Self, _, w, cx| s.sync(w, cx)),
-            cx.observe(&scroller, |_, _, cx| cx.notify()), cx.subscribe_in(&mention, window, |s: &mut Self, _, e: &Picked, w, cx| s.insert(&e.0, w, cx)),
+            cx.observe(&scroller, |_, _, cx| cx.notify()), cx.observe(&input, |_, i, cx| i.update(cx, |i, cx| { let color = Some(t(cx).link); let l = link_spots(&i.value()).into_iter().map(|r| input::TextDecoration::new(r, HighlightStyle { color, ..Default::default() })).collect(); i.set_decorations(l, cx); })), cx.subscribe_in(&mention, window, |s: &mut Self, _, e: &Picked, w, cx| s.insert(&e.0, w, cx)),
             cx.subscribe_in(&input, window, |s: &mut Self, _, e: &InputEvent, w, cx| match e { InputEvent::PressEnter { shift: false, .. } => s.submit(w, cx), InputEvent::Change => s.typed(cx), _ => {} }),
         ];
-        let mut s = Self { sending: false, drop: None, store, agent: String::new(), rows: vec![], scroller, input, next: 0, tail: false, opened: Instant::now(), sent: 0, copied: None, files: vec![], strip: None, voice: Voice::default(), shown: HashSet::new(), shut: HashMap::new(), heights: RefCell::default(), notes: HashMap::new(), pics: HashMap::new(), question: None, mention, at_sign: None, jump: 0, _subs: subs };
+        let place = store.read(cx).project.clone(); let mut s = Self { place, drafts: HashMap::new(), sending: false, drop: None, store, agent: String::new(), rows: vec![], scroller, input, next: 0, tail: false, opened: Instant::now(), sent: 0, copied: None, files: vec![], strip: None, voice: Voice::default(), shown: HashSet::new(), shut: HashMap::new(), heights: RefCell::default(), notes: HashMap::new(), pics: HashMap::new(), question: None, mention, at_sign: None, jump: 0, _subs: subs };
         s.sync(window, cx); s
     }
     pub fn focus(&self, window: &mut Window, cx: &mut App) { self.input.update(cx, |i, cx| i.focus(window, cx)); }
 
+    /// Another project is in front: what was being written stays with its own project, and so do words that were still being spoken.
+    fn move_to(&mut self, place: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.voice.phase != Phase::Off { let turn = self.voice.turn + 1; let wave = self.voice.wave.clone(); self.voice = Voice { turn, wave, ..Default::default() }; }
+        let old = { let i = self.input.read(cx); Draft { text: i.value().to_string(), caret: i.cursor(), files: std::mem::take(&mut self.files) } }; let from = std::mem::replace(&mut self.place, place); if old.text.is_empty() && old.files.is_empty() { self.drafts.remove(&from); } else { self.drafts.insert(from, old); }
+        let new = self.drafts.remove(&self.place).unwrap_or_default(); self.files = new.files; self.set_files(cx); self.input.update(cx, |i, cx| { i.set_value(new.text, window, cx); i.set_selected_range(new.caret..new.caret, cx); });
+    }
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let store = self.store.read(cx); let agent = store.selected.clone(); let switched = agent != self.agent;
+        let place = self.store.read(cx).project.clone(); let moved = place != self.place; if moved { self.move_to(place, window, cx); }
+        let store = self.store.read(cx); let agent = store.selected.clone(); let switched = moved || agent != self.agent;
         let wanted: Vec<_> = store.messages.iter().filter(|m| (m.kind.as_deref() != Some("quiet") && m.to != "orchestrator" && (m.from == agent || m.to == agent)) || (m.from == "dispatch" && m.to == "you" && agent == "boss")).cloned().collect();
         let turn = store.trails.get(&agent); let ask = store.questions.get(&agent).cloned(); let live = turn.is_some_and(|t| t.live) && !store.attention.contains_key(&agent);
         // A turn that ended without an answer keeps its steps under the last message.
@@ -149,12 +169,20 @@ impl Chat {
         cx.subscribe(&s, |s, st, e: &StripEvent, cx| { let l = st.read(cx).files(); match e { StripEvent::Open(i) => cx.emit(Want::Look(l, *i)), StripEvent::Remove(i) => { if let Some(x) = l.get(*i) { s.files.retain(|f| *f != x.1); } s.set_files(cx); cx.notify(); } } }).detach(); self.strip = Some(s);
     }
     /// The user typed while speaking: the words that follow go on from here.
-    fn typed(&mut self, cx: &mut Context<Self>) { let (value, caret) = { let i = self.input.read(cx); (i.value().to_string(), i.cursor()) }; self.at_sign = mention::typed(&value, caret).map(|(at, q)| { self.mention.update(cx, |m, cx| m.look(q, cx)); at }); if self.voice.phase == Phase::On { let i = self.input.read(cx); let now = i.value().to_string(); if now != self.voice.shown { self.voice.at = i.cursor(); self.voice.base = now.clone(); self.voice.shown = now; self.voice.open.clear(); } } cx.notify(); }
+    fn typed(&mut self, cx: &mut Context<Self>) { let (value, caret) = { let i = self.input.read(cx); (i.value().to_string(), i.cursor()) }; self.at_sign = mention::typed(&value, caret).map(|(at, q)| { self.mention.update(cx, |m, cx| m.look(q, cx)); at }); if self.voice.phase == Phase::On { let i = self.input.read(cx); let now = i.value().to_string(); if now != self.voice.shown { self.voice.at = i.cursor(); self.voice.caret = self.voice.at; self.voice.base = now.clone(); self.voice.shown = now; self.voice.open.clear(); } } cx.notify(); }
     fn dragged(&mut self, d: Drop, cx: &mut Context<Self>) { if self.drop.as_ref() != Some(&d) { self.drop = Some(d); cx.notify(); } }
     /// The voice shortcut: the same as pressing the microphone, or words that the recorder of other apps heard.
     pub fn voice_key(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.listen(window, cx) }
-    pub fn add_words(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) { let old = self.input.read(cx).value().to_string(); let gap = if old.is_empty() || old.ends_with(char::is_whitespace) { "" } else { " " }; self.input.update(cx, |i, cx| i.set_value(format!("{old}{gap}{text}"), window, cx)); self.focus(window, cx); cx.notify(); }
-    fn show_words(&mut self, window: &mut Window, cx: &mut Context<Self>) { let (text, _) = mic::put(&self.voice.base, self.voice.at, &self.voice.open); self.voice.shown = text.clone(); self.input.update(cx, |i, cx| i.set_value(text, window, cx)); cx.notify(); }
+    pub fn add_words(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) { let old = self.input.read(cx).value().to_string(); let gap = if old.is_empty() || old.ends_with(char::is_whitespace) { "" } else { " " }; let text = format!("{old}{gap}{text}"); let end = text.len(); self.put_text(text, end, window, cx); self.focus(window, cx); cx.notify(); }
+    /// New text in the box, which stays where it was scrolled to; at its end it follows the words.
+    fn put_text(&mut self, text: String, caret: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| { let y = i.scroll_y_f64(); let line = i.line_height().map_or(0., |l| f64::from(f32::from(l))); let all = i.content_height_f64(); let end = caret >= text.len() && all.min(line * ROWS as f64) - y >= all - line / 2.; i.set_value(text, window, cx); i.set_selected_range(caret..caret, cx); i.set_scroll_y_f64(if end { -1e7 } else { y }, cx); });
+    }
+    fn show_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, end) = mic::put(&self.voice.base, self.voice.at, &self.voice.open); if text == self.voice.shown { return }
+        // The caret goes along with the words, unless the user put it somewhere else meanwhile.
+        let now = self.input.read(cx).cursor(); let caret = if now == self.voice.caret { end } else if now < self.voice.at { now } else { (now + text.len()).saturating_sub(self.voice.shown.len()) }; self.voice.caret = end; self.voice.shown = text.clone(); self.put_text(text, caret, window, cx); cx.notify();
+    }
     /// The microphone button: start listening, or finish the last words and stop.
     fn listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.voice.phase { Phase::On => { self.voice.stop = true; self.voice.ending = Some(Instant::now()); self.voice.phase = Phase::Starting; cx.notify(); return }
@@ -162,7 +190,7 @@ impl Chat {
         let Some(core) = self.store.read(cx).core.clone() else { return }; self.voice.phase = Phase::Starting; self.voice.ending = None; self.voice.turn += 1; let turn = self.voice.turn; cx.notify(); let c = core.clone(); let wanted = crate::native::pref("mic").unwrap_or_default();
         let open = cx.background_spawn(async move { if c.invoke("voice:status", serde_json::json!([]))?["installed"] != serde_json::json!(true) { anyhow::bail!("Voice typing is not installed yet. Install Whisper, WhisperTurbo-FP or Qwen3-ASR under Extensions.") } let mic = Mic::open(&wanted).map_err(|e| anyhow::anyhow!("Microphone: {e}"))?; std::thread::spawn(move || { let _ = c.invoke("voice:warm", serde_json::json!([])); }); anyhow::Ok(mic) });
         cx.spawn_in(window, async move |this, cx| {
-            let ear = match open.await { Ok(m) => { let ear = m.ear.clone(); let _ = this.update_in(cx, |s, w, cx| { let i = s.input.read(cx); s.voice.base = i.value().to_string(); s.voice.at = i.cursor(); s.voice.open.clear(); s.voice.shown = s.voice.base.clone(); s.voice.mic = Some(m); s.voice.phase = Phase::On; s.voice.stop = false; s.voice.send = false; s.input.update(cx, |i, cx| i.set_placeholder("Listening… speak, then Enter to send", w, cx)); s.focus(w, cx); cx.notify(); }); ear } Err(e) => { let _ = this.update(cx, |s, cx| { s.voice.phase = Phase::Off; s.store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }); cx.notify(); }); return } };
+            let ear = match open.await { Ok(m) => { let ear = m.ear.clone(); let _ = this.update_in(cx, |s, w, cx| { let i = s.input.read(cx); s.voice.base = i.value().to_string(); s.voice.at = i.cursor(); s.voice.caret = s.voice.at; s.voice.open.clear(); s.voice.shown = s.voice.base.clone(); s.voice.mic = Some(m); s.voice.phase = Phase::On; s.voice.stop = false; s.voice.send = false; s.input.update(cx, |i, cx| i.set_placeholder("Listening… speak, then Enter to send", w, cx)); s.focus(w, cx); cx.notify(); }); ear } Err(e) => { let _ = this.update(cx, |s, cx| { s.voice.phase = Phase::Off; s.store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }); cx.notify(); }); return } };
             let mut tick = 0; let mut warned = false; let mut understood = 0;
             loop {
                 cx.background_executor().timer(Duration::from_millis(50)).await; tick += 1; let Ok(Some(stop)) = this.update(cx, |s, _| (s.voice.turn == turn).then_some(s.voice.stop)) else { return }; if !stop && tick % 13 != 0 { continue }
@@ -195,9 +223,9 @@ impl Chat {
     /// On another computer the files go over first; the message then names them where they lie there. What was written stays
     /// in the box until that worked.
     fn submit_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending { return } self.sending = true; let files = self.files.clone(); let words = self.input.read(cx).value().trim().to_string(); let to = self.agent.clone();
+        if self.sending { return } self.sending = true; let files = self.files.clone(); let words = self.input.read(cx).value().trim().to_string(); let to = self.agent.clone(); let place = self.place.clone();
         let job = cx.background_spawn(async move { let v = crate::core::ask("core:attach", serde_json::json!([files]))?; anyhow::Ok(v.as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect::<Vec<_>>()) });
-        cx.spawn_in(window, async move |this, cx| { let r = job.await; let _ = this.update_in(cx, |s, w, cx| { s.sending = false; match r {
+        cx.spawn_in(window, async move |this, cx| { let r = job.await; let _ = this.update_in(cx, |s, w, cx| { s.sending = false; if s.place != place { return } /* it waits in its own project */ match r {
             Ok(l) => { let text = with_files(&words, &l); s.files.clear(); s.strip = None; s.at_sign = None; s.input.update(cx, |i, cx| i.set_value("", w, cx)); s.store.update(cx, |s, cx| s.say(to, text, cx)); s.scroller.update(cx, |s, cx| s.scroll_to_end(cx)); }
             Err(e) => s.store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }) } cx.notify(); }); }).detach();
     }
@@ -318,6 +346,7 @@ mod tests {
     }
     #[::core::prelude::v1::test] fn files_travel_as_paths() { let f = [std::path::PathBuf::from("a b.png")]; assert_eq!(with_files("Bak", &f), "Bak\n\nAttachments (open these files):\n- a b.png"); assert_eq!(with_files("", &f), "Attachments (open these files):\n- a b.png"); assert_eq!(with_files("x", &[]), "x"); }
     #[::core::prelude::v1::test] fn a_message_from_the_phone_loses_its_mark() { assert_eq!(came_from("[via Telegram @x] selam"), (Some("telegram"), "selam")); assert_eq!(came_from("[via Mobile] a"), (Some("mobile"), "a")); assert_eq!(came_from("düz"), (None, "düz")); }
+    #[::core::prelude::v1::test] fn links_are_found_where_they_stand() { let t = "şu (https://x.y/ç), \"http://a.bc\" https://"; assert_eq!(link_spots(t).into_iter().map(|r| &t[r]).collect::<Vec<_>>(), ["https://x.y/ç", "http://a.bc"]); }
     #[::core::prelude::v1::test] fn links_in_the_box_become_chips() { assert_eq!(links("bak https://a.b/c, ve (https://x.y) https://a.b/c"), ["https://a.b/c", "https://x.y"]); assert_eq!(link_label("https://www.a.b/c/?q"), "a.b/c"); }
     #[::core::prelude::v1::test] fn only_traffic_between_agents_folds() { let l = "a".repeat(300); assert!(folds("boss", "p4", &l) && !folds("boss", "you", &l) && !folds("you", "boss", &l) && !folds("boss", "p4", "kısa")); }
 }

@@ -21,7 +21,16 @@ pub struct Trail { pub steps: Vec<Step>, pub live: bool, pub since: Instant, pub
 pub enum Link { Starting, Ready, Failed(String) }
 pub enum Feed { Terminal(String, String), Restarted(String), ProviderDone(Value), Accounts, Files(String), Note(String, Value) }
 
+/// What is known of a project that is open behind the one in front.
+#[derive(Default)]
+struct Shelf {
+    operation: Option<String>, title: String, agents: Vec<Agent>, selected: String, messages: Vec<Message>, trails: HashMap<String, Trail>, attention: HashMap<String, String>, words: HashMap<String, (String, String)>, questions: HashMap<String, Value>, providers: HashMap<String, String>, contexts: HashMap<String, Value>,
+    starting: HashSet<String>, heard: HashMap<String, Instant>, dims: HashMap<String, (usize, usize)>, outputs: Vec<Value>, changes: Value, shells: Value, needs_folder: bool,
+}
+
 pub struct Store {
+    /// The tab in front, and the others by their number. `behind` is on while news of one of those is written down.
+    tab: u64, shelves: HashMap<u64, Shelf>, behind: bool,
     pub core: Option<Core>, pub link: Link, pub project: PathBuf, pub workspace: String, pub operation: Option<String>, pub title: String,
     pub agents: Vec<Agent>, pub selected: String, pub messages: Vec<Message>, pub trails: HashMap<String, Trail>, pub attention: HashMap<String, String>, /// What each agent asks the user, and how full its conversation is.
     /// The provider of every agent seen in this operation, kept after it leaves the team, so its old messages keep its logo.
@@ -42,7 +51,7 @@ pub fn steps_of(v: &Value) -> Vec<Step> { v.as_array().into_iter().flatten().map
 impl Store {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let home = home(); let tabs: Value = std::fs::read(home.join(".dispatch/tabs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); let project = tabs["active"].as_str().or(tabs["tabs"][0].as_str()).map(String::from).filter(|_| crate::core::live()).map_or_else(|| std::fs::read_to_string(home.join("last-project")), Ok).map(PathBuf::from).ok().filter(|p| p.is_dir()).unwrap_or_else(|| home.join("project"));
-        let mut s = Self { core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), words: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, starting: HashSet::new(), opening: None };
+        let mut s = Self { tab: 0, shelves: HashMap::new(), behind: false, core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), words: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, starting: HashSet::new(), opening: None };
         if let Some((op, messages)) = crate::native::last_operation(&project) { s.take_operation(&op); s.messages = messages; }
         s.boot(home, project, cx); s
     }
@@ -57,15 +66,16 @@ impl Store {
             if !crate::core::live() && std::env::var_os("DISPATCH_NATIVE_REAL").is_none() && info["operations"].as_array().is_none_or(|o| o.is_empty()) { core.invoke("dev:mock", json!([]))?; info = core.invoke("info", json!([]))?; }
             if let Some(w) = info["workspace"].as_str() { if !crate::core::live() { let _ = std::fs::write(home.join("last-project"), w); } }
             let op = match info["operations"][0]["id"].as_str() { Some(id) => core.invoke("operations:resume", json!([id]))?, None => Value::Null };
+            let tab = core.invoke("tabs:list", json!([])).ok().and_then(|t| t["tabs"].as_array()?.iter().find(|t| t["active"] == json!(true))?["id"].as_u64()).unwrap_or(0);
             let c = core.clone(); std::thread::spawn(move || { let _ = c.invoke("core:restore-tabs", json!([])); });
-            anyhow::Ok((core, info, op))
+            anyhow::Ok((core, info, op, tab))
         });
         cx.spawn(async move |this, cx| {
             let got = start.await;
             let ok = this.update(cx, |s, cx| {
                 match got {
-                    Ok((core, info, r)) => {
-                        s.core = Some(core); s.link = Link::Ready;
+                    Ok((core, info, r, tab)) => {
+                        s.tab = tab; s.core = Some(core); s.link = Link::Ready;
                         if let Some(w) = info["workspace"].as_str() { s.project = w.into(); crate::core::set_project(Some(&s.project)); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
                         s.needs_folder = info["needsFolder"] == json!(true) || std::env::var_os("DISPATCH_NATIVE_GATE").is_some(); cx.emit(Feed::Note("opened".into(), json!(!r.is_null()))); if !r.is_null() { s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } }
                         for a in s.agents.clone() { s.started(a.name, cx); }
@@ -118,13 +128,13 @@ impl Store {
     /// Runs a call off the UI thread and redraws only when `put` says something changed.
     pub fn fetch(&mut self, channel: &'static str, args: Value, cx: &mut Context<Self>, put: impl FnOnce(&mut Self, Value) -> bool + 'static) {
         let Some(core) = self.core.clone() else { return }; if !self.loading.insert(channel.into()) { return }
-        let job = cx.background_spawn(async move { core.invoke(channel, args) });
-        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { s.loading.remove(channel); if let Ok(v) = r && put(s, v) { cx.notify(); } }); }).detach();
+        let job = cx.background_spawn(async move { core.invoke(channel, args) }); let turn = self.turn;
+        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { if s.turn != turn { return } /* another project's answer */ s.loading.remove(channel); if let Ok(v) = r && put(s, v) { cx.notify(); } }); }).detach();
     }
     pub fn load_page(&mut self, channel: &'static str, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else { return }; let key = format!("page:{channel}"); if !self.loading.insert(key.clone()) { return }
-        let job = cx.background_spawn(async move { core.invoke(channel, json!([])) });
-        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { s.loading.remove(&key); s.pages.insert(channel.into(), r.map_err(|e| e.to_string())); cx.notify(); }); }).detach();
+        let job = cx.background_spawn(async move { core.invoke(channel, json!([])) }); let turn = self.turn;
+        cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { if s.turn != turn { return } s.loading.remove(&key); s.pages.insert(channel.into(), r.map_err(|e| e.to_string())); cx.notify(); }); }).detach();
     }
     /// Agents whose CLI reports no steps: ask whether they still work.
     fn follow_quiet(&mut self, cx: &mut Context<Self>) {
@@ -167,7 +177,8 @@ impl Store {
             "attention" => { match v["reason"].as_str() { Some(r) => { self.attention.insert(name, r.into()); } None => { self.attention.remove(&name); } } }
             "question" => { if v["question"].is_null() { self.questions.remove(&name); } else { self.questions.insert(name, v["question"].clone()); } }
             "core:gone" => { cx.quit(); return }
-            "tab-shown" => { crate::core::set_project(None); self.reopen(cx); return }
+            "tab-shown" => { self.show_tab(&v, cx); return }
+            "behind" => { if let Some(id) = v["id"].as_u64() && id != self.tab { self.note_behind(id, Event { channel: v["channel"].as_str().unwrap_or("").into(), value: v["value"].clone() }, cx); } return }
             "desk" => { if v["op"] == json!("panel") { cx.emit(Feed::Note(e.channel, v)); } else if let Some(c) = self.core.clone() { crate::desk::on(v, c); } return }
             "window:show" => { crate::shell::show(); return }
             "window:badge" => { use base64::Engine as _; crate::shell::badge(base64::engine::general_purpose::STANDARD.decode(v["png"].as_str().unwrap_or("")).unwrap_or_default(), v["text"].as_str().unwrap_or("")); return }
@@ -175,14 +186,14 @@ impl Store {
             "moved-in" => { crate::lang::load(); cx.refresh_windows(); }
             "update" => self.update = v,
             // Another computer is there now, or this one again: everything on screen belongs to it.
-            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.reopen(cx); } }
+            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.shelves.clear(); self.operation = None; self.reopen(cx); } }
             "status-line" => { let new = v["word"].as_str().map(|w| (w.to_string(), v["tokens"].as_str().unwrap_or("").to_string())); if self.words.get(&name) == new.as_ref() { return } match new { Some(x) => { self.words.insert(name, x); } None => { self.words.remove(&name); } } }
             "starting" => { if v["on"] == json!(true) { self.starting.insert(name); } else { self.starting.remove(&name); } }
             "context" => { self.contexts.insert(name, v["context"].clone()); }
-            "enlisted" => if !self.agents.iter().any(|a| a.name == name) { let t = &v["template"]; self.agents.push(Agent::new(&name, t, false)); self.wake(name, cx); },
-            "agent-action" => match v["action"].as_str() { Some("dismiss") => self.agents.retain(|a| a.name != name), Some(a) => { let stop = a == "stop"; if let Some(x) = self.agents.iter_mut().find(|x| x.name == name) { x.stopped = stop; } if a == "restart" { self.started(name, cx); } } None => {} },
+            "enlisted" => if !self.agents.iter().any(|a| a.name == name) { let t = &v["template"]; self.agents.push(Agent::new(&name, t, false)); if !self.behind { self.wake(name, cx); } },
+            "agent-action" => match v["action"].as_str() { Some("dismiss") => self.agents.retain(|a| a.name != name), Some(a) => { let stop = a == "stop"; if let Some(x) = self.agents.iter_mut().find(|x| x.name == name) { x.stopped = stop; } if a == "restart" && !self.behind { self.started(name, cx); } } None => {} },
             "agent-setting-applied" => { let x = v["value"].as_str().unwrap_or("").to_string(); self.set_field(&name, v["field"].as_str().unwrap_or(""), x); }
-            "tabs" => self.tabs = v,
+            "tabs" => { self.shelves.retain(|id, _| v["tabs"].as_array().is_some_and(|l| l.iter().any(|t| t["id"].as_u64() == Some(*id)))); self.tabs = v; }
             "side-chat" => { self.load_side(cx); return }
             "provider:done" => { cx.emit(Feed::ProviderDone(v)); return }
             "templates-changed" | "teams-changed" | "workflows-changed" => { if e.channel == "templates-changed" { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); } cx.emit(Feed::Files(e.channel)); return }
@@ -196,7 +207,7 @@ impl Store {
             "send-error" => self.error = Some(v.as_str().unwrap_or("The message was not sent").into()),
             _ => return,
         }
-        cx.notify();
+        if !self.behind { cx.notify(); }
     }
     pub fn say(&mut self, to: String, text: String, cx: &mut Context<Self>) {
         self.pending += 1; let id = format!("pending-{}", self.pending);
@@ -254,15 +265,42 @@ impl Store {
             let bad: Vec<_> = r.as_array().into_iter().flatten().filter_map(|a| a["error"].as_str()).collect(); if !bad.is_empty() { s.error = Some(bad.join(" ")); }
         });
     }
-    /// Another project came to the front: read its team and conversation.
+    fn swap(&mut self, o: &mut Shelf) {
+        use std::mem::swap; swap(&mut self.operation, &mut o.operation); swap(&mut self.title, &mut o.title); swap(&mut self.agents, &mut o.agents); swap(&mut self.selected, &mut o.selected); swap(&mut self.messages, &mut o.messages); swap(&mut self.trails, &mut o.trails); swap(&mut self.attention, &mut o.attention); swap(&mut self.words, &mut o.words); swap(&mut self.questions, &mut o.questions); swap(&mut self.providers, &mut o.providers); swap(&mut self.contexts, &mut o.contexts); swap(&mut self.starting, &mut o.starting); swap(&mut self.heard, &mut o.heard); swap(&mut self.dims, &mut o.dims); swap(&mut self.outputs, &mut o.outputs); swap(&mut self.changes, &mut o.changes); swap(&mut self.shells, &mut o.shells); swap(&mut self.needs_folder, &mut o.needs_folder);
+    }
+    /// News of a project behind the one in front goes to its own shelf.
+    fn note_behind(&mut self, id: u64, e: Event, cx: &mut Context<Self>) {
+        let mut o = self.shelves.remove(&id).unwrap_or_else(|| Shelf { selected: "boss".into(), ..Default::default() });
+        self.swap(&mut o); self.behind = true; self.on_event(e, cx); self.behind = false; self.swap(&mut o); self.shelves.insert(id, o);
+    }
+    /// Another tab came to the front. What is known of it is there at once, with the steps and the time of whoever works; the
+    /// rest is read again behind it.
+    fn show_tab(&mut self, v: &Value, cx: &mut Context<Self>) {
+        let (id, path) = (v["id"].as_u64().unwrap_or(0), PathBuf::from(v["path"].as_str().unwrap_or("")));
+        if id != self.tab && id != 0 && !(self.tab == 0 && path == self.project) {
+            let mut o = self.shelves.remove(&id).unwrap_or_else(|| Shelf { selected: "boss".into(), ..Default::default() });
+            self.swap(&mut o); if self.tab != 0 { self.shelves.insert(self.tab, o); }
+            self.needs_folder = v["needsFolder"] == json!(true); self.take_folder(path); self.pages.clear(); self.templates = Value::Null;
+            if self.operation.is_some() { cx.emit(Feed::Note("opened".into(), json!(true))); } cx.notify();
+        }
+        if id != 0 { self.tab = id; } self.reopen(cx);
+    }
+    fn take_folder(&mut self, p: PathBuf) { self.project = p; crate::core::set_project(Some(&self.project)); self.workspace = self.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
+    /// The messages as they are written down; one that is still on its way stays.
+    fn take_messages(&mut self, v: &Value) {
+        let Ok(mut m) = serde_json::from_value::<Vec<Message>>(v.clone()) else { return };
+        let wait: Vec<_> = std::mem::take(&mut self.messages).into_iter().filter(|x| x.id.starts_with("pending-") && !m.iter().rev().take(20).any(|y| y.to == x.to && y.text == x.text && y.time >= x.time)).collect(); m.extend(wait); self.messages = m;
+    }
+    /// Reads the team and the conversation of the project in front. What is on screen stays when it is still the same one.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
-        self.turn += 1; let turn = self.turn;
+        self.turn += 1; let turn = self.turn; self.loading.clear();
         self.call("info", json!([]), cx, move |s, info, cx| {
             if s.turn != turn { return } // yet another tab came to the front meanwhile
-            s.needs_folder = info["needsFolder"] == json!(true); let any = info["operations"][0]["id"].is_string(); s.operation = None; cx.emit(Feed::Note("opened".into(), json!(any))); if !any { s.opening = None; }
-            if let Some(w) = info["workspace"].as_str() { s.project = w.into(); crate::core::set_project(Some(&s.project)); s.workspace = s.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(); }
-            s.agents.clear(); s.messages.clear(); s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.pages.clear(); s.templates = Value::Null; s.selected = "boss".into(); s.refresh(cx);
-            if let Some(id) = info["operations"][0]["id"].as_str() { if s.opening.is_some() { s.opening = Some("Resuming operation"); } s.call("operations:resume", json!([id]), cx, move |s, r, cx| { if s.turn != turn { return } s.opening = None; s.take_operation(&r["operation"]); if let Ok(m) = serde_json::from_value::<Vec<Message>>(r["messages"].clone()) { s.messages = m; } for a in s.agents.clone() { s.started(a.name, cx); } }); }
+            s.needs_folder = info["needsFolder"] == json!(true); let any = info["operations"][0]["id"].is_string(); let same = any && info["operations"][0]["id"].as_str() == s.operation.as_deref() && info["workspace"].as_str().is_some_and(|w| s.project == std::path::Path::new(w));
+            if !same { s.operation = None; cx.emit(Feed::Note("opened".into(), json!(any))); if !any { s.opening = None; }
+            if let Some(w) = info["workspace"].as_str() { s.take_folder(w.into()); }
+            s.agents.clear(); s.messages.clear(); s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.pages.clear(); s.templates = Value::Null; s.selected = "boss".into(); } s.refresh(cx);
+            if let Some(id) = info["operations"][0]["id"].as_str() { if s.opening.is_some() { s.opening = Some("Resuming operation"); } s.call("operations:resume", json!([id]), cx, move |s, r, cx| { if s.turn != turn { return } s.opening = None; s.take_operation(&r["operation"]); s.take_messages(&r["messages"]); if !same { for a in s.agents.clone() { s.started(a.name, cx); } } }); }
         });
     }
     pub fn act(&mut self, channel: &'static str, args: Value, cx: &mut Context<Self>) {

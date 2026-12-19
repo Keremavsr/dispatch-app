@@ -124,6 +124,11 @@ impl Server { fn exited(&mut self) -> bool { !matches!(self.child.try_wait(), Ok
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 /// The one speech engine of the app. `idle`: how long it may sit unused before it is stopped.
 pub struct Whisper { server: Arc<Mutex<Option<Server>>>, gate: Mutex<()>, idle: Duration, ids: Mutex<u64> }
+/// The engine ends together with Dispatch, also when Dispatch is closed by force: left alone it would keep the memory of the graphics card.
+fn tie(child: &std::process::Child) {
+    static JOB: std::sync::OnceLock<Option<win32job::Job>> = std::sync::OnceLock::new(); use std::os::windows::io::AsRawHandle as _;
+    if let Some(j) = JOB.get_or_init(|| win32job::Job::create_with_limit_info(win32job::ExtendedLimitInfo::new().limit_kill_on_job_close()).ok()) { let _ = j.assign_process(child.as_raw_handle() as isize); }
+}
 impl Whisper {
     pub fn new(idle: Duration) -> Self { Self { server: Default::default(), gate: Mutex::new(()), idle, ids: Mutex::new(0) } }
     /// What is installed, and which engine listens (`wanted` is the one chosen in the settings).
@@ -151,7 +156,7 @@ impl Whisper {
             Engine::Whisper | Engine::Fp => ["-m", &if engine == Engine::Fp { fp_file() } else { model_file() }, "--host", "127.0.0.1", "--port", &at, "-t", &threads, "-l", if lang.is_empty() { "auto" } else { lang }, "-nt", "-sns"].map(String::from).to_vec(),
             Engine::Qwen => ["-m", &join(&qwen_home(), QWEN_MODEL.0), "--mmproj", &join(&qwen_home(), QWEN_EARS.0), "--host", "127.0.0.1", "--port", &at, "-t", &threads, "-c", "4096", "-np", "1"].map(String::from).to_vec(),
         };
-        let mut child = Command::new(&exe).current_dir(js::dirname(&exe)).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000).spawn()?;
+        let mut child = Command::new(&exe).current_dir(js::dirname(&exe)).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000).spawn()?; tie(&child);
         let log = Arc::new(Mutex::new(String::new()));
         for mut pipe in [Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>, Box::new(child.stderr.take().unwrap())] { let log = log.clone(); std::thread::spawn(move || { let mut buf = [0u8; 4096]; while let Ok(n) = pipe.read(&mut buf) { if n == 0 { break } let mut l = held(&log); let t = format!("{l}{}", String::from_utf8_lossy(&buf[..n])); *l = js::last(&t, 8000).to_string(); } }); }
         let id = { let mut i = held(&self.ids); *i += 1; *i };

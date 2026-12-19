@@ -47,7 +47,8 @@ pub struct App {
     me: Weak<App>, st: Mutex<St>, emit: Box<Emit>, opts: engine::Opts, bin_dir: PathBuf,
     pub telegram: Arc<Telegram>, pub tools: Arc<Tools>, pub bellyflop: Arc<Bellyflop>, pub live: Arc<Live>, pub whisper: Arc<Whisper>, pub updater: Arc<Updater>,
     pub remote: Arc<Remote>, pub away: Arc<Away>, pub mobile: Arc<Mobile>,
-    asked: Mutex<HashMap<String, mpsc::Sender<Value>>>, keys: Mutex<HashMap<String, Arc<dyn Fn() + Send + Sync>>>, notes: Mutex<Vec<(String, u64)>>,
+    /// Held while it is decided which tab an event belongs to and it is passed on, so none lands in the project beside it.
+    front: Mutex<()>, asked: Mutex<HashMap<String, mpsc::Sender<Value>>>, keys: Mutex<HashMap<String, Arc<dyn Fn() + Send + Sync>>>, notes: Mutex<Vec<(String, u64)>>,
 }
 
 /// Bellyflop's strip: a small window the window draws, by its name.
@@ -58,6 +59,8 @@ impl Strip for AppStrip {
     fn send(&self, patch: Value) { if let Some(a) = self.0.upgrade() { a.panel("bellyflop-live", "bellyflop-live", patch); } }
 }
 
+/// What the window wants to know of a project that is not in front.
+const BEHIND: &[&str] = &["message", "activity", "attention", "question", "status-line", "starting", "context", "enlisted", "agent-action", "agent-setting-applied"];
 /// One project tab's link to the app.
 struct TabHost { app: Weak<App>, id: u64 }
 impl TabHost { fn app(&self) -> Option<Arc<App>> { self.app.upgrade() } }
@@ -127,7 +130,7 @@ impl App {
             let (m, m2) = (me.clone(), me.clone()); let remote = Remote::new(&dir, Box::new(move |c, a, client| m.upgrade().map(|x| x.serve(c, a, client)).unwrap_or_else(|| Err(anyhow!("Dispatch is closing")))), Box::new(move |on| if let Some(a) = m2.upgrade() { a.tell_desk("awake", json!({ "on": on })); }));
             let (m, m2) = (me.clone(), me.clone()); let away = Away::new(Box::new(move |c, v| { if let Some(a) = m.upgrade() { (a.emit)(c, v); } }), Box::new(move |c, a| m2.upgrade().ok_or_else(|| anyhow!("Dispatch is closing"))?.own(c, &a, None).unwrap_or_else(|| Err(anyhow!("No handler for {c}")))));
             let m = me.clone(); let mobile = Mobile::new(&dir, Box::new(move |c, a| m.upgrade().ok_or_else(|| anyhow!("Dispatch is closing"))?.mobile_call(c, a)));
-            App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, remote, away, mobile, asked: Default::default(), keys: Default::default(), notes: Default::default() }
+            App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, remote, away, mobile, front: Default::default(), asked: Default::default(), keys: Default::default(), notes: Default::default() }
         });
         let a = app.clone(); app.telegram.on_change(move |s| { a.broadcast("telegram", s); for t in a.tabs() { t.handle.post(|e| e.on_telegram_change()); } });
         let a = app.clone(); app.mobile.on_status(move |s| a.broadcast("mobile:status", s));
@@ -146,10 +149,15 @@ impl App {
     /// To every tab: the one in front shows it, another computer that works here hears it too.
     pub fn broadcast(&self, channel: &str, value: Value) { self.remote.broadcast(channel, &value); self.tell_window(channel, value); }
     fn tab_event(&self, id: u64, channel: &str, value: Value) {
-        let (active, first) = { let st = self.st.lock().unwrap(); (st.active == Some(id), st.tabs.first().is_some_and(|t| t.id == id)) };
-        if first { self.remote.broadcast(channel, &value); }
-        if let Some(t) = self.tab(id) { self.mobile.tab_event(&t.info().workspace, t.open(), channel, &value); }
-        if active { self.tell_window(channel, value); }
+        self.tell_others(id, channel, &value); let _one = self.front.lock().unwrap();
+        if self.st.lock().unwrap().active == Some(id) { self.tell_window(channel, value); }
+        // The window keeps the projects behind the one in front up to date, so they are complete the moment they are shown.
+        else if BEHIND.contains(&channel) && !self.away.on() { (self.emit)("behind", json!({ "id": id, "channel": channel, "value": value })); }
+    }
+    /// Another computer that works here, and the phone.
+    fn tell_others(&self, id: u64, channel: &str, value: &Value) {
+        if self.st.lock().unwrap().tabs.first().is_some_and(|t| t.id == id) { self.remote.broadcast(channel, value); }
+        if let Some(t) = self.tab(id) { self.mobile.tab_event(&t.info().workspace, t.open(), channel, value); }
     }
     fn send_to(&self, id: Option<u64>, channel: &str, value: Value) { if let Some(id) = id { self.tab_event(id, channel, value) } }
     fn send_active(&self, channel: &str, value: Value) { let id = self.st.lock().unwrap().active; self.send_to(id, channel, value) }
@@ -206,9 +214,10 @@ impl App {
         self.st.lock().unwrap().tabs.push(tab.clone()); tab
     }
     pub fn activate(&self, id: u64) {
-        let from = { let mut st = self.st.lock().unwrap(); if st.active == Some(id) || !st.tabs.iter().any(|t| t.id == id) { return } let from = st.active.and_then(|a| st.tabs.iter().position(|t| t.id == a)); st.active = Some(id); from };
+        let info = self.tab(id).map(|t| t.info()).unwrap_or_default(); let shown = json!({ "id": id, "path": info.workspace, "needsFolder": info.needs_folder });
+        let from = { let _one = self.front.lock().unwrap(); let from = { let mut st = self.st.lock().unwrap(); if st.active == Some(id) || !st.tabs.iter().any(|t| t.id == id) { return } let from = st.active.and_then(|a| st.tabs.iter().position(|t| t.id == a)); st.active = Some(id); from }; self.tell_window("tab-shown", shown); from };
         if let Some(t) = self.tab(id) { *t.loaded.lock().unwrap() = true; }
-        self.save_tabs(); self.broadcast_tabs(from); self.send_to(Some(id), "tab-shown", Value::Null);
+        self.save_tabs(); self.broadcast_tabs(from); self.tell_others(id, "tab-shown", &Value::Null);
     }
     pub fn close_tab(&self, id: u64) -> Result<()> {
         let (tab, i, n) = { let st = self.st.lock().unwrap(); let Some(i) = st.tabs.iter().position(|t| t.id == id) else { return Ok(()) }; (st.tabs[i].clone(), i, st.tabs.len()) };

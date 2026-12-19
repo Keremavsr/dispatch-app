@@ -40,7 +40,7 @@ fn open(s: &Start) -> windows::core::Result<(Inner, File, File, u32)> {
         // Standard handles set to nothing: else the program would take ours instead of the terminal's.
         let mut info = STARTUPINFOEXW { lpAttributeList: list, ..Default::default() }; info.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32; info.StartupInfo.dwFlags = STARTF_USESTDHANDLES; let mut p = PROCESS_INFORMATION::default();
         let made = InitializeProcThreadAttributeList(Some(list), 1, None, &mut size).and_then(|_| UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize, Some(console.0 as *const _), size_of::<HPCON>(), None, None))
-            .and_then(|_| CreateProcessW(None, Some(PWSTR(line.as_mut_ptr())), None, None, false, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, Some(env.as_ptr().cast()), if s.cwd.is_empty() { PCWSTR::null() } else { PCWSTR(cwd.as_ptr()) }, &info.StartupInfo, &mut p));
+            .and_then(|_| CreateProcessW(None, Some(PWSTR(line.as_mut_ptr())), None, None, false, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | BELOW_NORMAL_PRIORITY_CLASS, Some(env.as_ptr().cast()), if s.cwd.is_empty() { PCWSTR::null() } else { PCWSTR(cwd.as_ptr()) }, &info.StartupInfo, &mut p));
         DeleteProcThreadAttributeList(list); if let Err(e) = made { ClosePseudoConsole(console); return Err(e) } let _ = CloseHandle(p.hThread);
         Ok((Inner { console: Mutex::new(Some(console)), process: p.hProcess, ended: false.into() }, read, write, p.dwProcessId))
     }
