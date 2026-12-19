@@ -254,7 +254,8 @@ pub fn parse_claude(o: &Value) -> Value {
     let mut out = Map::new(); out.insert("steps".into(), json!([]));
     let c = &o["message"]["content"];
     if js::truthy(&o["isSidechain"]) || js::truthy(&o["isMeta"]) || js::truthy(&o["isCompactSummary"]) { return out.into() }
-    if o["type"] == "system" && o["subtype"] == "compact_boundary" { out.insert("turn".into(), false.into()); return out.into() }
+    // Claude shortens a full conversation by itself in the middle of a turn and goes on working. Only /compact ends there.
+    if o["type"] == "system" && o["subtype"] == "compact_boundary" { if o["compactMetadata"]["trigger"] != "auto" { out.insert("turn".into(), false.into()); } return out.into() }
     if o["type"] == "user" {
         if let Value::Array(a) = c {
             let rs: Vec<&Value> = a.iter().filter(|x| x["type"] == "tool_result" && js::truthy(&x["tool_use_id"])).collect();
@@ -739,4 +740,10 @@ pub fn read_steps(provider: &str, cwd: &str, session: &str, account_dir: Option<
     }
     let keep = limit.max(1); if out.len() > keep { out.drain(..out.len() - keep); }
     out
+}
+#[cfg(test)] mod turns {
+    #[test] fn a_summary_claude_makes_by_itself_does_not_end_the_turn() {
+        let l = |by: &str| super::parse_claude(&serde_json::json!({ "type": "system", "subtype": "compact_boundary", "compactMetadata": { "trigger": by } }));
+        assert!(l("auto").get("turn").is_none()); assert_eq!(l("manual")["turn"], false);
+    }
 }

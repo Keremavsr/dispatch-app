@@ -793,7 +793,8 @@ impl Engine {
         }
         let Some(a) = self.agent(name).filter(|a| a.serial == serial) else { return };
         if a.provider == "claude" && a.compacting && a.turn && t - a.last_output > 3000 && t - a.turn_at > 2000 && { let l = a.view.lines(); re!(r"(?m)(?:^|[\r\n])\s*[❯>]\s*$").is_match(&l[l.len().saturating_sub(5)..].join("\n")) } { self.agent_mut(name).unwrap().compacting = false; return self.on_turn(name, serial, json!({ "steps": [], "turn": false })) }
-        if a.provider == "claude" && a.turn && a.tools_open <= 0 && t - a.last_output > 20000 && t - a.event_at > 20000 { let lt = a.last_text.clone(); self.on_turn(name, serial, json!({ "steps": [], "turn": false, "final": lt })); }
+        // A long thought may leave the screen still; its line "Thinking… (40s)" then says that the turn goes on.
+        if a.provider == "claude" && a.turn && a.tools_open <= 0 && t - a.last_output > 20000 && t - a.event_at > 20000 && screen::claude_status(&a.view.lines()).is_none() { let lt = a.last_text.clone(); self.on_turn(name, serial, json!({ "steps": [], "turn": false, "final": lt })); }
     }
     /// The Stop button: Esc, and the turn counts as over once the CLI shows it.
     pub fn interrupt_agent(&mut self, name: &str, tries: u32) -> bool {
