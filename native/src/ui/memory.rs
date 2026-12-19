@@ -46,7 +46,7 @@ impl EventEmitter<Ask> for Memory {}
 impl Memory {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut line = |h: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(h)); let (query, name, kind, summary, word) = (line("Filter"), line("build-system"), line("decision, preference, gotcha…"), line(""), line("depends on")); let facts = cx.new(|cx| TextareaState::new(window, cx).auto_grow(10, 24));
-        let mut subs = vec![cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && (c == "memory-changed" || c == "memory-candidates") { s.load(w, cx); })]; for e in [&query, &name, &word] { subs.push(cx.observe(e, |_, _, cx| cx.notify())); }
+        let mut subs = vec![cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && (c == "memory-changed" || c == "memory-candidates" || c == "opened") { s.load(w, cx); })]; for e in [&query, &name, &word] { subs.push(cx.observe(e, |_, _, cx| cx.notify())); }
         Self { store, data: Value::Null, pending: vec![], error: String::new(), scope: 0, tab: 0, turn: 0, query, draft: None, name, kind, summary, facts, word, to: String::new(), _subs: subs }
     }
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -124,14 +124,18 @@ impl Render for Memory {
 
 /// The scroll at the bottom right: one suggestion at a time, Save or Not now. Folded to the brain until the pointer comes.
 #[derive(Clone, Copy, PartialEq)] enum Phase { In, Saved, Out }
-pub struct Bubble { store: Entity<Store>, items: Vec<Value>, shown: Option<Value>, phase: Phase, open: bool, over: bool, approved: bool, exact: bool, error: String, ready: bool, turn: usize, nudge: usize, _subs: Vec<Subscription> }
+pub struct Bubble { place: std::path::PathBuf, store: Entity<Store>, items: Vec<Value>, shown: Option<Value>, phase: Phase, open: bool, over: bool, approved: bool, exact: bool, error: String, ready: bool, turn: usize, nudge: usize, _subs: Vec<Subscription> }
 impl Bubble {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subs = vec![cx.observe_in(&store, window, |s: &mut Self, st, w, cx| if !s.ready && st.read(cx).core.is_some() { s.ready = true; s.load(w, cx); }), cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && (c == "memory-changed" || c == "memory-candidates") { s.load(w, cx); })];
+        let subs = vec![cx.observe_in(&store, window, |s: &mut Self, st, w, cx| {
+            if !s.ready && st.read(cx).core.is_some() { s.ready = true; s.place = st.read(cx).project.clone(); s.load(w, cx); }
+            // Every project has suggestions of its own: those of the one before must not be answered here.
+            else if s.ready && s.place != st.read(cx).project { s.place = st.read(cx).project.clone(); s.items.clear(); s.shown = None; s.phase = Phase::In; s.open = false; s.approved = false; s.error.clear(); s.load(w, cx); cx.notify(); }
+        }), cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, _) = e && (c == "memory-changed" || c == "memory-candidates") { s.load(w, cx); })];
         cx.spawn(async move |this, cx| loop { cx.background_executor().timer(Duration::from_millis(2700)).await; if this.update(cx, |s: &mut Self, cx| if s.open || s.shown.is_none() { s.nudge = 0; } else { s.nudge += 1; cx.notify(); }).is_err() { break } }).detach();
-        Self { store, items: vec![], shown: None, phase: Phase::In, open: false, over: false, approved: false, exact: false, error: String::new(), ready: false, turn: 0, nudge: 0, _subs: subs }
+        Self { place: Default::default(), store, items: vec![], shown: None, phase: Phase::In, open: false, over: false, approved: false, exact: false, error: String::new(), ready: false, turn: 0, nudge: 0, _subs: subs }
     }
-    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) { ask(&self.store, "memory:candidates", json!([]), window, cx, |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r { s.items = l; if s.phase == Phase::In { s.settle(); } }); }
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) { let place = self.place.clone(); ask(&self.store, "memory:candidates", json!([]), window, cx, move |s: &mut Self, r, _, _| if let Ok(Value::Array(l)) = r && s.place == place { s.items = l; if s.phase == Phase::In { s.settle(); } }); }
     /// Shows the oldest one that waits; keeps the one on screen while it is still there.
     fn settle(&mut self) { if let Some(x) = &self.shown && self.items.iter().any(|c| c["id"] == x["id"]) { return } self.shown = self.items.first().cloned(); self.phase = Phase::In; self.error.clear(); self.exact = false; self.turn += 1; }
     fn hover(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -140,9 +144,9 @@ impl Bubble {
     }
     fn decide(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.phase != Phase::In { return } let Some(c) = self.shown.clone() else { return }; let Some(core) = self.store.read(cx).core.clone() else { return }; self.error.clear(); self.approved = yes; let id = c["id"].clone(); let job = cx.background_spawn({ let id = id.clone(); async move { core.invoke("memory:resolve", json!([id, yes])) } });
-        cx.spawn_in(window, async move |this, cx| { let exec = cx.background_executor().clone(); let wait = move |ms| exec.timer(Duration::from_millis(ms)); if let Err(e) = job.await { let _ = this.update(cx, |s, cx| { s.error = e.to_string(); cx.notify(); }); return }
+        cx.spawn_in(window, async move |this, cx| { let exec = cx.background_executor().clone(); let wait = move |ms| exec.timer(Duration::from_millis(ms)); if let Err(e) = job.await { let _ = this.update_in(cx, |s, w, cx| { if s.shown.as_ref().is_some_and(|c| c["id"] == id) { s.error = e.to_string(); } s.load(w, cx); cx.notify(); }); return }
             if yes { let _ = this.update(cx, |s, cx| { s.phase = Phase::Saved; cx.notify(); }); wait(650).await; } let _ = this.update(cx, |s, cx| { s.phase = Phase::Out; cx.notify(); }); wait(320).await;
-            let _ = this.update_in(cx, |s, w, cx| { s.items.retain(|x| x["id"] != id); s.phase = Phase::In; s.approved = false; s.settle(); if !s.over { s.open = false; } s.load(w, cx); cx.notify(); }); }).detach();
+            let _ = this.update_in(cx, |s, w, cx| { if s.shown.as_ref().is_some_and(|c| c["id"] != id) { return } s.items.retain(|x| x["id"] != id); s.phase = Phase::In; s.approved = false; s.settle(); if !s.over { s.open = false; } s.load(w, cx); cx.notify(); }); }).detach();
     }
 }
 impl Render for Bubble {

@@ -138,7 +138,7 @@ fn reach(x: f32, level: f32, phase: f32, tones: &[f32; crate::sound::TONES]) -> 
 /// `hear` gives how loud the voice is now and its tones (0 to 1 each), or nothing when the microphone is off.
 pub fn pixel_wave(id: &'static str, state: std::rc::Rc<std::cell::RefCell<Wave>>, radius: f32, hear: impl Fn() -> Option<(f32, [f32; crate::sound::TONES])> + 'static) -> impl IntoElement {
     let hear = std::rc::Rc::new(hear);
-    div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_secs(4)).repeat(), move |e, _| { let (state, hear) = (state.clone(), hear.clone()); e.child(canvas(|_, _, _| (), move |b, _, window, _| {
+    div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_secs(4)).repeat().with_max_fps(60.), move |e, _| { let (state, hear) = (state.clone(), hear.clone()); e.child(canvas(|_, _, _| (), move |b, _, window, _| {
         let mut s = state.borrow_mut(); let steps = (s.last.elapsed().as_secs_f32() * 60.).clamp(0., 6.); s.last = std::time::Instant::now(); let heard = hear(); let (loud, target) = heard.unwrap_or_default();
         // Up almost at once, down within a syllable, the same at any frame rate. The waves also run faster while someone speaks.
         let part = |per: f32| 1. - (1. - per).powf(steps); let (up, down) = (part(0.62), part(0.15)); for (l, w) in s.tones.iter_mut().zip(target) { *l += (w - *l) * if w > *l { up } else { down }; }
@@ -165,7 +165,7 @@ fn inside(x: f32, y: f32, s: f32, w: f32, h: f32, r: f32) -> bool {
 
 /// The colour snake that runs round the message box while an agent works.
 pub fn snake(id: &'static str, radius: f32, since: std::time::Instant) -> impl IntoElement {
-    div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_secs(4)).repeat(), move |e, _| e.child(canvas(|_, _, _| (), move |b, _, window, _| {
+    div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_secs(4)).repeat().with_max_fps(60.), move |e, _| e.child(canvas(|_, _, _| (), move |b, _, window, _| {
         let (w, h, time) = (f32::from(b.size.width), f32::from(b.size.height), since.elapsed().as_secs_f32()); let r = radius.min(w / 2.).min(h / 2.); let perim = 2. * (w - 2. * r + h - 2. * r) + std::f32::consts::TAU * r; if perim <= 1. { return }
         let long = (perim * 0.24).clamp(140f32.min(perim * 0.42), perim * 0.42); let head = time * 225.; let hue = time * 0.6; let n = (long / 1.5) as usize; let fade = (time * 3.).min(1.);
         for i in 0..n { let u = i as f32 / n as f32; let (x, y) = on_edge(head - long + u * long, w, h, r); let a = (u * 2. + hue) * std::f32::consts::TAU; let c = |k: f32| (135. + 120. * (a + std::f32::consts::TAU * k / 3.).sin()) / 255.;

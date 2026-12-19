@@ -55,7 +55,7 @@ fn boss_delegation(kind: &str) -> &'static str {
 const APPROVE_FLAGS: [(&str, &str); 5] = [("claude", "--dangerously-skip-permissions"), ("codex", "--dangerously-bypass-approvals-and-sandbox"), ("antigravity", "--dangerously-skip-permissions"), ("gemini", "--yolo"), ("copilot", "--allow-all")];
 fn listed(all: &Value, p: &str, v: &str) -> bool { all[p].as_array().is_some_and(|l| l.iter().any(|x| x == v)) }
 fn auto_approve(t: &Value) -> bool { s(&t["extra"]["dispatch_approve"]).to_lowercase() == "auto" }
-pub fn menu_sig(m: Option<&screen::Menu>) -> String { m.map(|m| { let mut p = vec![m.title.clone(), m.body.clone(), m.question.clone()]; p.extend(m.options.iter().cloned()); p.join("|") }).unwrap_or_default() }
+pub fn menu_sig(m: Option<&screen::Menu>) -> String { m.map(|m| { let still = |t: &str| t.lines().filter(|l| !screen::live(l)).collect::<Vec<_>>().join("\n"); let mut p = vec![still(&m.title), if m.code.is_empty() { still(&m.body) } else { m.code.clone() }, m.question.clone()]; p.extend(m.options.iter().cloned()); p.join("|") }).unwrap_or_default() }
 const STALL_THINKING: i64 = 6 * 60000; const STALL_TOOL: i64 = 20 * 60000; const QUIET_IDLE: i64 = 60000; const QUIET_ANY: i64 = 4 * 60000;
 fn strip_ansi(t: &str) -> String { re!(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)").replace_all(t, "").into_owned() }
 
@@ -385,7 +385,8 @@ impl Engine {
         }
         if detected.as_deref() == Some("Sign in") && !self.agent(name).unwrap().signin_told { self.agent_mut(name).unwrap().signin_told = true; self.tell_sign_in(name, &provider, false); }
         if detected.is_some() { self.agent_mut(name).unwrap().gone_at = 0; }
-        let flicker = { let a = self.agent_mut(name).unwrap(); agy && detected.is_none() && (a.awaiting_answer || a.attention.is_some() || a.held) && { if a.gone_at == 0 { a.gone_at = t; } t - a.gone_at < 350 } };
+        // A program redraws its screen in pieces: a menu that is missing for a moment has not gone.
+        let flicker = { let a = self.agent_mut(name).unwrap(); (agy || a.question.as_ref().is_some_and(|q| q["kind"] == "menu")) && detected.is_none() && (a.awaiting_answer || a.attention.is_some() || a.held) && { if a.gone_at == 0 { a.gone_at = t; } t - a.gone_at < 350 } };
         if flicker { self.scan_soon(name, serial, 400); }
         else if detected.is_none() && { let a = self.agent(name).unwrap(); a.awaiting_answer || a.attention.is_some() || a.held } {
             let trust = { let a = self.agent_mut(name).unwrap(); a.gone_at = 0; a.awaiting_answer = false; a.held = false; a.trust_timer.take() }; self.clear(trust);
@@ -518,7 +519,7 @@ impl Engine {
         if let Some(q) = &a.question && (q["kind"] != "menu" || q["sig"] == sig.as_str()) { return }
         let m = a.menu.clone().unwrap();
         let account = screen::is_account_menu(Some(&m));
-        self.show_question(name, json!({ "id": format!("menu-{}", now()), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "question": m.question, "options": m.options, "account": account }));
+        self.show_question(name, json!({ "id": format!("menu-{}", now()), "kind": "menu", "sig": sig, "title": m.title, "message": m.body, "about": m.about, "code": m.code, "note": m.note, "question": m.question, "options": m.options, "account": account }));
     }
     /// Menu keys one at a time, after the menu has settled.
     pub fn type_keys(&mut self, name: &str, keys: &str, first: i64) {

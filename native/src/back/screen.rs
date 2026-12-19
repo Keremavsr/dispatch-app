@@ -17,7 +17,9 @@ macro_rules! option { () => { re!(r"^<s>*(?:[>❯›▶●]<s>+)?(<d>{1,2})[.)]<
 
 /// A choice menu that waits for a key at the bottom of the screen.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Menu { pub title: String, pub body: String, pub question: String, pub options: Vec<String>, pub selected: usize, pub numbered: bool }
+pub struct Menu { pub title: String, pub body: String, pub question: String, pub options: Vec<String>, pub selected: usize, pub numbered: bool,
+    /// A command or an edit the menu is about, as Claude draws it between two thin rules: what it is, the text itself, and the remarks under it.
+    pub about: String, pub code: String, pub note: String }
 
 fn trim_end(s: &str) -> &str { s.trim_end_matches(js::space) }
 fn unbox(l: &str) -> String {
@@ -70,15 +72,40 @@ pub fn parse_menu(raw: &[String]) -> Option<Menu> {
     if question.is_empty() && !hinted { return None }
     let (mut body, mut between): (Vec<String>, Vec<String>) = (vec![], vec![]);
     if !question.is_empty() { let mut i = q; while i > top + 1 { if !trim(at(&lines, i)).is_empty() { between.insert(0, trim(at(&lines, i)).to_string()) } i -= 1 } }
-    let (mut title, mut blanks) = (String::new(), 0); let mut i = top;
-    while i >= 0 && body.len() < 18 {
+    let (mut title, mut blanks) = (String::new(), 0); let mut i = top; let mut thin: Vec<isize> = vec![];
+    while i >= 0 && body.len() < if thin.is_empty() { 18 } else { 300 } {
         let l = at(&lines, i);
-        if rule!().is_match(l) { let mut t = i - 1; while t >= 0 && trim(at(&lines, t)).is_empty() { t -= 1 } if t >= 0 && !rule!().is_match(at(&lines, t)) && js::len(trim(at(&lines, t))) < 60 && !re!(r"^[●○•>❯⎿]").is_match(trim(at(&lines, t))) { title = trim(at(&lines, t)).to_string(); } break }
-        if trim(l).is_empty() { blanks += 1; if blanks > 2 { break } i -= 1; continue }
-        if re!(r"^<s>*[╌┄-]{10,}<s>*$").is_match(l) { i -= 1; continue } // Claude's thin rules around a command
+        if rule!().is_match(l) { if !thin.is_empty() { break } let mut t = i - 1; while t >= 0 && trim(at(&lines, t)).is_empty() { t -= 1 } if t >= 0 && !rule!().is_match(at(&lines, t)) && js::len(trim(at(&lines, t))) < 60 && !re!(r"^[●○•>❯⎿]").is_match(trim(at(&lines, t))) && !live(at(&lines, t)) { title = trim(at(&lines, t)).to_string(); } break }
+        if trim(l).is_empty() { blanks += 1; if blanks > 2 && thin.len() != 1 { break } i -= 1; continue }
+        if re!(r"^<s>*[╌┄-]{10,}<s>*$").is_match(l) { thin.push(i); i -= 1; continue } // Claude's thin rules around a command
         blanks = 0; body.insert(0, trim(l).to_string()); i -= 1;
     }
-    body.extend(between); Some(Menu { title, body: body.join("\n"), question, options, selected, numbered })
+    let (mut about, mut code, mut note) = (String::new(), String::new(), String::new());
+    if let [low, .., high] = thin[..] {
+        let said = |a: isize, b: isize| (a..b).map(|i| trim(at(&lines, i))).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+        about = said(i + 1, high); note = said(low + 1, top + 1); let width = lines.iter().map(|l| js::len(l)).max().unwrap_or(0);
+        code = inner(&lines[(high + 1) as usize..low as usize], if about.lines().next().is_some_and(|l| l.ends_with("command")) { width } else { 0 });
+    }
+    body.extend(between); Some(Menu { title, body: body.join("\n"), question, options, selected, numbered, about, code, note })
+}
+/// A line that changes by itself while the menu stands: a spinner, a clock, "Running…".
+pub fn live(l: &str) -> bool { re!(r"…|\(<d>+<s>?[hms]|<d>+s(?-u:\b)|^<s>*[·✢✳✱✶✻✽*⠁-⣿]<s>").is_match(l) }
+/// The text between the rules without its margin. The terminal broke long lines at its width (0: leave the lines alone): those become one again.
+fn inner(rows: &[String], width: usize) -> String {
+    let margin = rows.iter().filter(|l| !trim(l).is_empty()).map(|l| pad(l)).min().unwrap_or(0); let mut out: Vec<String> = vec![]; let mut full = false;
+    for (i, l) in rows.iter().enumerate() {
+        let x: String = l.chars().skip(margin).collect();
+        if full { let o = out.last_mut().unwrap(); o.push(' '); o.push_str(trim(&x)); } else { out.push(x) }
+        let next = rows.get(i + 1).map_or("", |n| trim(n)).split(' ').next().unwrap_or(""); full = width > 0 && !next.is_empty() && !trim(l).is_empty() && js::len(l) + 1 + js::len(next) >= width;
+    }
+    trim_end(&out.join("\n")).trim_start_matches('\n').to_string()
+}
+#[cfg(test)] mod asked {
+    fn menu(above: &str) -> super::Menu { let (bar, thin) = ("─".repeat(60), "╌".repeat(60)); super::parse_menu(&format!("● Running 3 shell commands…\n{above}\n\n{bar}\n PowerShell command\n List the files\n\n{thin}\n foreach ($f in ls) {{ $f }}; Set-Content -Path yeni.txt\n \"merhaba 42\"\n   echo b\n{thin}\n\n Rule PowerShell says to ask.\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel").lines().map(String::from).collect::<Vec<_>>()).unwrap() }
+    #[test] fn a_command_comes_in_parts_and_a_clock_above_it_is_not_one() {
+        let m = menu("  ⎿  Sleeping (12s)"); assert_eq!((m.about.as_str(), m.note.as_str(), m.title.as_str()), ("PowerShell command\nList the files", "Rule PowerShell says to ask.", ""));
+        assert_eq!(m.code, "foreach ($f in ls) { $f }; Set-Content -Path yeni.txt \"merhaba 42\"\n  echo b"); assert_eq!(m, menu("  42 files so far"));
+    }
 }
 
 /// What a menu is about: "Trust folder", "Approve command" (a yes / no choice), "Account" or "Question" (any other choice).

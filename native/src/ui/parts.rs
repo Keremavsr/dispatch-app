@@ -104,6 +104,26 @@ pub fn picture(file: &Path, box_w: f32, box_h: f32, cover: bool) -> Result<Pic> 
     Ok(Pic { image: Drawn::Still(frame(p)), w: sw, h: sh, full: file.into(), big: false })
 }
 
+/// A still of a video, as Windows shows it in its folders.
+#[cfg(windows)]
+pub fn still(file: &Path, box_w: f32, box_h: f32) -> Result<Pic> {
+    use windows::{Win32::{Foundation::SIZE, Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC}, System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize}, UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY}}, core::HSTRING};
+    struct Com(bool); impl Drop for Com { fn drop(&mut self) { if self.0 { unsafe { CoUninitialize() } } } }
+    let path = file.to_string_lossy().replace('/', "\\");
+    let p = unsafe {
+        let _com = Com(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok()); let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
+        let map = item.GetImage(SIZE { cx: (box_w * 2.) as i32, cy: (box_h * 2.) as i32 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)?;
+        let mut b = BITMAP::default(); GetObjectW(map.into(), size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut _)); let (w, h) = (b.bmWidth.max(0), b.bmHeight.abs()); let mut px = vec![0u8; w as usize * h as usize * 4];
+        let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
+        let dc = GetDC(None); let rows = GetDIBits(dc, map, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS); ReleaseDC(None, dc); let _ = DeleteObject(map.into());
+        if rows == 0 || w == 0 { anyhow::bail!("no still") } for x in px.chunks_exact_mut(4) { x.swap(0, 2); x[3] = 255; } RgbaImage::from_raw(w as u32, h as u32, px).ok_or_else(|| anyhow::anyhow!("no still"))?
+    };
+    // A small video is shown as large as the others: its still is only there to be clicked.
+    let (w, h) = (p.width() as f32, p.height() as f32); let k = (box_w / w).min(box_h / h); Ok(Pic { image: Drawn::Still(frame(p)), w: w * k, h: h * k, full: file.into(), big: false })
+}
+#[cfg(not(windows))]
+pub fn still(_: &Path, _: f32, _: f32) -> Result<Pic> { anyhow::bail!("no still") }
+
 /// The custom properties of a style sheet. Rules for a light screen are left out: the app is dark.
 fn vars(css: &str) -> HashMap<String, String> {
     let mut out = HashMap::new(); let mut stack: Vec<bool> = vec![]; let mut run = String::new();
