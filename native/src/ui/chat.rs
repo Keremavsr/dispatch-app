@@ -21,7 +21,9 @@ pub enum Want { Play(String, PathBuf, bool), Look(Vec<(String, PathBuf)>, usize)
 impl EventEmitter<Want> for Chat {}
 #[derive(Clone, Copy, PartialEq, Default)] enum Phase { #[default] Off, Starting, On }
 /// Speaking into the message box. `base` is the text without the sentence that is still open, `at` where words go.
-#[derive(Default)] struct Voice { phase: Phase, mic: Option<Mic>, base: String, at: usize, open: String, shown: String, stop: bool, send: bool, wave: Rc<RefCell<motion::Wave>> }
+#[derive(Default)] struct Voice { phase: Phase, mic: Option<Mic>, base: String, at: usize, open: String, shown: String, stop: bool, send: bool,
+    /// When the last words were asked for: pressing again a while later gives up on them. `turn` tells an old listener that it is over.
+    ending: Option<Instant>, turn: u64, wave: Rc<RefCell<motion::Wave>> }
 
 fn clock(iso: &str) -> String { iso.parse::<jiff::Timestamp>().map(|s| s.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()).unwrap_or_default() }
 fn stamp(iso: &str) -> i64 { iso.parse::<jiff::Timestamp>().map(|s| s.as_millisecond()).unwrap_or_default() }
@@ -119,6 +121,8 @@ impl Chat {
             cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { s.pics.insert(src, r.map_or(Load::Missing, Load::Ready)); if let Some(i) = s.rows.iter().position(|r| r.key == key) { s.scroller.update(cx, |s, cx| { s.remeasure_items(i..i + 1, cx); }); } cx.notify(); }); }).detach();
         }
     }
+    /// Claude's own word for this moment ("Thundering") and its token count, when the agent of this chat is a Claude at work.
+    pub(super) fn own_words(&self, who: &str, cx: &App) -> Option<(String, String)> { if who != "claude" { return None } self.store.read(cx).words.get(&self.agent).cloned() }
     pub(super) fn is_starting(&self, cx: &App) -> bool { self.store.read(cx).starting.contains(&self.agent) }
     fn turn_key(&self) -> u64 { 1 << 40 | self.sent }
     /// A file an agent linked: inside the project or anywhere else it is shown: in the editor, or in its folder when it is outside.
@@ -153,22 +157,29 @@ impl Chat {
     fn show_words(&mut self, window: &mut Window, cx: &mut Context<Self>) { let (text, _) = mic::put(&self.voice.base, self.voice.at, &self.voice.open); self.voice.shown = text.clone(); self.input.update(cx, |i, cx| i.set_value(text, window, cx)); cx.notify(); }
     /// The microphone button: start listening, or finish the last words and stop.
     fn listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.voice.phase { Phase::On => { self.voice.stop = true; self.voice.phase = Phase::Starting; cx.notify(); return } Phase::Starting => return, Phase::Off => {} }
-        let Some(core) = self.store.read(cx).core.clone() else { return }; self.voice.phase = Phase::Starting; cx.notify(); let c = core.clone(); let wanted = crate::native::pref("mic").unwrap_or_default();
-        let open = cx.background_spawn(async move { if c.invoke("voice:status", serde_json::json!([]))?["installed"] != serde_json::json!(true) { anyhow::bail!("Voice typing is not installed yet. Install it under Extensions, Voice typing.") } let mic = Mic::open(&wanted).map_err(|e| anyhow::anyhow!("Microphone: {e}"))?; std::thread::spawn(move || { let _ = c.invoke("voice:warm", serde_json::json!([])); }); anyhow::Ok(mic) });
+        match self.voice.phase { Phase::On => { self.voice.stop = true; self.voice.ending = Some(Instant::now()); self.voice.phase = Phase::Starting; cx.notify(); return }
+            Phase::Starting => { if self.voice.ending.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) { let v = &mut self.voice; v.turn += 1; v.phase = Phase::Off; v.mic = None; v.stop = false; v.send = false; v.ending = None; let name = self.agent.clone(); self.input.update(cx, |i, cx| i.set_placeholder(format!("Message {name}…"), window, cx)); cx.notify(); } return } Phase::Off => {} }
+        let Some(core) = self.store.read(cx).core.clone() else { return }; self.voice.phase = Phase::Starting; self.voice.ending = None; self.voice.turn += 1; let turn = self.voice.turn; cx.notify(); let c = core.clone(); let wanted = crate::native::pref("mic").unwrap_or_default();
+        let open = cx.background_spawn(async move { if c.invoke("voice:status", serde_json::json!([]))?["installed"] != serde_json::json!(true) { anyhow::bail!("Voice typing is not installed yet. Install Whisper, WhisperTurbo-FP or Qwen3-ASR under Extensions.") } let mic = Mic::open(&wanted).map_err(|e| anyhow::anyhow!("Microphone: {e}"))?; std::thread::spawn(move || { let _ = c.invoke("voice:warm", serde_json::json!([])); }); anyhow::Ok(mic) });
         cx.spawn_in(window, async move |this, cx| {
             let ear = match open.await { Ok(m) => { let ear = m.ear.clone(); let _ = this.update_in(cx, |s, w, cx| { let i = s.input.read(cx); s.voice.base = i.value().to_string(); s.voice.at = i.cursor(); s.voice.open.clear(); s.voice.shown = s.voice.base.clone(); s.voice.mic = Some(m); s.voice.phase = Phase::On; s.voice.stop = false; s.voice.send = false; s.input.update(cx, |i, cx| i.set_placeholder("Listening… speak, then Enter to send", w, cx)); s.focus(w, cx); cx.notify(); }); ear } Err(e) => { let _ = this.update(cx, |s, cx| { s.voice.phase = Phase::Off; s.store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }); cx.notify(); }); return } };
             let mut tick = 0; let mut warned = false; let mut understood = 0;
             loop {
-                cx.background_executor().timer(Duration::from_millis(50)).await; tick += 1; let Ok(stop) = this.update(cx, |s, _| s.voice.stop) else { return }; if !stop && tick % 13 != 0 { continue }
+                cx.background_executor().timer(Duration::from_millis(50)).await; tick += 1; let Ok(Some(stop)) = this.update(cx, |s, _| (s.voice.turn == turn).then_some(s.voice.stop)) else { return }; if !stop && tick % 13 != 0 { continue }
                 // A microphone that gives nothing at all is muted or kept back by Windows: say so instead of waiting for words.
-                let dead = !warned && ear.lock().is_ok_and(|e| e.zero > mic::RATE * 2 || (tick > 60 && e.heard == 0)); if dead { warned = true; let _ = this.update(cx, |s, cx| s.store.update(cx, |s, cx| { s.error = Some("The microphone gives no sound. Is it muted on the headset, or turned off for apps in Windows (Settings, Privacy, Microphone)?".into()); cx.notify(); })); }
+                let dead = !warned && ear.lock().is_ok_and(|e| e.zero > mic::RATE * 5 || (tick > 100 && e.heard == 0)); if dead { warned = true; let _ = this.update(cx, |s, cx| s.store.update(cx, |s, cx| { s.error = Some("The microphone gives no sound. Is it muted on the headset, or turned off for apps in Windows (Settings, Privacy, Microphone)?".into()); cx.notify(); })); }
                 let heard = { let mut e = ear.lock().unwrap(); if stop { e.close() } else { e.check(Instant::now()) } }; let (sound, done) = match heard { Heard::Nothing => (None, stop), Heard::Growing(s) => (Some(s), false), Heard::Finished(s) => (Some(s), true) };
                 if stop { let _ = this.update(cx, |s, _| s.voice.mic = None); }
-                let words = match sound { None => None, Some(s) => { let c = core.clone(); Some(cx.background_executor().spawn(async move { use base64::Engine as _; c.invoke("voice:transcribe", serde_json::json!([{ "__bin": base64::engine::general_purpose::STANDARD.encode(mic::wav(&s)), "t": "ab" }])) }).await) } };
+                let words = match sound { None => None, Some(s) => {
+                    let c = core.clone(); let mut job = cx.background_executor().spawn(async move { use base64::Engine as _; c.invoke("voice:transcribe", serde_json::json!([{ "__bin": base64::engine::general_purpose::STANDARD.encode(mic::wav(&s)), "t": "ab" }])) });
+                    // A press on the microphone is heard while the engine still works; a sentence that is still open is then taken whole.
+                    let r = loop { match futures::future::select(job, cx.background_executor().timer(Duration::from_millis(50))).await { futures::future::Either::Left((r, _)) => break Some(r), futures::future::Either::Right((_, j)) => { job = j; match this.update(cx, |s, _| (s.voice.turn == turn).then_some(s.voice.stop)) { Ok(Some(now)) => if now && !stop && !done { break None }, _ => return } } } };
+                    if r.is_none() { continue } r
+                } };
                 let ended = this.update_in(cx, |s, w, cx| {
+                    if s.voice.turn != turn { return true }
                     match words { Some(Ok(v)) => { let v = v.as_str().unwrap_or("").to_string(); if !v.is_empty() { understood += 1; } if done { let (text, at) = mic::put(&s.voice.base, s.voice.at, &v); s.voice.base = text; s.voice.at = at; s.voice.open.clear(); } else { s.voice.open = v; } s.show_words(w, cx); } Some(Err(e)) => s.store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }), None => {} }
-                    if stop { if let Ok(e) = ear.lock() { mic::log(&format!("{}, understood {understood} times", e.report())); } s.voice.phase = Phase::Off; s.voice.stop = false; s.voice.mic = None; let name = s.agent.clone(); s.input.update(cx, |i, cx| i.set_placeholder(format!("Message {name}…"), w, cx)); if std::mem::take(&mut s.voice.send) { s.submit(w, cx); } cx.notify(); } stop
+                    if stop { s.voice.ending = None; if let Ok(e) = ear.lock() { mic::log(&format!("{}, understood {understood} times", e.report())); } s.voice.phase = Phase::Off; s.voice.stop = false; s.voice.mic = None; let name = s.agent.clone(); s.input.update(cx, |i, cx| i.set_placeholder(format!("Message {name}…"), w, cx)); if std::mem::take(&mut s.voice.send) { s.submit(w, cx); } cx.notify(); } stop
                 }); if ended.unwrap_or(true) { return }
             }
         }).detach();
@@ -270,7 +281,7 @@ impl Render for Chat {
         let stop = self.store.clone(); let agent = self.agent.clone();
         let send = row().id("send").control("Send").size(px(40.)).rounded_full().justify_center().cursor_pointer().on_click(cx.listener(|s, _, w, cx| s.submit(w, cx)))
             .with_spring("send-on", SpringAnimation::new(motion::spring(cx)).to(if has { 1f32 } else { 0f32 }), { let (on, off) = (th.primary, transparent_black()); move |e, v| e.bg(if v > 0.5 { on } else { off }).opacity(0.55 + 0.45 * v.clamp(0., 1.)).pb(px(2. * v)) }).map_element(move |e| e.child(icon("send", 17., if has { th.on_primary } else { th.text_2 })));
-        let hear = self.voice.mic.as_ref().map(|m| m.ear.clone()); let wave = (speaking == Phase::On || self.voice.wave.borrow().visible()).then(|| motion::pixel_wave("wave-light", self.voice.wave.clone(), t(cx).shape.lg, move || hear.as_ref().map(|e| e.lock().map(|e| e.tones()).unwrap_or_default())));
+        let hear = self.voice.mic.as_ref().map(|m| m.ear.clone()); let wave = (speaking == Phase::On || self.voice.wave.borrow().visible()).then(|| motion::pixel_wave("wave-light", self.voice.wave.clone(), t(cx).shape.lg, move || hear.as_ref().map(|e| e.lock().map(|e| (e.level, e.tones())).unwrap_or_default())));
         let (hover, on_bg) = (t(cx).hover, t(cx).selected); let tone = if speaking == Phase::Off { t(cx).text_2 } else { t(cx).text };
         let mic = row().id("mic").control(if speaking == Phase::Off { "Speak a message" } else { "Stop listening" }).size(px(40.)).flex_none().justify_center().rounded_full().cursor_pointer().when(speaking != Phase::Off, |d| d.bg(on_bg)).when(speaking == Phase::Off, |d| d.soft(hover)).child(icon("mic", 17., tone)).on_click(cx.listener(|s, _, w, cx| s.listen(w, cx)));
         // While it listens, a soft ring swells round the button.

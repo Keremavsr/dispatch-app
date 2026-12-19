@@ -127,6 +127,20 @@ pub fn menu_keys(menu: &Menu, to: usize) -> String { format!("{}\r", (if to > me
 
 struct Quiet; impl EventListener for Quiet { fn send_event(&self, _: Event) {} }
 struct Size(usize, usize); impl Dimensions for Size { fn total_lines(&self) -> usize { self.1 } fn screen_lines(&self) -> usize { self.1 } fn columns(&self) -> usize { self.0 } }
+/// What Claude Code says it is doing right now, from its own line: "· Thundering… (10s · ↓ 703 tokens)" is ("Thundering", "↓ 703 tokens").
+pub fn claude_status(lines: &[String]) -> Option<(String, String)> {
+    lines.iter().rev().take(40).find_map(|l| {
+        let c = re!(r"^<s>*[·✢✳✱✶✻✽*]<s>+(<S><.>{0,100}?)(?:…|\.\.\.)(?:<s>*\((<.>*)\)?)?<s>*$").captures(l)?; let rest = c.get(2).map_or("", |m| m.as_str());
+        Some((c[1].to_string(), re!(r"[↑↓]<s>*[0-9.,]+k?<s>tokens").find(rest).map_or(String::new(), |m| m.as_str().to_string())))
+    })
+}
+#[cfg(test)] mod claude_words {
+    #[test] fn its_own_word_is_read() {
+        let l = |t: &str| super::claude_status(&t.lines().map(String::from).collect::<Vec<_>>()); let is = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!(l("● Checking net\n  ⎿  $ cd x\n\n· Thundering… (10s · ↓ 703 tokens)\n  ⎿  Tip: Run /doctor\n\n──────────\n❯ "), is("Thundering", "↓ 703 tokens")); assert_eq!(l("✻ Fixing the tools page… (esc to interrupt · 1m 2s · ↑ 1.2k tokens)"), is("Fixing the tools page", "↑ 1.2k tokens"));
+        assert_eq!(l("✢ Brewing…"), is("Brewing", "")); assert_eq!(l("● Done.\n✻ Worked for 12s\n❯ "), None);
+    }
+}
 /// A headless terminal: it takes what a program writes and gives back the rows of the screen.
 pub struct Screen { term: Term<Quiet>, parser: Processor, eol: bool }
 impl Screen {

@@ -52,9 +52,11 @@ pub fn modal<T: 'static>(id: &'static str, title: String, width: f32, body: AnyE
         .on_mouse_down(MouseButton::Left, move |_, w, cx| c2(w, cx)).on_key_down(move |e, w, cx| if e.keystroke.key == "escape" { c3(w, cx); cx.stop_propagation(); }).child(motion::rise(card, (id, 1usize), 16., 0, cx)))).with_priority(1).into_any_element()
 }
 /// A terminal that rises from the bottom of a page while something installs, signs in or runs.
-pub fn drawer<T: 'static>(words: String, hint: &str, close: AnyElement, view: Entity<crate::term::TerminalView>, cx: &mut Context<T>) -> AnyElement {
+pub fn drawer<T: 'static>(words: String, hint: &str, close: AnyElement, view: Entity<crate::term::TerminalView>, cx: &mut Context<T>) -> AnyElement { drawer_in(false, words, hint, close, view, cx) }
+/// `fills`: the place it is put in sets its height, so a page can fold it away.
+pub fn drawer_in<T: 'static>(fills: bool, words: String, hint: &str, close: AnyElement, view: Entity<crate::term::TerminalView>, cx: &mut Context<T>) -> AnyElement {
     let th = t(cx);
-    motion::rise(col().h(relative(0.42)).min_h(px(220.)).flex_none().border_t_1().border_color(th.line).bg(th.term_bg)
+    motion::rise(col().when(!fills, |d| d.h(relative(0.42)).min_h(px(220.)).flex_none()).when(fills, |d| d.size_full()).border_t_1().border_color(th.line).bg(th.term_bg)
         .child(row().flex_none().gap(px(12.)).pl(px(20.)).pr(px(12.)).py(px(8.)).bg(th.surface).child(div().flex_none().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(words)).child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(th.text_3).child(hint.to_string())).child(close))
         .child(div().flex_1().min_h_0().child(view)), "drawer-in", 16., 0, cx).into_any_element()
 }

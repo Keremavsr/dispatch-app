@@ -310,6 +310,7 @@ impl Engine {
         let finite = |k: &str| o.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
         if let Some(h) = finite("officeHeight") { next.insert("officeHeight".into(), (h.round().clamp(160., 1600.) as i64).into()); }
         if let Some(v) = str_in("voiceLang", &["tr", "en", "auto"]) { if next.get("voiceLang").and_then(Value::as_str) != Some(v.as_str()) && let Some(w) = self.host.whisper() { w.stop(); } next.insert("voiceLang".into(), v.into()); }
+        if let Some(v) = str_in("voiceEngine", &super::whisper::ENGINES) { if next.get("voiceEngine").and_then(Value::as_str) != Some(v.as_str()) && let Some(w) = self.host.whisper() { std::thread::spawn(move || w.stop()); } next.insert("voiceEngine".into(), v.into()); }
         if let Some(m) = o.get("voiceMic").and_then(Value::as_str).filter(|m| js::len(m) <= 300) { next.insert("voiceMic".into(), m.into()); }
         let mut rekey = false; if let Some(k) = o.get("voiceShortcut").filter(|k| super::voice_key::valid(k)) { next.insert("voiceShortcut".into(), k.clone()); rekey = true; }
         if let Some(t) = o.get("terminalShell").and_then(Value::as_str).filter(|t| regex::Regex::new(r"^[\w-]{1,20}$").unwrap().is_match(t)) { next.insert("terminalShell".into(), t.into()); }

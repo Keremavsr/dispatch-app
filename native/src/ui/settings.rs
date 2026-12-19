@@ -225,7 +225,7 @@ impl Render for Settings {
         let v = self.page("voice:status", cx); let mut voice = vec![];
         if !v.is_null() && v["installed"] != json!(true) {
             let go = button("set-tools", "Open Tools", false, false, cx).bg(th.raised).on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Go("extensions")))).into_any_element();
-            voice.push(self.line("Voice typing is not installed", "It runs on this computer. Install it once under Tools.", go, cx));
+            voice.push(self.line("Voice typing is not installed", "It runs on this computer. Install Whisper, WhisperTurbo-FP or Qwen3-ASR once under Extensions.", go, cx));
         }
         let lang = if g(&v, "lang").is_empty() { "tr".into() } else { g(&v, "lang") };
         let lang = select("set-lang", "Spoken language", lang, pairs(&LANGS), Some(300.), |s: &mut Self, v, _, cx| s.set(json!({ "voiceLang": v }), cx), cx);

@@ -16,7 +16,7 @@ pub fn provider(id: &str, size: f32) -> Pic { match id { "claude" | "codex" | "a
 pub type Press = ObservedElement<Stateful<Div>>;
 pub trait Control { fn control(self, label: impl Into<SharedString>) -> Press; }
 impl Control for Stateful<Div> { fn control(self, label: impl Into<SharedString>) -> Press { self.role(Role::Button).aria_label(tr(label)).test_support() } }
-pub fn round(id: impl Into<ElementId>, name: &str, label: &'static str, cx: &App) -> Press { let th = t(cx); let h = th.hover; row().id(id).control(label).justify_center().size(px(34.)).rounded_full().flex_none().cursor_pointer().soft(h).active(|s| s.opacity(0.7)).child(icon(name, 17., th.text_2)).tooltip(move |_, cx| super::picker::hint(tr(label).to_string(), cx)) }
+pub fn round(id: impl Into<ElementId>, name: &str, label: &'static str, cx: &App) -> Press { let th = t(cx); row().id(id).control(label).justify_center().size(px(34.)).rounded_full().flex_none().cursor_pointer().feel(white().opacity(0.11), white().opacity(0.12)).child(crate::motion::live_icon(name, 17., th.text_2, th.text)).tooltip(move |_, cx| super::picker::hint(tr(label).to_string(), cx)) }
 pub fn pill(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, cx: &App) -> Press { let th = t(cx); let (h, sel) = (th.hover, th.selected); let label = tr(label); row().id(id).control(label.clone()).px(px(12.)).h(px(30.)).rounded_full().flex_none().cursor_pointer().text_size(px(13.)).text_color(if on { th.text } else { th.text_2 }).when(on, |d| d.bg(sel)).when(!on, |d| d.bg(th.raised)).soft(h).child(tr(label)) }
 pub fn empty(title: &str, hint: &str, cx: &App) -> Div { let th = t(cx); col().items_center().justify_center().gap(px(8.)).size_full().child(display(title.to_string(), 26., cx)).child(div().text_color(th.text_2).text_size(px(13.)).child(tr(hint.to_string()))) }
 thread_local! { static PLACES: std::cell::RefCell<std::collections::HashMap<SharedString, Bounds<Pixels>>> = Default::default(); }
@@ -63,9 +63,9 @@ pub fn checkbox(on: bool, cx: &App) -> Div { let th = t(cx); row().size(px(16.))
 pub fn button(id: &'static str, label: impl Into<SharedString>, main: bool, off: bool, cx: &App) -> Press { let l = tr(label); named(id, l.clone(), l, main, off, cx) }
 /// A button that shows a sign and is called something else.
 pub fn named(id: &'static str, name: impl Into<SharedString>, label: SharedString, main: bool, off: bool, cx: &App) -> Press {
-    let th = t(cx); let h = th.hover;
+    let th = t(cx);
     let d = row().id(id).control(name).h(px(34.)).px(px(16.)).flex_none().justify_center().rounded_full().text_size(px(13.)).font_weight(FontWeight::MEDIUM);
-    let d = if off { d.bg(th.raised).text_color(th.text_3) } else if main { d.bg(th.primary).text_color(th.on_primary).cursor_pointer().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.75)) } else { d.text_color(th.text_2).cursor_pointer().soft(h) };
+    let d = if off { d.bg(th.raised).text_color(th.text_3) } else if main { d.bg(th.primary).text_color(th.on_primary).cursor_pointer().feel(black().opacity(0.14), black().opacity(0.16)) } else { let lit = th.text; d.text_color(th.text_2).cursor_pointer().hover(move |s| s.text_color(lit)).feel(white().opacity(0.11), white().opacity(0.12)) };
     d.child(tr(label))
 }
 /// The row of sections on top of a page, with one pill that glides under the chosen one.

@@ -108,7 +108,7 @@ impl Engine {
             }
             "move:export-info" => json!({ "root": repos::common_root(&self.recent_workspaces()) }),
             "move:export" => {
-                let extra = if self.host.whisper().is_some_and(|w| w.status()["installed"] == json!(true)) { vec!["whisper".to_string()] } else { vec![] };
+                let extra: Vec<String> = self.host.whisper().map(|w| w.status("")).map(|v| super::whisper::ENGINES.into_iter().filter(|k| v["engines"][*k]["installed"] == json!(true)).map(String::from).collect()).unwrap_or_default();
                 let seal = self.seal(); let b = settings_move::Build { global_dir: self.global_dir(), password: js::lit(a.get(0)), vault: &seal, local: if arg(a, 1).is_object() { arg(a, 1) } else { json!({}) }, app_version: APP_VERSION.into(), host: super::memory_graph::computer(), extra_tools: extra, repos: if arg(a, 3).is_object() { arg(a, 3) } else { Value::Null } };
                 let (buffer, manifest) = settings_move::build(&b)?;
                 let mut file = if std::env::var_os("DISPATCH_TEST_HOME").is_some() && js::truthy(&arg(a, 2)) { Some(s(&arg(a, 2))) } else { None };

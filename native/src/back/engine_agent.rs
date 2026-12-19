@@ -27,7 +27,8 @@ pub struct Agent {
     pub command: String, pub args: Vec<String>, pub prompt: String, pub tracks_turns: bool, pub account_id: Option<String>, pub account_dir: Option<String>, pub started_at: i64, pub view: screen::Screen, pub local_model: Option<String>, pub engine: String,
     pub provider: String, pub direct: bool, pub open_code: bool, pub resume: bool,
     pub timer: Option<TimerId>, pub scan_timer: Option<TimerId>, pub trust_timer: Option<TimerId>, pub watch: Option<activity::Watch>, pub watch_timer: Option<TimerId>,
-    pub attention: Option<String>, pub blocked: bool, pub held: bool, pub awaiting_answer: bool, pub answered_at: i64, pub answered_sig: String, pub trust_interacted: bool, pub prompt_buffer: String, pub menu: Option<screen::Menu>,
+    /// Claude's own word for what it is doing ("Thundering") and its token count, as last told to the window.
+    pub status_line: Option<(String, String)>, pub attention: Option<String>, pub blocked: bool, pub held: bool, pub awaiting_answer: bool, pub answered_at: i64, pub answered_sig: String, pub trust_interacted: bool, pub prompt_buffer: String, pub menu: Option<screen::Menu>,
     pub question: Option<Value>, pub answering: bool, pub submitting: bool, pub in_flight: Option<Item>, pub ready: bool, pub setup: Option<String>, pub typed_at: i64, pub codex_state_known: bool,
     pub server_check: bool, pub server_up_at: i64, pub server_told: String, pub screen_state: String, pub screen_at: i64, pub saw_box: bool, pub box_gone_at: i64, pub busy_at: i64, pub spin_at: i64, pub starting: bool,
     pub turn: bool, pub turn_known: bool, pub had_turn: bool, pub told_you: bool, pub turn_at: i64, pub turn_end_at: i64, pub last_text: String, pub tools_open: i64, pub stall_nudged: bool, pub owes: Option<(String, i64)>, pub compacting: bool,
@@ -229,7 +230,7 @@ impl Engine {
         let t = now();
         let agent = Agent { serial, terminal, queue: VecDeque::new(), output: String::new(), last_output: t, at_prompt: false, template: template.clone(), session: session.clone(), enlisted_by: enlisted_by.map(String::from), command: command.clone(), args: args.clone(), prompt: prompt.clone(),
             tracks_turns: direct, account_id: account.as_ref().map(|a| s(&a["id"])), account_dir: account_dir.clone(), started_at: t, view: screen::Screen::new(100, 30, self.demo), local_model: local_config.as_ref().map(|c| s(&c["model"])), engine: cli.clone(),
-            provider: provider.clone(), direct, open_code, resume, timer: None, scan_timer: None, trust_timer: None, watch: None, watch_timer: None, attention: None, blocked: false, held: false, awaiting_answer: false, answered_at: 0, answered_sig: String::new(), trust_interacted: false,
+            provider: provider.clone(), direct, open_code, resume, timer: None, scan_timer: None, trust_timer: None, watch: None, watch_timer: None, status_line: None, attention: None, blocked: false, held: false, awaiting_answer: false, answered_at: 0, answered_sig: String::new(), trust_interacted: false,
             prompt_buffer: String::new(), menu: None, question: None, answering: false, submitting: false, in_flight: None, ready: false, setup: None, typed_at: 0, codex_state_known: false, server_check: false, server_up_at: 0, server_told: String::new(), screen_state: String::new(), screen_at: 0,
             saw_box: false, box_gone_at: 0, busy_at: 0, spin_at: 0, starting: false, turn: false, turn_known: false, had_turn: false, told_you: false, turn_at: 0, turn_end_at: 0, last_text: String::new(), tools_open: 0, stall_nudged: false, owes: None, compacting: false, event_at: 0, delivered_at: 0,
             last_from: String::new(), unread: String::new(), saw_output: false, nudged_at: 0, limit_told: false, approve_told_at: 0, signin_told: false, gone_at: 0, tg_approval: None, tg_sig: String::new(), tg_sig_at: 0, seen_keys: VecDeque::new(), progress_at: 0, stall_told_at: 0, held_end: None, nudges: 0,
@@ -340,6 +341,7 @@ impl Engine {
         if !data.is_empty() { self.note_progress(name, &data); }
         let agy = provider == "antigravity" && !demo;
         let (lines, menu) = { let a = self.agent_mut(name).unwrap(); let lines = a.view.lines(); a.menu = screen::parse_menu(&lines); let k = screen::menu_kind(a.menu.as_ref()).map(String::from); (lines, k) };
+        if cli == "claude" { let now = screen::claude_status(&lines); if self.agent(name).is_some_and(|a| a.status_line != now) { self.notify("status-line", json!({ "name": name, "word": now.as_ref().map(|n| &n.0), "tokens": now.as_ref().map(|n| &n.1) })); self.agent_mut(name).unwrap().status_line = now; } }
         if agy {
             let mut st = screen::agy_state(&lines).to_string(); let mut again = false;
             { let a = self.agent_mut(name).unwrap();

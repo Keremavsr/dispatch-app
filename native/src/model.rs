@@ -26,6 +26,8 @@ pub struct Store {
     pub agents: Vec<Agent>, pub selected: String, pub messages: Vec<Message>, pub trails: HashMap<String, Trail>, pub attention: HashMap<String, String>, /// What each agent asks the user, and how full its conversation is.
     /// The provider of every agent seen in this operation, kept after it leaves the team, so its old messages keep its logo.
     pub providers: HashMap<String, String>,
+    /// What Claude's terminal says it is doing, in its own words, and its token count.
+    pub words: HashMap<String, (String, String)>,
     pub questions: HashMap<String, Value>, pub contexts: HashMap<String, Value>,
     pub usage: Value, pub changes: Value, pub outputs: Vec<Value>, pub shells: Value, pub prefs: Value, pub pages: HashMap<String, Result<Value, String>>, pub error: Option<String>, pub toast: Option<(u64, String)>, pub templates: Value, pub tabs: Value, pub side: Value, pub recent: Vec<String>, loading: HashSet<String>, pending: u64, /// The size of each program's screen, when it last said something, whether this tab still needs a folder, and what is being opened.
     pub dims: HashMap<String, (usize, usize)>, heard: HashMap<String, Instant>, pub needs_folder: bool, pub update: Value, pub remote: Value, turn: u64, pub starting: HashSet<String>, pub opening: Option<&'static str>,
@@ -40,7 +42,7 @@ pub fn steps_of(v: &Value) -> Vec<Step> { v.as_array().into_iter().flatten().map
 impl Store {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let home = home(); let tabs: Value = std::fs::read(home.join(".dispatch/tabs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); let project = tabs["active"].as_str().or(tabs["tabs"][0].as_str()).map(String::from).filter(|_| crate::core::live()).map_or_else(|| std::fs::read_to_string(home.join("last-project")), Ok).map(PathBuf::from).ok().filter(|p| p.is_dir()).unwrap_or_else(|| home.join("project"));
-        let mut s = Self { core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, starting: HashSet::new(), opening: None };
+        let mut s = Self { core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), words: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, starting: HashSet::new(), opening: None };
         if let Some((op, messages)) = crate::native::last_operation(&project) { s.take_operation(&op); s.messages = messages; }
         s.boot(home, project, cx); s
     }
@@ -174,6 +176,7 @@ impl Store {
             "update" => self.update = v,
             // Another computer is there now, or this one again: everything on screen belongs to it.
             "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.reopen(cx); } }
+            "status-line" => { let new = v["word"].as_str().map(|w| (w.to_string(), v["tokens"].as_str().unwrap_or("").to_string())); if self.words.get(&name) == new.as_ref() { return } match new { Some(x) => { self.words.insert(name, x); } None => { self.words.remove(&name); } } }
             "starting" => { if v["on"] == json!(true) { self.starting.insert(name); } else { self.starting.remove(&name); } }
             "context" => { self.contexts.insert(name, v["context"].clone()); }
             "enlisted" => if !self.agents.iter().any(|a| a.name == name) { let t = &v["template"]; self.agents.push(Agent::new(&name, t, false)); self.wake(name, cx); },

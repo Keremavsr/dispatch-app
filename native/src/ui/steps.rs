@@ -36,7 +36,7 @@ fn opens(s: &Step) -> bool { ["diff", "command", "text"].iter().any(|k| s.detail
 pub fn took(d: Duration) -> String { let s = d.as_secs_f64().round() as u64; if s < 60 { format!("{s}s") } else { format!("{}m {}s", s / 60, s % 60) } }
 
 /// The small star the CLIs turn while they think. (No U+2733 here: Windows draws that one as a green emoji.)
-fn spark(color: Hsla) -> impl IntoElement { const S: [&str; 10] = ["·", "✢", "✱", "✶", "✻", "✽", "✻", "✶", "✱", "✢"]; row().w(px(14.)).h(px(16.)).flex_none().justify_center().text_size(px(14.)).line_height(px(16.)).text_color(color).with_animation("spark", Animation::new(Duration::from_millis(1300)).repeat().with_steps(10), |e, v| e.child(S[(v * 10. + 0.05) as usize % 10])) }
+fn spark(color: Hsla) -> impl IntoElement { const S: [&str; 10] = ["·", "✢", "✱", "✶", "✻", "✽", "✻", "✶", "✱", "✢"]; row().relative().top(px(-1.5)).w(px(14.)).h(px(16.)).flex_none().justify_center().text_size(px(14.)).line_height(px(16.)).text_color(color).with_animation("spark", Animation::new(Duration::from_millis(1300)).repeat().with_steps(10), |e, v| e.child(S[(v * 10. + 0.05) as usize % 10])) }
 fn turning(id: u64, color: Hsla) -> impl IntoElement { crate::motion::ring(("spin", id), 11., color) }
 
 pub struct Turn<'a> { pub key: u64, pub steps: &'a [Step], pub live: bool, pub since: Instant, pub took: Option<Duration> }
@@ -52,14 +52,22 @@ impl Chat {
     /// The whole turn: its head ("Thinking… 12s · 3 steps"), the newest rows while it runs, and all of them when opened.
     pub(super) fn trail(&self, turn: Turn, who: &str, me: &Entity<Self>, cx: &App) -> AnyElement {
         let th = t(cx); let Turn { key, steps, live, since, took: time } = turn; let head_key = key * 1000 + 999; let open = self.is_open(head_key); let tools = steps.iter().filter(|s| s.kind == "tool").count();
-        let word = if live && self.is_starting(cx) { format!("Starting {}", super::pages::provider_name(who)) } else { match steps.last().map(|s| s.kind.as_str()) { None | Some("thinking") => "Thinking", Some("tool") => "Working", _ => "Writing" }.to_string() }; let m = me.clone(); let any = !steps.is_empty();
+        let word = if live && self.is_starting(cx) { format!("Starting {}", super::pages::provider_name(who)) } else { match steps.last().map(|s| s.kind.as_str()) { None | Some("thinking") => "Thinking", Some("tool") => "Working", _ => "Writing" }.to_string() }; let (word, tokens) = self.own_words(who, cx).filter(|_| live && !self.is_starting(cx)).unwrap_or((word, String::new())); let m = me.clone(); let any = !steps.is_empty();
         let mark = if !live { icon("check", 14., th.text_3).into_any_element() } else if who == "claude" { spark(th.agents[0]).into_any_element() } else { motion::pulse(div().child(provider(who, 14.)), "trail-icon", 0.45, 1400).into_any_element() };
         let title = if live { gpui_kit::component::shimmer::ShimmerText::new(format!("{word}…")).id("working").text_size(px(13.)).into_any_element() } else { div().font_weight(FontWeight::MEDIUM).child(time.filter(|t| t.as_secs() > 0).map_or("Done".to_string(), |t| format!("Worked for {}", took(t)))).into_any_element() };
         let head = row().id(("trail-head", key)).control("Steps").group("trail").gap(px(7.)).h(px(24.)).text_size(px(13.)).text_color(th.text_2).when(any, |d| d.cursor_pointer().hover(|s| s.text_color(th.text)).on_click(move |_, _, cx| m.update(cx, |s, cx| s.flip(head_key, cx)))).child(mark).child(title)
-            .when(live, |d| d.child(mono(took(since.elapsed()), 11.5, cx).text_color(th.text_3))).when(tools > 0, |d| d.child(mono(format!("· {tools} {}", if tools == 1 { "step" } else { "steps" }), 11.5, cx).text_color(th.text_3))).when(any, |d| d.child(self.chevron(head_key, open, -90., 0., th.text_3, cx)));
+            .when(live, |d| d.child(mono(took(since.elapsed()), 11.5, cx).text_color(th.text_3))).when(!tokens.is_empty(), |d| d.child(mono(format!("· {tokens}"), 11.5, cx).text_color(th.text_3))).when(tools > 0, |d| d.child(mono(format!("· {tools} {}", if tools == 1 { "step" } else { "steps" }), 11.5, cx).text_color(th.text_3))).when(any, |d| d.child(self.chevron(head_key, open, -90., 0., th.text_3, cx)));
         let groups = group(steps);
         let rows = |all: bool| { let mut l: Vec<&Vec<usize>> = groups.iter().filter(|g| all || g.len() > 1 || steps[g[0]].kind != "thinking" || g[0] + 1 == steps.len()).collect(); if !all { let cut = l.len().saturating_sub(4); l.drain(..cut); } col().pl(px(21.)).pt(px(4.)).gap(px(5.)).children(l.into_iter().map(|g| self.item(key, steps, g, live, me, cx)).collect::<Vec<_>>()) };
-        let body = if live { let n = groups.len(); let list = rows(open); if open || n <= 4 { list.into_any_element() } else {
+        // The last thing the agent said stays on top until it says something new; what it does since then runs below it.
+        let said = steps.iter().rposition(|s| s.kind == "text" && !s.text.trim().is_empty()).filter(|_| live && !open);
+        let body = if let Some(t) = said {
+            let since: Vec<&Vec<usize>> = groups.iter().filter(|g| g[0] > t && (g.len() > 1 || steps[g[0]].kind != "thinking" || g[0] + 1 == steps.len())).collect(); let n = since.len(); let skip = n.saturating_sub(4);
+            let list = col().gap(px(5.)).children(since.into_iter().skip(skip).map(|g| self.item(key, steps, g, live, me, cx)).collect::<Vec<_>>());
+            let list = if n <= 4 { list.into_any_element() } else { list.relative().with_spring(("shift", key * 1000 + (t * 100 + n) as u64), SpringAnimation::new(SpringConfig::new(340., 34., 1.)).to(0f32).from(27f32), |e, v| e.top(px(v))).into_any_element() };
+            let all = col().pl(px(21.)).pt(px(4.)).gap(px(5.)).child(self.item(key, steps, &[t], live, me, cx)).when(n > 0, |d| d.child(div().overflow_hidden().child(list)));
+            motion::settle(("trail-said", key), self.height(key * 1000 + 998, 0.), all.into_any_element()).into_any_element()
+        } else if live { let n = groups.len(); let list = rows(open); if open || n <= 4 { list.into_any_element() } else {
                 // A fifth row pushes the oldest out: the others glide up into its place instead of jumping.
                 list.relative().with_spring(("shift", key * 1000 + n as u64), SpringAnimation::new(SpringConfig::new(340., 34., 1.)).to(0f32).from(27f32), |e, v| e.top(px(v))).into_any_element() } }
             else if self.showing(head_key) { motion::unfold(("trail-fold", key), open, 0., self.height(head_key, 0.), rows(true).into_any_element()).into_any_element() } else { div().into_any_element() };

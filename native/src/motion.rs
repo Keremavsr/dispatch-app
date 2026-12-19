@@ -35,31 +35,52 @@ pub fn glide_x(el: Div, id: &'static str, x: f32, w: f32, cx: &App) -> impl Into
     el.absolute().with_spring((id, 0usize), SpringAnimation::new(s).to(px(x)), |e, v| e.left(v)).map_element(move |e| e.w(px(w)))
 }
 pub fn glide_y(el: Div, id: &'static str, y: f32, cx: &App) -> impl IntoElement { el.absolute().with_spring((id, 1usize), SpringAnimation::new(spring(cx)).to(px(y)), |e, v| e.top(v)) }
-/// How far a hover has faded in, kept between frames.
-struct Fade { v: f32, last: std::time::Instant }
-/// Follows the pointer over `hit`: 0 is away, 1 is on it. Asks for frames only while it moves, and never touches the layout.
-fn follow(key: &'static str, hit: &Hitbox, window: &mut Window) -> f32 {
+/// How far a hover and a press have faded in, kept between frames.
+struct Fade { v: f32, down: f32, held: bool, last: std::time::Instant }
+/// Follows the pointer over `hit`: 0 is away, 1 is on it; the second number is the same for a held button. Asks for frames only while it moves, and never touches the layout.
+fn follow(key: &'static str, hit: &Hitbox, window: &mut Window) -> (f32, f32) {
     let on = hit.is_hovered(window); let goal = if on { 1f32 } else { 0. };
-    let v = window.with_global_id(ElementId::from(key), |id, window| window.with_element_state(id, |s: Option<Fade>, _| {
-        let now = std::time::Instant::now(); let mut s = s.unwrap_or(Fade { v: goal, last: now }); let dt = now.duration_since(s.last).as_secs_f32().min(1. / 30.); s.last = now;
-        s.v += (goal - s.v) * (1. - (-dt * 22.).exp()); if (goal - s.v).abs() < 0.01 { s.v = goal; } (s.v, s)
-    }));
-    if v != goal { window.request_animation_frame(); }
+    let ((v, down, held), holding) = window.with_global_id(ElementId::from(key), |id, window| { let hold = window.with_element_state(id, |s: Option<std::rc::Rc<std::cell::Cell<bool>>>, _| { let s = s.unwrap_or_default(); (s.clone(), s) }); (window.with_element_state(id, |s: Option<Fade>, _| {
+        let now = std::time::Instant::now(); let mut s = s.unwrap_or(Fade { v: goal, down: 0., held: false, last: now }); let dt = now.duration_since(s.last).as_secs_f32().min(1. / 30.); s.last = now;
+        s.v += (goal - s.v) * (1. - (-dt * 22.).exp()); if (goal - s.v).abs() < 0.01 { s.v = goal; }
+        // A quick press still shows: it lights up at once and goes out slowly.
+        s.held = hold.get() && on; let aim = if s.held { 1f32 } else { 0. }; s.down += (aim - s.down) * (1. - (-dt * if s.held { 60. } else { 9. }).exp()); if (aim - s.down).abs() < 0.01 { s.down = aim; } ((s.v, s.down, s.held), s)
+    }), hold) });
+    if v != goal || down != if held { 1. } else { 0. } { window.request_animation_frame(); }
+    let (h2, h3, at) = (holding.clone(), holding, hit.clone()); let view2 = window.current_view();
+    window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| if phase == DispatchPhase::Capture && e.button == MouseButton::Left && at.is_hovered(window) { h2.set(true); cx.notify(view2); });
+    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| if phase == DispatchPhase::Capture && h3.replace(false) { cx.notify(view2); });
     let (view, hit) = (window.current_view(), hit.clone()); window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| if phase == DispatchPhase::Capture && hit.is_hovered(window) != on { cx.notify(view); });
-    v
+    (v, down)
 }
 /// Lights up softly under the pointer, as a CSS transition would. Set the corners before it and the children after it.
 pub trait Soft: Styled + ParentElement + Sized {
-    fn soft(mut self, color: Hsla) -> Self {
+    fn soft(self, color: Hsla) -> Self { self.feel(color, white().opacity(0.09)) }
+    /// The same with a colour of its own for the moment it is held down.
+    fn feel(mut self, color: Hsla, press: Hsla) -> Self {
         let c = self.style().corner_radii.clone(); if self.style().position.is_none() { self = self.relative(); } let at = |r: Option<AbsoluteLength>| r.unwrap_or(px(0.).into());
         self.child(canvas(|b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal), move |b, hit, window, _| {
-            let v = follow("soft", &hit, window); if v <= 0. { return } let rem = window.rem_size(); let most = b.size.width.min(b.size.height) / 2.; let r = |x: Option<AbsoluteLength>| at(x).to_pixels(rem).min(most);
-            window.paint_quad(fill(b, color.opacity(v)).corner_radii(Corners { top_left: r(c.top_left), top_right: r(c.top_right), bottom_left: r(c.bottom_left), bottom_right: r(c.bottom_right) }));
+            let (v, down) = follow("soft", &hit, window); if v <= 0. && down <= 0. { return } let rem = window.rem_size(); let most = b.size.width.min(b.size.height) / 2.; let r = |x: Option<AbsoluteLength>| at(x).to_pixels(rem).min(most);
+            let round = Corners { top_left: r(c.top_left), top_right: r(c.top_right), bottom_left: r(c.bottom_left), bottom_right: r(c.bottom_right) };
+            if v > 0. { window.paint_quad(fill(b, color.opacity(v)).corner_radii(round)); } if down > 0. { window.paint_quad(fill(b, press.opacity(down)).corner_radii(round)); }
         }).absolute().inset_0())
     }
 }
 impl<E: Styled + ParentElement + Sized> Soft for E {}
 
+/// The icon of a round button: brighter and a little larger under the pointer, smaller while it is held. Feels the whole button.
+#[derive(IntoElement)]
+pub struct LiveIcon { path: SharedString, size: f32, low: Hsla, high: Hsla }
+pub fn live_icon(name: &str, size: f32, low: Hsla, high: Hsla) -> LiveIcon { LiveIcon { path: format!("icons/{name}.svg").into(), size, low, high } }
+impl RenderOnce for LiveIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state("live-icon", cx, |_, _| (false, false)); let (on, down) = *state.read(cx); let (a, b, c) = (state.clone(), state.clone(), state); let Self { path, size, low, high } = self;
+        let put = |s: &Entity<(bool, bool)>, v: (bool, bool), cx: &mut App| if *s.read(cx) != v { s.update(cx, |s, cx| { *s = v; cx.notify(); }) };
+        div().id("live-icon").absolute().inset_0().flex().items_center().justify_center().on_hover(move |h, _, cx| { let held = a.read(cx).1; put(&a, (*h, held && *h), cx) })
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| { let on = b.read(cx).0; put(&b, (on, true), cx) }).on_mouse_up(MouseButton::Left, move |_, _, cx| { let on = c.read(cx).0; put(&c, (on, false), cx) })
+            .child(svg().path(path).size(px(size)).flex_none().with_spring("live", SpringAnimation::new(SpringConfig::new(520., 30., 1.)).to(if down { -0.7f32 } else if on { 1. } else { 0. }), move |e, v| { let k = 1. + 0.16 * v; e.text_color(mix(low, high, v.max(0.))).with_transformation(Transformation::scale(gpui_kit::size(k, k))) }))
+    }
+}
 /// Moves a little under the pointer. `hold` keeps the place and feels the pointer, and it never moves, so nothing around it shifts and the edge never flickers.
 #[derive(IntoElement)]
 pub struct Lift<E: IntoElement + Styled + 'static> { el: E, id: ElementId, hold: Div, by: (f32, f32) }
@@ -80,6 +101,11 @@ pub fn unfold(id: impl Into<ElementId>, open: bool, low: f32, full: std::rc::Rc<
     let seen = full.clone(); let meter = canvas(move |b, w, _| { let h = f32::from(b.size.height); if (h - seen.get()).abs() > 0.5 { seen.set(h); let v = w.current_view(); w.on_next_frame(move |_, cx| cx.notify(v)); } }, |_, _, _, _| {}).absolute().inset_0();
     div().relative().w_full().overflow_hidden().with_spring(id, SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(if open { 1f32 } else { 0f32 }).from(0f32), move |e, v| { let v = v.clamp(0., 1.); e.h(px(low + (full.get() - low).max(0.) * v)).opacity(if low > 0. { 1. } else { v }) }).map_element(move |e| e.child(div().relative().w_full().child(meter).child(body)))
 }
+/// Something whose content comes and goes: its height glides to the new one instead of jumping. `full` learns it while it is drawn.
+pub fn settle(id: impl Into<ElementId>, full: std::rc::Rc<std::cell::Cell<f32>>, body: AnyElement) -> impl IntoElement {
+    let now = full.get(); let seen = full; let meter = canvas(move |b, w, _| { let h = f32::from(b.size.height); if (h - seen.get()).abs() > 0.5 { seen.set(h); let v = w.current_view(); w.on_next_frame(move |_, cx| cx.notify(v)); } }, |_, _, _, _| {}).absolute().inset_0();
+    div().relative().w_full().overflow_hidden().with_spring(id, SpringAnimation::new(SpringConfig::new(340., 37., 1.)).to(now), |e, v| e.h(px(v.max(0.)))).map_element(move |e| e.child(div().relative().w_full().child(meter).child(body)))
+}
 /// Breathes forever: live dots, the recording ring.
 pub fn pulse<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, low: f32, ms: u64) -> AnimationElement<E> {
     el.with_animation(id, Animation::new(Duration::from_millis(ms)).repeat().with_max_fps(30.), move |e, v| e.opacity(low + (1. - low) * (0.5 + 0.5 * (v * std::f32::consts::TAU).cos())))
@@ -94,29 +120,39 @@ pub fn wave(id: &'static str, color: Hsla) -> impl IntoElement {
     }))
 }
 
-/// The colourful pixel light along the bottom of the message box while the microphone listens. Every column follows a tone of
-/// the voice, deep ones in the middle and high ones towards the ends, so it moves with each syllable.
-pub struct Wave { tones: [f32; crate::sound::TONES], shown: f32, phase: f32, last: std::time::Instant }
-impl Default for Wave { fn default() -> Self { Self { tones: [0.; crate::sound::TONES], shown: 0., phase: 0., last: std::time::Instant::now() } } }
+/// The colourful pixel light along the bottom of the message box while the microphone listens: many small waves over the whole
+/// width, as in the first app. How loud the voice is lifts all of them, and its tones lift the places that carry them.
+pub struct Wave { tones: [f32; crate::sound::TONES], level: f32, shown: f32, phase: f32, last: std::time::Instant }
+impl Default for Wave { fn default() -> Self { Self { tones: [0.; crate::sound::TONES], level: 0., shown: 0., phase: 0., last: std::time::Instant::now() } } }
 impl Wave { pub fn visible(&self) -> bool { self.shown > 0.01 } }
 const LIGHT: [[f32; 3]; 7] = [[255., 201., 21.], [255., 176., 122.], [235., 100., 160.], [180., 40., 230.], [154., 160., 255.], [126., 196., 255.], [127., 217., 238.]];
 const DITHER: [f32; 16] = [0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.];
 fn light(x: f32) -> Rgba { let p = x.rem_euclid(1.) * 7.; let i = p as usize % 7; let k = p.fract(); let c = |n: usize| (LIGHT[i][n] + (LIGHT[(i + 1) % 7][n] - LIGHT[i][n]) * k) / 255.; Rgba { r: c(0), g: c(1), b: c(2), a: 1. } }
-/// `hear` gives the tones of the voice now (0 to 1 each), or nothing when the microphone is off.
-pub fn pixel_wave(id: &'static str, state: std::rc::Rc<std::cell::RefCell<Wave>>, radius: f32, hear: impl Fn() -> Option<[f32; crate::sound::TONES]> + 'static) -> impl IntoElement {
+/// How high the light stands at `x` (0 to 1 over the width): a broad hill, two sets of waves running against each other, and the tones.
+fn reach(x: f32, level: f32, phase: f32, tones: &[f32; crate::sound::TONES]) -> f32 {
+    let hill = 0.62 + 0.38 * (-(x - 0.5).powi(2) / 0.12).exp(); let ripple = 0.55 + 0.25 * (x * 19. + phase * 7.).sin() + 0.2 * (x * 47. - phase * 11.).sin();
+    // The tones go to and fro over the width five times, so every syllable is seen everywhere and not only in the middle.
+    let back = (x * 5.).rem_euclid(2.); let at = (if back > 1. { 2. - back } else { back }) * (crate::sound::TONES - 1) as f32; let i = (at as usize).min(crate::sound::TONES - 2); let k = at - i as f32; let tone = tones[i] + (tones[i + 1] - tones[i]) * (k * k * (3. - 2. * k));
+    ((0.2 + level * 1.15) * hill * ripple + level.sqrt() * tone * 0.5 * hill).min(1.05)
+}
+/// `hear` gives how loud the voice is now and its tones (0 to 1 each), or nothing when the microphone is off.
+pub fn pixel_wave(id: &'static str, state: std::rc::Rc<std::cell::RefCell<Wave>>, radius: f32, hear: impl Fn() -> Option<(f32, [f32; crate::sound::TONES])> + 'static) -> impl IntoElement {
     let hear = std::rc::Rc::new(hear);
     div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_secs(4)).repeat(), move |e, _| { let (state, hear) = (state.clone(), hear.clone()); e.child(canvas(|_, _, _| (), move |b, _, window, _| {
-        let mut s = state.borrow_mut(); let steps = (s.last.elapsed().as_secs_f32() * 60.).clamp(0., 6.); s.last = std::time::Instant::now(); let heard = hear(); let target = heard.unwrap_or_default();
-        // Up almost at once, down within a syllable, the same at any frame rate.
-        let part = |per: f32| 1. - (1. - per).powf(steps); let (up, down) = (part(0.6), part(0.17)); for (l, w) in s.tones.iter_mut().zip(target) { *l += (w - *l) * if w > *l { up } else { down }; } s.shown += (if heard.is_some() { 1. } else { 0. } - s.shown) * part(0.14); s.phase += 0.008 * steps;
-        if s.shown <= 0.01 { return } let (w, h) = (f32::from(b.size.width), f32::from(b.size.height)); let (cols, rows) = ((w / 6.).ceil() as usize, (h.min(60.) / 6.).ceil() as usize);
+        let mut s = state.borrow_mut(); let steps = (s.last.elapsed().as_secs_f32() * 60.).clamp(0., 6.); s.last = std::time::Instant::now(); let heard = hear(); let (loud, target) = heard.unwrap_or_default();
+        // Up almost at once, down within a syllable, the same at any frame rate. The waves also run faster while someone speaks.
+        let part = |per: f32| 1. - (1. - per).powf(steps); let (up, down) = (part(0.62), part(0.15)); for (l, w) in s.tones.iter_mut().zip(target) { *l += (w - *l) * if w > *l { up } else { down }; }
+        s.level += (loud - s.level) * if loud > s.level { up } else { down }; s.shown += (if heard.is_some() { 1. } else { 0. } - s.shown) * part(0.14); s.phase += (0.012 + 0.03 * s.level) * steps;
+        if s.shown <= 0.01 { return }
+        // Whole pixels of the screen: a square that starts between two of them is smeared over both and runs into its neighbour.
+        let scale = window.scale_factor(); let (cell, step) = ((5. * scale).round(), (5. * scale).round() + scale.round().max(1.)); let (left, right, foot) = ((f32::from(b.origin.x) * scale).ceil(), (f32::from(b.origin.x + b.size.width) * scale).floor(), (f32::from(b.origin.y + b.size.height) * scale).floor());
+        let (w, h) = (f32::from(b.size.width), f32::from(b.size.height)); let (cols, rows) = (((right - left) / step) as usize + 1, (h.min(60.) * scale / step) as usize); let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
         for cx in 0..cols {
-            let x = cx as f32 / cols as f32; let out = (x - 0.5).abs() * 2. * (crate::sound::TONES - 1) as f32; let i = (out as usize).min(crate::sound::TONES - 2); let k = out - i as f32; let k = k * k * (3. - 2. * k); let tone = s.tones[i] + (s.tones[i + 1] - s.tones[i]) * k;
-            let reach = ((0.1 + 0.04 * (x * 23. + s.phase * 9.).sin()) + tone * 1.05 * (1. - 0.35 * (x - 0.5).abs())).min(1.05) * s.shown; let c = light(x + s.phase * 0.25);
+            let x = cx as f32 / cols as f32; let reach = reach(x, s.level, s.phase, &s.tones) * s.shown; let c = light(x + s.phase * 0.25);
             for cy in 0..rows {
                 let strength = reach - cy as f32 / rows as f32 * 1.05; if strength <= 0. { break } if strength < (DITHER[(cy % 4) * 4 + cx % 4] + 0.5) / 16. * 0.9 { continue }
-                let (px0, py0) = (cx as f32 * 6., h - (cy + 1) as f32 * 6.); if !inside(px0, py0, 5., w, h, radius) { continue }
-                window.paint_quad(fill(Bounds::new(point(b.origin.x + px(px0), b.origin.y + px(py0)), size(px(5.), px(5.))), Rgba { a: (0.4 + strength).min(0.95), ..c }));
+                let (x0, y0, size0) = ((left + cx as f32 * step) / scale, (foot - (cy + 1) as f32 * step) / scale, cell / scale); if !inside(x0 - ox, y0 - oy, size0, w, h, radius) { continue }
+                window.paint_quad(fill(Bounds::new(point(px(x0), px(y0)), size(px(size0), px(size0))), Rgba { a: (0.4 + strength).min(0.95), ..c }));
             }
         }
     }).size_full()) })
@@ -148,6 +184,10 @@ fn on_edge(s: f32, w: f32, h: f32, r: f32) -> (f32, f32) {
 mod tests {
     use super::*;
     #[::core::prelude::v1::test] fn the_snake_stays_on_the_edge() { for i in 0..900 { let (x, y) = on_edge(i as f32 * 3.7 - 500., 800., 110., 22.); assert!((0.0..=800.).contains(&x) && (0.0..=110.).contains(&y), "{x} {y}"); } let (a, b) = (on_edge(0., 800., 110., 22.), on_edge(-0.01, 800., 110., 22.)); assert!((a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1); }
+    #[::core::prelude::v1::test] fn the_light_has_many_waves_and_follows_the_voice() {
+        let none = [0.; crate::sound::TONES]; let line = |level: f32, tones: &[f32; crate::sound::TONES]| (0..200).map(|i| reach(i as f32 / 200., level, 1.3, tones)).collect::<Vec<_>>(); let tops = |l: &[f32]| l.windows(3).filter(|w| w[1] > w[0] && w[1] >= w[2]).count(); let mean = |l: &[f32]| l.iter().sum::<f32>() / l.len() as f32;
+        let (quiet, loud) = (line(0., &none), line(0.8, &[0.6; crate::sound::TONES])); assert!(tops(&loud) >= 6, "{}", tops(&loud)); assert!(mean(&loud) > mean(&quiet) * 4., "{} {}", mean(&quiet), mean(&loud)); assert!(loud.iter().all(|v| *v <= 1.05));
+    }
     #[::core::prelude::v1::test] fn the_light_stays_in_the_corners() { assert!(!inside(0., 100., 5., 800., 106., 22.)); assert!(inside(400., 100., 5., 800., 106., 22.)); assert!(inside(24., 99., 5., 800., 106., 22.)); assert!(!inside(797., 50., 5., 800., 106., 22.)); }
     #[::core::prelude::v1::test] fn the_curve_starts_and_ends_where_it_should() { let f = bezier([0.19, 1., 0.22, 1.]); assert_eq!(f(0.), 0.); assert_eq!(f(1.), 1.); assert!(f(0.3) > 0.8, "expo-out is mostly there early: {}", f(0.3)); let l = bezier([0., 0., 1., 1.]); assert!((l(0.5) - 0.5).abs() < 0.001); }
 }

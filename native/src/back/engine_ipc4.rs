@@ -93,7 +93,7 @@ impl Engine {
             "tools:unreal-enable" => tools::unreal_enable()?.into(),
             "tools:unreal-disable" => tools::unreal_disable()?.into(),
             "tools:unreal-open" => tools::unreal_open()?.into(),
-            "tools:can-uninstall" => ["comfyui", "voicestudio", "rustxng", "ddgs", "whisper", "blender"].iter().map(|id| (id.to_string(), Value::Bool(tools::can_uninstall(id)))).collect::<serde_json::Map<_, _>>().into(),
+            "tools:can-uninstall" => ["comfyui", "voicestudio", "rustxng", "ddgs", "whisper", "whisper-fp", "qwen-asr", "blender"].iter().map(|id| (id.to_string(), Value::Bool(tools::can_uninstall(id)))).collect::<serde_json::Map<_, _>>().into(),
             "tools:voice-choose" => match self.host.choose_file("VoiceStudio.exe", &[("VoiceStudio", &["exe"])], None) { Some(f) => { tools::set_voice_exe(&f)?; f.into() } None => Value::Null },
             "tools:blender-choose" => match self.host.choose_file("blender.exe", &[("Blender", &["exe"])], None) { Some(f) => { tools::set_blender_exe(&f)?; f.into() } None => Value::Null },
             "tools:unreal-choose" => match self.host.choose_file("Unreal project", &[("Unreal project", &["uproject"])], None) { Some(f) => { tools::set_unreal_project(&f)?; f.into() } None => Value::Null },
@@ -150,18 +150,19 @@ impl Engine {
                     r["ms"] = (t.elapsed().as_millis() as i64).into(); Ok(r)
                 })
             }
-            "voice:warm" => { let Some(w) = self.host.whisper() else { reply(Err(anyhow!("Voice typing is not available here."))); return None }; let lang = self.voice_lang(); go(reply, move || { w.ensure(&lang)?; Ok(true.into()) }) }
+            "voice:warm" => { let Some(w) = self.host.whisper() else { reply(Err(anyhow!("Voice typing is not available here."))); return None }; let lang = self.voice_lang(); let e = self.voice_engine(); go(reply, move || { w.ensure(super::whisper::Engine::pick(&e), &lang)?; Ok(true.into()) }) }
             "voice:transcribe" => {
                 let Some(w) = self.host.whisper() else { reply(Err(anyhow!("Voice typing is not available here."))); return None }; let lang = self.voice_lang();
                 let wav: Vec<u8> = match arg(&a, 0) { Value::Array(l) => l.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect(), Value::String(b) => { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).unwrap_or_default() } Value::Object(o) if o.get("__bin").is_some_and(Value::is_string) => { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(o["__bin"].as_str().unwrap_or("")).unwrap_or_default() } Value::Object(o) => o.get("data").and_then(Value::as_array).map(|l| l.iter().map(|x| x.as_u64().unwrap_or(0) as u8).collect()).unwrap_or_default(), _ => vec![] };
-                go(reply, move || Ok(w.transcribe(&wav, &lang)?.into()))
+                let e = self.voice_engine(); go(reply, move || Ok(w.transcribe(&wav, super::whisper::Engine::pick(&e), &lang)?.into()))
             }
             _ => return Some(reply),
         }
         None
     }
     fn voice_lang(&self) -> String { self.ui().get("voiceLang").and_then(Value::as_str).unwrap_or("tr").to_string() }
-    fn whisper_status(&self) -> Value { self.host.whisper().map(|w| w.status()).unwrap_or(json!({})) }
+    fn whisper_status(&self) -> Value { self.host.whisper().map(|w| w.status(&self.voice_engine())).unwrap_or(json!({})) }
+    fn voice_engine(&self) -> String { self.ui().get("voiceEngine").and_then(Value::as_str).unwrap_or("whisper").to_string() }
     /// dispatch tool list|start|stop|restart|log: the boss runs the user's custom tools when one hangs or errors.
     pub fn handle_tool(&mut self, msg: &Value) {
         let req: Value = serde_json::from_str(&s(&msg["text"])).unwrap_or(json!({})); let id = s(&msg["id"]); let from = s(&msg["from"]);

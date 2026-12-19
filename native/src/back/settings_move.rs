@@ -21,7 +21,7 @@ const GLOBAL_DIRS: [&str; 4] = ["agents", "teams", "workflows", "skills"];
 const SEALED: [(&str, &[&str]); 4] = [("servers.json", &["secret", "passSecret"]), ("vpns.json", &["secret"]), ("connectors.json", &["secret"]), ("local-ai.json", &["key"])];
 const PROJECT_FILES: [&str; 6] = ["memory/project.jsonl", "memory-project.json", "boss-providers.json", "boss-visible-templates.json", "schedules.json", "intellisense.json"];
 const PROJECT_DIRS: [&str; 4] = ["agents", "teams", "workflows", "skills"];
-pub const TOOL_NAMES: [(&str, &str); 6] = [("comfyui", "ComfyUI"), ("blender", "Blender"), ("voicestudio", "VoiceStudio"), ("whisper", "Whisper"), ("rustxng", "RustXNG"), ("ddgs", "DDGS")];
+pub const TOOL_NAMES: [(&str, &str); 8] = [("comfyui", "ComfyUI"), ("blender", "Blender"), ("voicestudio", "VoiceStudio"), ("whisper", "Whisper"), ("whisper-fp", "WhisperTurbo-FP"), ("qwen-asr", "Qwen3-ASR"), ("rustxng", "RustXNG"), ("ddgs", "DDGS")];
 const PENDING_META: &str = ".dispatch-import.json";
 fn s(v: &Value) -> String { js::text(v) }
 fn read_json(f: &Path) -> Option<Value> { js::read_json(f) }

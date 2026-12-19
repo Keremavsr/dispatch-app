@@ -98,7 +98,9 @@ fn listen<T: 'static>(core: Core, go: Rc<Cell<Go>>, cx: &mut Context<T>, tell: i
             let now = { let Ok(mut e) = ear.lock() else { return }; if end { e.close() } else { e.check(Instant::now()) } }; if end { mic = None; }
             let (sound, done) = match now { Heard::Nothing => (None, end), Heard::Growing(s) => (Some(s), false), Heard::Finished(s) => (Some(s), true) };
             if let Some(sound) = sound { let c = core.clone();
-                let r = cx.background_executor().spawn(async move { use base64::Engine as _; c.invoke("voice:transcribe", json!([{ "__bin": base64::engine::general_purpose::STANDARD.encode(mic::wav(&sound)), "t": "ab" }])) }).await; if go.get() == Go::Cancel { return }
+                let mut job = cx.background_executor().spawn(async move { use base64::Engine as _; c.invoke("voice:transcribe", json!([{ "__bin": base64::engine::general_purpose::STANDARD.encode(mic::wav(&sound)), "t": "ab" }])) });
+                // Finish and Cancel are heard while the engine still works; a sentence that is still open is then taken whole.
+                let r = loop { match futures::future::select(job, cx.background_executor().timer(Duration::from_millis(50))).await { futures::future::Either::Left((r, _)) => break Some(r), futures::future::Either::Right((_, j)) => { job = j; match go.get() { Go::Cancel => return, Go::Finish if !end && !done => break None, _ => {} } } } }; let Some(r) = r else { continue }; if go.get() == Go::Cancel { return }
                 match r { Ok(v) => { let words = v.as_str().unwrap_or("").to_string(); let open = if done { said = mic::put(&said, said.len(), &words).0; String::new() } else { words }; let all = mic::put(&said, said.len(), &open).0; let s2 = said.clone(); if this.update(cx, |s, cx| tell(s, Said::Words(s2, all), cx)).is_err() { return } }
                     Err(e) => { let _ = this.update(cx, |s, cx| tell(s, Said::Bad(format!("engine: {e}")), cx)); return } }
             }

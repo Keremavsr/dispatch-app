@@ -8,7 +8,7 @@ use std::{collections::{HashMap, HashSet}, rc::Rc};
 /// What the interface itself remembers and takes along; the rest lives in ~/.dispatch.
 const OWN: [&str; 5] = ["dispatch.lang", "dispatch-theme", "dispatch-theme-courier", "dispatch.sidePanes", "skills-view"];
 /// Tools Dispatch can put in place only on Windows and macOS today.
-const DESKTOP_ONLY: [&str; 7] = ["bellyflop", "comfyui", "blender", "voicestudio", "whisper", "rustxng", "ddgs"];
+const DESKTOP_ONLY: [&str; 9] = ["bellyflop", "comfyui", "blender", "voicestudio", "whisper", "whisper-fp", "qwen-asr", "rustxng", "ddgs"];
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 fn yes(v: &Value, k: &str) -> bool { v[k] == json!(true) || v[k].as_f64().is_some_and(|n| n > 0.) }
 fn list(v: &Value, k: &str) -> Vec<Value> { v[k].as_array().cloned().unwrap_or_default() }

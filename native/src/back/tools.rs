@@ -215,6 +215,8 @@ pub fn tool_install(id: &str) -> Result<Option<String>> {
         "voicestudio" => "$ErrorActionPreference='Stop'; Write-Host 'Running the official VoiceStudio installer (voicestudio.sh). Finish the setup wizard when it opens.'; irm https://voicestudio.sh/install.ps1 | iex".into(),
         "blender" => blender_install_script()?,
         "whisper" => super::whisper::install_script(&vulkan_dir()),
+        "whisper-fp" => super::whisper::fp_script(&vulkan_dir()),
+        "qwen-asr" => super::whisper::qwen_script(),
         _ => return Ok(None),
     }))
 }
@@ -223,14 +225,15 @@ pub fn tool_uninstall(id: &str, whisper_stop: &dyn Fn()) -> Result<Option<String
     Ok(Some(match id {
         "rustxng" => remove_path(&p(&bin_dirs()[0].join("rustxng.exe")), "RustXNG"),
         "ddgs" => remove_path(&p(&tools_home().join("ddgs")), "DDGS"),
-        "whisper" => { whisper_stop(); format!("Start-Sleep -Seconds 1; {}", remove_path(&super::whisper::home(), "Voice typing")) }
+        "whisper" | "whisper-fp" => { whisper_stop(); format!("Start-Sleep -Seconds 1; {}", remove_path(&super::whisper::leftovers(id), if id == "whisper" { "Whisper" } else { "WhisperTurbo-FP" })) }
+        "qwen-asr" => { whisper_stop(); format!("Start-Sleep -Seconds 1; {}", remove_path(&super::whisper::qwen_home(), "Qwen3-ASR")) }
         "blender" => blender_uninstall_script()?,
         "comfyui" => { if !comfy_managed() { bail!("This ComfyUI was not installed by Dispatch, so Dispatch leaves its files alone.") } let root = js::text(&comfy_config()["layout"]["root"]); comfy_stop(); format!("Start-Sleep -Seconds 3; {}", remove_path(&root, "ComfyUI")) }
         "voicestudio" => { let Some(u) = voice_uninstaller() else { bail!("VoiceStudio uninstaller not found. Remove it from Windows Settings, Apps.") }; format!("$ErrorActionPreference='Stop'; Write-Host 'Running the VoiceStudio uninstaller. Finish it in its window.'; Start-Process -FilePath '{}' -Wait; Write-Host 'Done.'", q(&u)) }
         _ => return Ok(None),
     }))
 }
-pub fn can_uninstall(id: &str) -> bool { match id { "comfyui" => comfy_managed(), "voicestudio" => voice_uninstaller().is_some(), _ => ["rustxng", "ddgs", "whisper", "blender"].contains(&id) } }
+pub fn can_uninstall(id: &str) -> bool { match id { "comfyui" => comfy_managed(), "voicestudio" => voice_uninstaller().is_some(), _ => ["rustxng", "ddgs", "whisper", "whisper-fp", "qwen-asr", "blender"].contains(&id) } }
 /// The file that matters for each tool: what the user would start or replace by hand.
 pub fn tool_file(id: &str, whisper: &Value) -> Option<String> {
     match id {
@@ -238,7 +241,7 @@ pub fn tool_file(id: &str, whisper: &Value) -> Option<String> {
         "voicestudio" => voice_app().and_then(|(e, c)| e.or(c)),
         "blender" => Some(blender_exe()).filter(|x| !x.is_empty()),
         "unreal" => Some(js::text(&unreal_config()["project"])).filter(|x| !x.is_empty()),
-        "whisper" => [js::text(&whisper["model"]), js::text(&whisper["exe"])].into_iter().find(|x| !x.is_empty()),
+        "whisper" | "whisper-fp" | "qwen-asr" => [js::text(&whisper["engines"][id]["model"]), js::text(&whisper["engines"][id]["exe"])].into_iter().find(|x| !x.is_empty()),
         "rustxng" => Some(bin_dirs()[0].join("rustxng.exe")).filter(|f| f.exists()).map(|f| p(&f)),
         "ddgs" => Some(bin_dirs()[1].join("ddgs.exe")).filter(|f| f.exists()).map(|f| p(&f)),
         _ => None,

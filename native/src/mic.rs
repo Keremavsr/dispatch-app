@@ -1,7 +1,7 @@
 //! Listening: the microphone at 16 kHz, a simple ear for speech and silence, and the sound of the open sentence.
 //! The words themselves come from the core (Whisper); see `Chat::listen`.
 use cpal::{SampleFormat, traits::{DeviceTrait, HostTrait, StreamTrait}};
-use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU32, Ordering}, mpsc}, time::{Duration, Instant}};
 
 pub const RATE: usize = 16_000;
 const SILENCE: Duration = Duration::from_millis(650);
@@ -65,8 +65,19 @@ impl Down {
     }
 }
 
+/// Notices a microphone that no longer gives sound: `look` says why it should be opened again.
+struct Watch { heard: usize, moved: Instant, asked: bool }
+impl Watch {
+    fn new(now: Instant) -> Self { Self { heard: 0, moved: now, asked: false } }
+    fn look(&mut self, heard: usize, zero: usize, broke: bool, now: Instant) -> Option<&'static str> {
+        if heard != self.heard { self.heard = heard; self.moved = now; } if zero == 0 { self.asked = false; }
+        if broke { return Some("stopped") } if now.duration_since(self.moved) > Duration::from_millis(1500) { return Some("went quiet") }
+        // Nothing but zeros: worth one new try. A muted headset gives zeros too, so not again until there was sound.
+        if zero > RATE * 2 && !self.asked { self.asked = true; return Some("gave only silence") } None
+    }
+}
 /// Open while it lives; dropping it closes the microphone.
-pub struct Mic { pub ear: Arc<Mutex<Ear>>, _stream: Option<cpal::Stream>, _play: Option<Arc<()>>, level: Arc<std::sync::atomic::AtomicU32> }
+pub struct Mic { pub ear: Arc<Mutex<Ear>>, _open: Option<mpsc::Sender<()>>, _play: Option<Arc<()>>, level: Arc<std::sync::atomic::AtomicU32> }
 /// How loud a piece is, 0 to 1, on the scale a person hears.
 fn loudness(d: &[f32]) -> f32 { if d.is_empty() { return 0. } let rms = (d.iter().map(|v| v * v).sum::<f32>() / d.len() as f32).sqrt(); ((20. * rms.max(1e-6).log10() + 60.) / 50.).clamp(0., 1.) }
 fn name_of(d: &cpal::Device) -> Option<String> { d.description().ok().map(|d| d.name().to_string()) }
@@ -79,23 +90,39 @@ impl Mic {
         let ear = Arc::new(Mutex::new(Ear::default()));
         // Tests speak from a file, so they never open the real microphone.
         if let Some(f) = std::env::var_os("DISPATCH_NATIVE_MIC_FILE") { return Self::play(std::fs::read(f)?, ear) }
+        let level = Arc::new(AtomicU32::new(0)); let (closed, over) = mpsc::channel::<()>(); let (ready, is_ready) = mpsc::channel(); let (e, l, wanted) = (ear.clone(), level.clone(), wanted.to_string());
+        std::thread::spawn(move || Self::keep(&wanted, &e, &l, ready, over));
+        is_ready.recv_timeout(Duration::from_secs(8)).map_err(|_| anyhow::anyhow!("it did not answer. Is another program using it?"))??; Ok(Self { ear, _open: Some(closed), _play: None, level })
+    }
+    /// Holds the microphone open until `over` hangs up. Windows may end a stream (the headset reconnects, another program takes it, the
+    /// default changes) or leave it open and silent: then it is opened again, so nobody has to switch the microphone off and on.
+    fn keep(wanted: &str, ear: &Arc<Mutex<Ear>>, level: &Arc<AtomicU32>, ready: mpsc::Sender<anyhow::Result<()>>, over: mpsc::Receiver<()>) {
+        let bad = Arc::new(AtomicBool::new(false)); let mut stream = match Self::connect(wanted, ear, level, &bad) { Ok(s) => { if ready.send(Ok(())).is_err() { return } Some(s) } Err(e) => { let _ = ready.send(Err(e)); return } };
+        let mut watch = Watch::new(Instant::now()); let mut told = 0;
+        while let Err(mpsc::RecvTimeoutError::Timeout) = over.recv_timeout(Duration::from_millis(200)) {
+            let (heard, zero) = ear.lock().map(|e| (e.heard, e.zero)).unwrap_or_default(); let Some(why) = watch.look(heard, zero, bad.swap(false, Ordering::Relaxed), Instant::now()) else { continue };
+            drop(stream.take()); let r = Self::connect(wanted, ear, level, &bad); if told < 5 { told += 1; log(&format!("the microphone {why}, opened again{}", r.as_ref().err().map(|e| format!(": {e}")).unwrap_or_default())); }
+            stream = r.ok(); bad.store(false, Ordering::Relaxed); watch.moved = Instant::now();
+        }
+    }
+    fn connect(wanted: &str, ear: &Arc<Mutex<Ear>>, level: &Arc<AtomicU32>, bad: &Arc<AtomicBool>) -> anyhow::Result<cpal::Stream> {
         let device = { let h = cpal::default_host(); let own = if wanted.is_empty() { None } else { h.input_devices().ok().and_then(|mut l| l.find(|d| name_of(d).as_deref() == Some(wanted))) }; own.or_else(|| h.default_input_device()) }.ok_or_else(|| anyhow::anyhow!("no microphone was found"))?;
         let found = device.default_input_config()?; let format = found.sample_format(); let config: cpal::StreamConfig = found.into(); let mut down = Down::new(config.sample_rate, config.channels); let e = ear.clone();
-        let level = Arc::new(std::sync::atomic::AtomicU32::new(0)); let l2 = level.clone();
-        let mut take = move |d: &[f32]| { let s = down.run(d); l2.store(loudness(&s).to_bits(), std::sync::atomic::Ordering::Relaxed); if let Ok(mut e) = e.lock() { e.push(&s, Instant::now()); } }; let bad = |e: cpal::Error| if !matches!(e.kind(), cpal::ErrorKind::Xrun) { log(&format!("the microphone stopped: {e}")); };
+        let l2 = level.clone(); let broke = bad.clone();
+        let mut take = move |d: &[f32]| { let s = down.run(d); l2.store(loudness(&s).to_bits(), std::sync::atomic::Ordering::Relaxed); if let Ok(mut e) = e.lock() { e.push(&s, Instant::now()); } }; let bad = move |e: cpal::Error| if !matches!(e.kind(), cpal::ErrorKind::Xrun) { log(&format!("the microphone stopped: {e}")); broke.store(true, Ordering::Relaxed); };
         let stream = match format {
             SampleFormat::F32 => device.build_input_stream(config, move |d: &[f32], _: &_| take(d), bad, None)?,
             SampleFormat::I16 => device.build_input_stream(config, move |d: &[i16], _: &_| take(&d.iter().map(|v| *v as f32 / 32768.).collect::<Vec<_>>()), bad, None)?,
             SampleFormat::I32 => device.build_input_stream(config, move |d: &[i32], _: &_| take(&d.iter().map(|v| *v as f32 / 2147483648.).collect::<Vec<_>>()), bad, None)?,
             f => anyhow::bail!("this microphone's sound format ({f}) is not supported"),
         };
-        stream.play()?; Ok(Self { ear, _stream: Some(stream), _play: None, level })
+        stream.play()?; Ok(stream)
     }
     fn play(file: Vec<u8>, ear: Arc<Mutex<Ear>>) -> anyhow::Result<Self> {
         let at = file.windows(4).position(|w| w == b"data").ok_or_else(|| anyhow::anyhow!("not a WAV file"))? + 8; let sound: Vec<f32> = file[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.).collect();
         let level = Arc::new(std::sync::atomic::AtomicU32::new(0)); let l2 = level.clone(); let (e, on) = (ear.clone(), Arc::new(())); let alive = Arc::downgrade(&on);
         std::thread::spawn(move || { let mut i = 0; while alive.upgrade().is_some() { let end = (i + 320).min(sound.len()); let piece = if i < end { sound[i..end].to_vec() } else { vec![0.; 320] }; i = end; l2.store(loudness(&piece).to_bits(), std::sync::atomic::Ordering::Relaxed); if let Ok(mut e) = e.lock() { e.push(&piece, Instant::now()); } std::thread::sleep(Duration::from_millis(20)); } });
-        Ok(Self { ear, _stream: None, _play: Some(on), level })
+        Ok(Self { ear, _open: None, _play: Some(on), level })
     }
 }
 
@@ -129,6 +156,10 @@ mod tests {
     #[test] fn a_very_quiet_microphone_is_understood_too() { for (voice, room) in [(0.0012f32, 0.0001f32), (0.2, 0.01)] { let mut e = Ear::default(); let t = Instant::now(); let wave = |a: f32| (0..160).map(|i| 0.01 + a * 1.4 * (i as f32 * std::f32::consts::TAU / 32.).sin()).collect::<Vec<_>>(); for _ in 0..300 { e.push(&wave(room), t); } assert_eq!(e.check(t), Heard::Nothing, "a room is not speech"); for _ in 0..60 { e.push(&wave(voice), t); } assert!(matches!(e.check(t), Heard::Growing(_))); assert!(e.tones().iter().any(|v| *v > 0.5)); for _ in 0..90 { e.push(&wave(room), t + Duration::from_secs(1)); } assert!(matches!(e.check(t + Duration::from_secs(1)), Heard::Finished(_))); } }
     #[test] fn the_channel_with_the_voice_is_taken() { let mut d = Down::new(16_000, 2); let x: Vec<f32> = (0..32_000).map(|i| if i % 2 == 0 { 0. } else { 0.4 }).collect(); assert!(*d.run(&[x.clone(), x].concat()).last().unwrap() > 0.39); }
     #[test] fn any_microphone_becomes_16_khz_mono() { let mut d = Down::new(48_000, 2); let out = d.run(&vec![0.5; 96_000]); assert!((out.len() as i32 - 16_000).abs() <= 1, "{}", out.len()); assert!(out.iter().all(|v| (v - 0.5).abs() < 1e-5)); let mut d = Down::new(44_100, 1); assert!((d.run(&vec![0.1; 44_100]).len() as i32 - 16_000).abs() <= 2); }
+    #[test] fn a_microphone_that_stops_is_opened_again() {
+        let t = Instant::now(); let mut w = Watch::new(t); let at = |ms| t + Duration::from_millis(ms); assert_eq!(w.look(100, 0, false, at(200)), None); assert_eq!(w.look(100, 0, false, at(1000)), None); assert_eq!(w.look(100, 0, false, at(1800)), Some("went quiet"));
+        let mut w = Watch::new(t); assert_eq!(w.look(1, 0, true, t), Some("stopped")); assert_eq!(w.look(2, RATE * 3, false, t), Some("gave only silence")); assert_eq!(w.look(3, RATE * 9, false, t), None, "a muted headset is left alone"); w.look(4, 0, false, t); assert!(w.look(5, RATE * 3, false, t).is_some());
+    }
     #[test] fn words_go_where_the_cursor_was() { assert_eq!(put("", 0, " merhaba "), ("merhaba".into(), 7)); assert_eq!(put("şu dosya", 3, "eski"), ("şu eski dosya".into(), 8)); assert_eq!(put("bak", 3, "şuna").0, "bak şuna"); assert_eq!(put("bak", 3, " "), ("bak".into(), 3)); }
     #[test] fn the_wav_has_a_right_header() { let w = wav(&[0., 1., -1.]); assert_eq!(w.len(), 50); assert_eq!(&w[..4], b"RIFF"); assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 6); }
 }
