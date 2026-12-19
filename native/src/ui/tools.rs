@@ -163,6 +163,8 @@ impl Tools {
     }
     /// Something of ours lies over the page now, or no longer does.
     pub fn cover(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The field for a folder's name is drawn here and not by the window, but it lies over the page just the same.
+        let on = on || self.renaming.is_some();
         if on == self.covered { return } self.covered = on; self.turn += 1; if !self.shown { return } let Some(v) = self.views.get(&self.current).cloned() else { return };
         if on { self.snap(&v, cx); } else { v.update(cx, |v, _| v.show()); self.shape = None; cx.on_next_frame(window, |s, w, cx| { cx.notify(); cx.on_next_frame(w, |s, _, cx| if !s.covered { s.still = None; cx.notify(); }); let _ = s; }); } cx.notify();
     }
