@@ -275,7 +275,7 @@ func (r taskReport) label() string {
 // (--re <task id>) goes to that card; any other belongs to the card the worker held when it was sent, from the card's
 // start until the worker's next card. The log is written the moment a message is sent, so a report is here before
 // the lead's turn ends and the message reaches it.
-func collectReports(logFile string, all, chosen []taskCard, caller string) (map[string][]taskReport, error) {
+func collectReports(logFile string, all, chosen []taskCard, caller string, warnings io.Writer) (map[string][]taskReport, error) {
 	reports := map[string][]taskReport{}
 	if len(chosen) == 0 {
 		return reports, nil
@@ -324,9 +324,11 @@ func collectReports(logFile string, all, chosen []taskCard, caller string) (map[
 	defer f.Close()
 	r := bufio.NewReaderSize(f, 1<<16)
 	seen := map[string]bool{}
+	lineNo, bad, firstBad := 0, 0, 0
 	for {
 		line, err := r.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 && bytes.Contains(line, []byte(`"from"`)) {
+		lineNo++
+		if len(bytes.TrimSpace(line)) > 0 {
 			var m struct {
 				ID      string    `json:"id"`
 				From    string    `json:"from"`
@@ -336,7 +338,12 @@ func collectReports(logFile string, all, chosen []taskCard, caller string) (map[
 				ReplyTo string    `json:"reply_to"`
 				Time    time.Time `json:"time"`
 			}
-			if json.Unmarshal(line, &m) == nil && (m.Kind == "send" || m.Kind == "reply" || m.Kind == "progress") && m.From != m.To &&
+			if json.Unmarshal(line, &m) != nil || m.From == "" || m.To == "" || m.Kind == "" || ((m.Kind == "send" || m.Kind == "reply" || m.Kind == "progress") && (m.Text == "" || m.Time.IsZero())) {
+				bad++
+				if firstBad == 0 {
+					firstBad = lineNo
+				}
+			} else if (m.Kind == "send" || m.Kind == "reply" || m.Kind == "progress") && m.From != m.To &&
 				party(m.To) == caller && (m.ID == "" || !seen[m.ID]) {
 				var home *taskCard
 				if c, ok := byID[m.ReplyTo]; ok {
@@ -366,6 +373,9 @@ func collectReports(logFile string, all, chosen []taskCard, caller string) (map[
 		if err != nil {
 			return nil, err
 		}
+	}
+	if bad > 0 {
+		fmt.Fprintf(warnings, "Warning: %d incomplete or incompatible log records, first at line %d. Original log retained.\n", bad, firstBad)
 	}
 	return reports, nil
 }
@@ -402,7 +412,7 @@ func printResults(boardFile, logFile string, opt taskOptions, now time.Time, out
 	if !opt.All && opt.ID == "" && opt.Agent == "" && len(chosen) > 10 {
 		chosen = chosen[len(chosen)-10:]
 	}
-	reports, err := collectReports(logFile, cards, chosen, caller)
+	reports, err := collectReports(logFile, cards, chosen, caller, out)
 	if err != nil {
 		return err
 	}
@@ -420,6 +430,10 @@ func printResults(boardFile, logFile string, opt taskOptions, now time.Time, out
 		if opt.Brief {
 			r := list[len(list)-1]
 			preview, clipped := reportPreview(r.Text)
+			if summary := handoff(r.Text); summary != "" {
+				preview = summary
+				clipped = true
+			}
 			fmt.Fprintf(out, "--- latest %s (%d total), id %s\n%s\n", r.label(), len(list), r.ID, preview)
 			if clipped || len(list) > 1 {
 				fmt.Fprintf(out, "Full reports: dispatch tasks --results --id %s\n", c.ID)
