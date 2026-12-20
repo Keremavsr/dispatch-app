@@ -152,11 +152,39 @@ func printTasks(file string, opt taskOptions, now time.Time, out io.Writer) erro
 	return nil
 }
 
+// Resolve the card now, before a later assignment changes the time window.
+func progressTask(file, from, to, id string) (string, error) {
+	cards, err := readCards(file)
+	if err != nil {
+		return "", err
+	}
+	var found string
+	for _, c := range cards {
+		if c.Agent == from && c.Lead == to && isOpen(c) && c.ID != "" && (id == "" || id == c.ID) {
+			if found != "" {
+				return "", fmt.Errorf("multiple open tasks: specify --re <task id>")
+			}
+			found = c.ID
+		}
+	}
+	if found == "" {
+		return "", fmt.Errorf("no matching open task for this worker and lead")
+	}
+	return found, nil
+}
+
 type taskReport struct {
 	ID   string
 	Kind string
 	Time time.Time
 	Text string
+}
+
+func (r taskReport) label() string {
+	if r.Kind == "progress" {
+		return "progress update"
+	}
+	return "report"
 }
 
 // collectReports reads the message log for what each worker sent back on the chosen cards. A report counts only when its
@@ -225,14 +253,14 @@ func collectReports(logFile string, all, chosen []taskCard, caller string) (map[
 				ReplyTo string    `json:"reply_to"`
 				Time    time.Time `json:"time"`
 			}
-			if json.Unmarshal(line, &m) == nil && (m.Kind == "send" || m.Kind == "reply") && m.From != m.To &&
+			if json.Unmarshal(line, &m) == nil && (m.Kind == "send" || m.Kind == "reply" || m.Kind == "progress") && m.From != m.To &&
 				party(m.To) == caller && (m.ID == "" || !seen[m.ID]) {
 				var home *taskCard
 				if c, ok := byID[m.ReplyTo]; ok {
 					if chosenID[c.ID] && c.Agent == m.From && party(c.Lead) == caller {
 						home = &c
 					}
-				} else {
+				} else if m.Kind != "progress" {
 					for i := range windows {
 						w := &windows[i]
 						if w.card.Agent == m.From && party(w.card.Lead) == caller && !m.Time.Before(w.start) && (w.end.IsZero() || m.Time.Before(w.end)) {
@@ -320,14 +348,14 @@ func printResults(boardFile, logFile string, opt taskOptions, now time.Time, out
 				}
 				count++
 			}
-			fmt.Fprintf(out, "--- latest report (%d total), id %s\n%s\n", len(list), r.ID, preview)
+			fmt.Fprintf(out, "--- latest %s (%d total), id %s\n%s\n", r.label(), len(list), r.ID, preview)
 			if clipped || len(list) > 1 {
 				fmt.Fprintf(out, "Full reports: dispatch tasks --results --id %s\n", c.ID)
 			}
 			continue
 		}
 		for j, r := range list {
-			fmt.Fprintf(out, "--- report %d of %d from %s, %s, id %s\n%s\n", j+1, len(list), c.Agent, r.Time.In(loc).Format("2006-01-02 15:04:05"), r.ID, strings.TrimRight(r.Text, "\n"))
+			fmt.Fprintf(out, "--- %s %d of %d from %s, %s, id %s\n%s\n", r.label(), j+1, len(list), c.Agent, r.Time.In(loc).Format("2006-01-02 15:04:05"), r.ID, strings.TrimRight(r.Text, "\n"))
 		}
 	}
 	return nil

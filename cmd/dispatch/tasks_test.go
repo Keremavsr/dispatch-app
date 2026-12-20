@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fatihacan1/dispatch-app/internal/bus"
 )
 
 func TestPrintTasks(t *testing.T) {
@@ -173,6 +175,39 @@ func TestPrintResults(t *testing.T) {
 	writeLog(t, logFile)
 	if got = run(taskOptions{Caller: "boss", Results: true, ID: "t2bbbbbb"}); !strings.Contains(got, "(no report yet)") {
 		t.Fatalf("no report yet: %q", got)
+	}
+}
+
+func TestProgressDoesNotWakeLead(t *testing.T) {
+	b := bus.New(t.TempDir())
+	if err := os.MkdirAll(b.Root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	board := filepath.Join(b.Root, "tasks.json")
+	if err := os.WriteFile(board, []byte(`[{"id":"job1","agent":"one","lead":"boss","status":"working","startedAt":"2026-01-01T00:00:00Z"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][3]string{{"other", "boss", ""}, {"one", "other", ""}, {"one", "boss", "old"}} {
+		if _, err := progressTask(board, args[0], args[1], args[2]); err == nil {
+			t.Fatal("unexpected progress match", args)
+		}
+	}
+	id, err := progressTask(board, "one", "boss", "")
+	if err != nil || id != "job1" {
+		t.Fatal(id, err)
+	}
+	if err := b.Send(bus.Message{From: "one", To: "boss", Kind: "progress", ReplyTo: id, Text: "checking"}); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, err := b.Receive("boss"); err != nil || len(msgs) != 0 {
+		t.Fatal(msgs, err)
+	}
+	var out bytes.Buffer
+	if err := printResults(board, filepath.Join(b.Root, "log.jsonl"), taskOptions{Caller: "boss", Brief: true}, time.Now(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "latest progress update") || !strings.Contains(out.String(), "checking") {
+		t.Fatal(out.String())
 	}
 }
 
