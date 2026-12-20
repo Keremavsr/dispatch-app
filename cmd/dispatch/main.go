@@ -26,7 +26,7 @@ import (
 func usage() {
 	fmt.Println(`dispatch - agent orchestration terminal
 
-Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | recommend | capabilities | kill | template | schedule | telegram | tool | outputs | beyin
+Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | summarize | recommend | capabilities | kill | template | schedule | telegram | tool | outputs | beyin
 Run dispatch COMMAND --help for command flags.`)
 }
 func fatal(e error) {
@@ -69,6 +69,10 @@ func main() {
 	args := os.Args[1:]
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
 		usage()
+		return
+	}
+	if len(args) > 0 && args[0] == "summarize" {
+		fatal(summaryCommand(args[1:], os.Stdin, os.Stdout))
 		return
 	}
 	if len(args) > 0 && args[0] == "beyin" {
@@ -404,7 +408,9 @@ func main() {
 		fatal(fmt.Errorf("Dispatch did not answer; schedules need the Dispatch app to be running"))
 	case "tool":
 		// Boss only: run the user's custom tools (Tools page). Dispatch checks who asks.
-		usage := fmt.Errorf("usage: dispatch tool list | start <id> | stop <id> | restart <id> | log <id> [--lines N]")
+		var brief bool
+		var since string
+		usage := fmt.Errorf("usage: dispatch tool list | start <id> | stop <id> | restart <id> | log <id> [--lines N] [--brief] [--since HASH]")
 		if len(args) < 2 {
 			fatal(usage)
 		}
@@ -418,8 +424,13 @@ func main() {
 			req["id"] = args[2]
 			if args[1] == "log" {
 				f := flag.NewFlagSet("tool log", flag.ExitOnError)
+				f.BoolVar(&brief, "brief", false, "show bounded diagnostic context and tail")
+				f.StringVar(&since, "since", "", "only show changes since this fingerprint (implies --brief)")
 				lines := f.Int("lines", 40, "how many lines from the end (max 200)")
 				_ = f.Parse(args[3:])
+				if f.NArg() != 0 {
+					fatal(usage)
+				}
 				req["lines"] = *lines
 			}
 		default:
@@ -440,7 +451,11 @@ func main() {
 				if s := string(out); strings.HasPrefix(s, "ERROR: ") {
 					fatal(fmt.Errorf("%s", strings.TrimPrefix(s, "ERROR: ")))
 				} else {
-					fmt.Println(s)
+					if brief || since != "" {
+						fatal(printSummary(out, "", 0, since, os.Stdout))
+					} else {
+						fmt.Println(s)
+					}
 				}
 				return
 			}
