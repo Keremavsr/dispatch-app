@@ -73,16 +73,44 @@ pub fn build(v: &Vault, project: &str, budget_tokens: f64, shared_tokens: f64, l
     let mut body = String::new(); for (x, s) in items.iter().zip(&sizes) { if *s > 40 || len(&x.3) <= *s { body += &format!("\n### {}\n{}\n", x.0, clip(&x.3, *s, &x.1, x.2)); } else { body += &format!("\n### {}\n[left out for the budget; read {}]\n", x.0, x.1); } }
     let mut text = if items.is_empty() && loaded.is_empty() { String::new() } else { header + &body }; let (mut shown, mut total) = (0, 0);
     if shared_tokens > 0. {
+        let today = super::vault_tools::today();
         let list: Vec<_> = v.notes()?.into_iter().filter(|n| lesson(n) && (project.is_empty() || fold(&n.project) != fold(project))).collect(); let pinned = |n: &&super::vault::Note| truthy(n.meta.get("pinned").unwrap_or(&serde_json::Value::Null));
         let mut rest: Vec<_> = list.iter().filter(|n| !pinned(n)).collect(); rest.sort_by(|a, b| js::compare(&b.updated, &a.updated)); let mut lines_ = String::new();
         for n in list.iter().filter(pinned).chain(rest) {
             let kind = if !n.kind.is_empty() { n.kind.clone() } else if n.path.to_lowercase().contains("kaliplar/") { "pattern".into() } else { "lesson".into() }; let mut summary = text_of(n.meta.get("summary"));
             if summary.is_empty() && let Some(t) = v.abs(&n.path).ok().and_then(|f| js::read_text(std::path::Path::new(&f))) { let s = strip(&t); summary = trim(&re!(r"^[-*]\s+").replace(lines(&s).find(|l| !trim(l).is_empty() && !l.starts_with('#')).unwrap_or(""), "")).into(); }
             let from = if !n.project.is_empty() { n.project.clone() } else { Some(text_of(n.meta.get("project"))).filter(|p| !p.is_empty()).unwrap_or_else(|| "global".into()) };
-            let entry = format!("- {} [{kind}, {from}]: {}\n", n.title, cut(&summary, 200)); if (len(&lines_) + len(&entry)) as f64 > shared_tokens * 4. { continue } lines_ += &entry; shown += 1;
+            let review = review_marker(&n.meta, &today);
+            let entry = format!("- {review}{} [{kind}, {from}]: {}\n", n.title, cut(&summary, 200)); if (len(&lines_) + len(&entry)) as f64 > shared_tokens * 4. { continue } lines_ += &entry; shown += 1;
         }
         total = list.len(); if total > 0 { let left = total - shown; text += &format!("\n## Lessons from other projects\n{lines_}{}", if left > 0 { format!("{left} more; memory_search finds them.\n") } else { String::new() }); }
     }
     Ok(Opening { tokens: len(&text).div_ceil(4), files: items.into_iter().map(|x| x.0).collect(), loaded, shown, total, text })
 }
 fn text_of(v: Option<&serde_json::Value>) -> String { v.map(text).unwrap_or_default() }
+
+fn review_marker(meta: &serde_json::Map<String,serde_json::Value>, today: &str) -> &'static str {
+    let validity = text_of(meta.get("validity")).to_lowercase();
+    let date = text_of(meta.get("review_at"));
+    let due = super::vault_tools::date_in(&date);
+    if matches!(validity.as_str(),"conflict" | "conflicted" | "disputed" | "contradicted") {
+        "[Conflict: resolve before applying] "
+    } else if matches!(validity.as_str(),"stale" | "expired" | "outdated" | "superseded" | "needs_review")
+        || (!date.is_empty() && (due.is_empty() || due.as_str() <= today)) {
+        "[Verify before applying] "
+    } else { "" }
+}
+
+#[test]
+fn lessons_warn_before_reusing_disputed_or_due_notes() {
+    for (meta, expected) in [
+        (serde_json::json!({}), ""),
+        (serde_json::json!({"review_at":"2027-01-01"}), ""),
+        (serde_json::json!({"pinned":true,"review_at":"2026-12-21"}), "[Verify"),
+        (serde_json::json!({"validity":"expired"}), "[Verify"),
+        (serde_json::json!({"validity":"conflict","review_at":"2027-01-01"}), "[Conflict"),
+    ] {
+        let marker=review_marker(meta.as_object().unwrap(),"2026-12-21");
+        if expected.is_empty(){assert_eq!(marker,"")}else{assert!(marker.starts_with(expected))}
+    }
+}

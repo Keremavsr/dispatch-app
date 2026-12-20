@@ -642,6 +642,7 @@ func main() {
 		// --results adds what each worker reported back to the caller, read from the message log as soon as it is sent.
 		f := flag.NewFlagSet("tasks", flag.ExitOnError)
 		var opt taskOptions
+		history := f.Bool("history", false, "show the assigning lead review history for --id")
 		claim := f.String("claim", "", "coordinate one file writer for an open --id (repeat command per file)")
 		changes := f.Bool("changes", false, "show changes since --id claimed files, regardless of writer")
 		f.BoolVar(&opt.All, "all", false, "also list the last 10 done or stopped tasks")
@@ -659,6 +660,13 @@ func main() {
 		}
 		opt.Caller = envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		board := filepath.Join(b.Root, "tasks.json")
+		if *history {
+			if *changes || *claim != "" {
+				fatal(fmt.Errorf("use --history with --id only"))
+			}
+			fatal(reviewHistory(board, opt, os.Stdout))
+			return
+		}
 		if *claim != "" || *changes {
 			fatal(taskFiles(board, opt, *claim, *changes, os.Stdout))
 			return

@@ -38,6 +38,16 @@ func TestLeadReview(t *testing.T) {
 			t.Fatal(out.String())
 		}
 	}
+	if err := updateReview(file, taskOptions{Caller: "boss", ID: "first", Review: "accepted"}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := reviewHistory(file, taskOptions{Caller: "boss", ID: "first"}, &out); err != nil || strings.Count(out.String(), "rework") != 1 || strings.Count(out.String(), "accepted") != 1 {
+		t.Fatal(err, out.String())
+	}
+	if reviewHistory(file, taskOptions{Caller: "a", ID: "first"}, &out) == nil {
+		t.Fatal("foreign review")
+	}
 	if raw, _ := os.ReadFile(file); string(raw) != data {
 		t.Fatal("board changed")
 	}

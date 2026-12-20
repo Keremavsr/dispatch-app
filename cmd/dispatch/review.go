@@ -5,18 +5,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/fatihacan1/dispatch-app/internal/bus"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
 )
 
 // Keep review metadata separate from the native board, which is rewritten on every update.
+type decision struct {
+	Review, Reason, Actor string
+	At                    time.Time
+}
 type assessment struct {
-	Review   string
-	Reason   string
-	Previous string
-	Retries  int
-	Updated  time.Time
+	Decisions []decision
+	Review    string
+	Reason    string
+	Previous  string
+	Retries   int
+	Updated   time.Time
 }
 
 func reviewFile(board string, c taskCard) string {
@@ -126,10 +132,16 @@ func updateReview(board string, opt taskOptions) error {
 		default:
 			return fmt.Errorf("invalid review reason")
 		}
-		if a == before {
+		if a.Review == before.Review && a.Reason == before.Reason && a.Previous == before.Previous {
 			return nil
 		}
 		a.Updated = time.Now().UTC()
+		if a.Review != before.Review || a.Reason != before.Reason {
+			if before.Review != "" && len(before.Decisions) == 0 {
+				a.Decisions = append(a.Decisions, decision{before.Review, before.Reason, party(c.Lead), before.Updated})
+			}
+			a.Decisions = append(a.Decisions, decision{a.Review, a.Reason, party(opt.Caller), a.Updated})
+		}
 		return writeState(reviewFile(board, c), a)
 	})
 }
@@ -152,4 +164,32 @@ func writeState(file string, a any) error {
 		return closeErr
 	}
 	return os.Rename(f.Name(), file)
+}
+
+func reviewHistory(board string, opt taskOptions, out io.Writer) error {
+	if opt.ID == "" || opt.Agent != "" || opt.All || opt.Brief || opt.Usage || opt.Results || opt.Review != "" || opt.Reason != "" || opt.RetryOf != "" {
+		return fmt.Errorf("use --history with a full --id only")
+	}
+	cards, err := readCards(board)
+	if err != nil {
+		return err
+	}
+	for _, c := range cards {
+		if c.ID != opt.ID || party(c.Lead) != party(opt.Caller) {
+			continue
+		}
+		a, err := readReview(board, c)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Lead assessments only. No authorization is implied.")
+		if a.Previous != "" {
+			fmt.Fprintf(out, "Previous task: %s\n", a.Previous)
+		}
+		for _, d := range a.Decisions {
+			fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", d.At.Format(time.RFC3339), d.Actor, d.Review, usageLabel(d.Reason))
+		}
+		return nil
+	}
+	return fmt.Errorf("expected a task assigned by caller")
 }
