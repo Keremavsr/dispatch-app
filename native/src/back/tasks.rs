@@ -109,7 +109,7 @@ fn delayed_usage_stays_with_the_original_task() {
     for (id, time) in [("first", 1000), ("second", 3000)] {
         b.message(&json!({"id":id,"from":"boss","to":"worker","kind":"send","text":"job"}), |_| Some("boss".into()), time);
     }
-    let s = super::task_usage::Sample { at: 2000, provider:"codex", input:5, read:1, write:None, output:2 };
+    let s = super::task_usage::Sample { at: 2000, provider:"codex", model:None, effort:None, input:5, read:Some(1), write:None, output:2 };
     assert!(!b.observe("another", &[&s]));
     assert!(b.observe("worker", &[&s]));
     let mut restored = Board::default();

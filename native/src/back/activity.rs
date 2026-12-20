@@ -576,15 +576,18 @@ fn parts_of(db: &rusqlite::Connection, message: &str) -> Vec<(String, Value)> {
 }
 
 /// What the newest lines of a transcript say about the context, for an agent that just resumed.
-fn last_usage(provider: &str, file: &Path) -> Option<Value> {
+fn last_usage(provider: &str, file: &Path, meter: &mut super::task_usage::Meter) -> Option<Value> {
     let text = tail_text(file, 400000)?;
-    for l in text.split('\n').rev() {
-        if !re!(r#""usage"|token_count"#).is_match(l) { continue }
+    // Prime duplicate detection and turn metadata without charging historical usage.
+    let mut last = None;
+    for l in text.lines() {
+        if !re!(r#""usage"|token_count|turn_context"#).is_match(l) { continue }
         let Ok(o) = serde_json::from_str::<Value>(l) else { continue };
+        if provider == "codex" { meter.context(&o); }
         let e = if provider == "claude" { parse_claude(&o) } else { parse_codex(&o) };
-        if !e["usage"].is_null() { return Some(e["usage"].clone()) }
+        if !e["usage"].is_null() { let _ = meter.observe(provider=="claude", &o, 0); last = Some(e["usage"].clone()); }
     }
-    None
+    last
 }
 
 /// What a watcher saw since it was last asked.
@@ -619,15 +622,16 @@ impl Watch {
                 let size = match fs::metadata(&path) { Ok(m) => m.len(), Err(_) => { if pos.is_none() && *claude { *pos = Some(0); } if !*claude { *file = None; } return None } };
                 let Some(at) = *pos else {
                     *pos = Some(size);
-                    if let Some(u) = last_usage(if *claude { "claude" } else { "codex" }, &path) { out.push(Seen::Usage(u)); }
+                    if let Some(u) = last_usage(if *claude { "claude" } else { "codex" }, &path, &mut self.meter) { out.push(Seen::Usage(u)); }
                     if self.live && *claude && let Some(l) = last_live(&path) { out.push(Seen::Live(l)); }
                     return None
                 };
-                let at = if size < at { 0 } else { at }; if size == at { *pos = Some(at); return None }
+                let at = if size < at { rest.clear(); self.meter = Default::default(); 0 } else { at }; if size == at { *pos = Some(at); return None }
                 let mut f = fs::File::open(&path).ok()?; f.seek(SeekFrom::Start(at)).ok()?; let mut buf = vec![0; (size - at) as usize]; f.read_exact(&mut buf).ok()?; *pos = Some(size);
                 let text = format!("{rest}{}", String::from_utf8_lossy(&buf)); let mut ls: Vec<&str> = text.split('\n').collect(); *rest = ls.pop().unwrap_or("").to_string();
                 for line in ls {
                     if js::trim(line).is_empty() { continue } let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
+                    if !*claude { self.meter.context(&o); }
                     if self.live && *claude && let Some(l) = claude_live(&o) { out.push(Seen::Live(l)); }
                     let e = if *claude { parse_claude(&o) } else { parse_codex(&o) };
                     if !e["usage"].is_null() {
@@ -797,6 +801,11 @@ fn watch_counts_new_worker_events_once_without_rebilling_history() {
         writeln!(f,"{row}").unwrap();
         assert_eq!(count(watch.tick()),1, "{provider}");
         assert_eq!(count(watch.tick()),0);
+        let mut restarted = Watch::new(provider,base,Some("trial"),"worker",Some(base),false);
+        assert_eq!(count(restarted.tick()),0);
+        writeln!(f,"{}",event(2)).unwrap();
+        writeln!(f,"{}",event(3)).unwrap();
+        assert_eq!(count(restarted.tick()),1, "{provider}");
         drop(f);
         fs::remove_dir_all(dir).unwrap();
     }
