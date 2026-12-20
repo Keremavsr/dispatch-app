@@ -86,7 +86,7 @@ pub fn configure(provider: &str, template: &Value, resolve: &dyn Fn(&str) -> Res
     let copilot = json_of(provider == "copilot", &|s| url_or(s, &|u| json!({ "type": "http", "url": u }), &|s| spread(json!({ "type": "local" }), s)));
     // An array of settings: the old core hung the tool list on it as a property, which counts as a key.
     let keys = match &config { Value::Object(m) => m.len(), Value::Array(a) => a.len() + usize::from((provider == "opencode" || provider == "local") && has), Value::String(s) => s.chars().count(), Value::Null => bail!("Cannot convert undefined or null to object"), _ => 0 };
-    Ok(json!({ "args": args, "env": if keys > 0 { json!({ "OPENCODE_CONFIG_CONTENT": config.to_string() }) } else { json!({}) }, "ids": ids, "connected": connected, "antigravityConfig": antigravity, "geminiConfig": gemini, "copilotConfig": copilot }))
+    Ok(json!({ "codexServers": if provider == "codex" { Value::Object(servers.clone()) } else { Value::Null }, "args": args, "env": if keys > 0 { json!({ "OPENCODE_CONFIG_CONTENT": config.to_string() }) } else { json!({}) }, "ids": ids, "connected": connected, "antigravityConfig": antigravity, "geminiConfig": gemini, "copilotConfig": copilot }))
 }
 /// Every preset as the window's status list sees it: id → { remote, builtin, command }.
 pub fn presets() -> Vec<(String, Value)> { PRESETS.iter().map(|p| (p.0.to_string(), match &p.2 { Kind::Program(c, _) => serde_json::json!({ "command": c }), Kind::Builtin => serde_json::json!({ "builtin": true }), Kind::Remote => serde_json::json!({ "remote": true }) })).collect() }

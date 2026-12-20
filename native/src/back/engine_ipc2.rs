@@ -306,7 +306,7 @@ impl Engine {
         let mut next = self.ui(); let Some(o) = p.as_object() else { return Ok(next.into()) };
         let str_in = |k: &str, l: &[&str]| o.get(k).and_then(Value::as_str).filter(|v| l.contains(v)).map(String::from);
         if let Some(v) = str_in("scene", &["studio", "pixel", "office", "music"]) { next.insert("scene".into(), v.into()); }
-        for k in ["hintSeen", "ideOpen", "officeOpen", "usageTracking", "notifyBossDone", "ideEditorOnFile", "ideTreeToggle", "toolUpdates"] { if let Some(b) = o.get(k).filter(|v| v.is_boolean()) { next.insert(k.into(), b.clone()); } }
+        for k in ["hintSeen", "ideOpen", "officeOpen", "usageTracking", "notifyBossDone", "codexAppServer", "ideEditorOnFile", "ideTreeToggle", "toolUpdates"] { if let Some(b) = o.get(k).filter(|v| v.is_boolean()) { next.insert(k.into(), b.clone()); } }
         let finite = |k: &str| o.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
         if let Some(h) = finite("officeHeight") { next.insert("officeHeight".into(), (h.round().clamp(160., 1600.) as i64).into()); }
         if let Some(v) = str_in("voiceLang", &["tr", "en", "auto"]) { if next.get("voiceLang").and_then(Value::as_str) != Some(v.as_str()) && let Some(w) = self.host.whisper() { w.stop(); } next.insert("voiceLang".into(), v.into()); }

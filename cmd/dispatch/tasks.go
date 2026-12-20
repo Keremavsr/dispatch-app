@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,57 +12,299 @@ import (
 )
 
 type taskCard struct {
+	ID        string `json:"id"`
 	Agent     string `json:"agent"`
 	Lead      string `json:"lead"`
 	Title     string `json:"title"`
 	Status    string `json:"status"`
+	Reason    string `json:"reason"`
 	StartedAt string `json:"startedAt"`
 	EndedAt   string `json:"endedAt"`
 }
 
-// printTasks writes the open cards (working, waiting, stalled) one per line: agent, status, elapsed, lead, title.
-// With all it adds the last 10 done or stopped cards.
-func printTasks(file string, all bool, now time.Time, out io.Writer) error {
+// taskOptions selects cards. ID matches a card id or a unique prefix of at least 4 characters; Agent matches the worker.
+// Caller is who runs the command: --results shows only the reports written to it.
+type taskOptions struct {
+	All     bool
+	Results bool
+	ID      string
+	Agent   string
+	Caller  string
+}
+
+func readCards(file string) ([]taskCard, error) {
 	var cards []taskCard
-	if data, err := os.ReadFile(file); err == nil {
-		_ = json.Unmarshal(data, &cards)
-	} else if !os.IsNotExist(err) {
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &cards); err != nil {
+		return nil, fmt.Errorf("the task board %s could not be read: %v", file, err)
+	}
+	return cards, nil
+}
+
+// party folds the two names the user goes by.
+func party(name string) string {
+	if name == "" || name == "you" {
+		return "user"
+	}
+	return name
+}
+
+func isOpen(c taskCard) bool {
+	return c.Status == "working" || c.Status == "waiting" || c.Status == "stalled"
+}
+
+// filterCards keeps the cards that match --id and --agent. An id prefix that fits several cards is an error.
+func filterCards(cards []taskCard, opt taskOptions) ([]taskCard, error) {
+	var out []taskCard
+	exact := false
+	for _, c := range cards {
+		if opt.Agent != "" && c.Agent != opt.Agent {
+			continue
+		}
+		if opt.ID != "" {
+			if c.ID == opt.ID {
+				if !exact {
+					out, exact = nil, true
+				}
+			} else if exact || len(opt.ID) < 4 || !strings.HasPrefix(c.ID, opt.ID) {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	if opt.ID != "" && !exact && len(out) > 1 {
+		ids := make([]string, len(out))
+		for i, c := range out {
+			ids[i] = c.ID
+		}
+		return nil, fmt.Errorf("task id %q fits %d tasks (%s); give more of it", opt.ID, len(out), strings.Join(ids, ", "))
+	}
+	return out, nil
+}
+
+func cardTime(s string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	return t, err == nil
+}
+
+func cardLine(c taskCard, now time.Time, out io.Writer) {
+	start, _ := cardTime(c.StartedAt)
+	end := now
+	if !isOpen(c) {
+		if e, ok := cardTime(c.EndedAt); ok {
+			end = e
+		}
+	}
+	title := []rune(strings.Join(strings.Fields(c.Title), " "))
+	if len(title) > 80 {
+		title = append(title[:79], '…')
+	}
+	status := c.Status
+	if c.Reason != "" && !isOpen(c) {
+		status += " (" + c.Reason + ")"
+	}
+	fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, c.Agent, status, elapsed(end.Sub(start)), c.Lead, string(title))
+}
+
+// printTasks writes the open cards (working, waiting, stalled) one per line: id, agent, status, elapsed, lead, title.
+// With All, or when --id or --agent narrows the board, it adds the last 10 done or stopped cards that match.
+func printTasks(file string, opt taskOptions, now time.Time, out io.Writer) error {
+	cards, err := readCards(file)
+	if err != nil {
 		return err
 	}
-	line := func(c taskCard, end time.Time) {
-		start, _ := time.Parse(time.RFC3339, c.StartedAt)
-		title := []rune(strings.Join(strings.Fields(c.Title), " "))
-		if len(title) > 80 {
-			title = append(title[:79], '…')
-		}
-		fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", c.Agent, c.Status, elapsed(end.Sub(start)), c.Lead, string(title))
+	if cards, err = filterCards(cards, opt); err != nil {
+		return err
 	}
 	var closed []taskCard
 	count := 0
 	for _, c := range cards {
-		switch c.Status {
-		case "working", "waiting", "stalled":
-			line(c, now)
+		if isOpen(c) {
+			cardLine(c, now, out)
 			count++
-		case "done", "stopped":
+		} else if c.Status == "done" || c.Status == "stopped" {
 			closed = append(closed, c)
 		}
 	}
-	if all {
+	if opt.All || opt.ID != "" || opt.Agent != "" {
 		if len(closed) > 10 {
 			closed = closed[len(closed)-10:]
 		}
 		for _, c := range closed {
-			end, err := time.Parse(time.RFC3339, c.EndedAt)
-			if err != nil {
-				end = now
-			}
-			line(c, end)
+			cardLine(c, now, out)
 			count++
 		}
 	}
 	if count == 0 {
-		fmt.Fprintln(out, "No open tasks.")
+		if opt.ID != "" || opt.Agent != "" {
+			fmt.Fprintln(out, "No task matches.")
+		} else {
+			fmt.Fprintln(out, "No open tasks.")
+		}
+	}
+	return nil
+}
+
+type taskReport struct {
+	ID   string
+	Kind string
+	Time time.Time
+	Text string
+}
+
+// collectReports reads the message log for what each worker sent back on the chosen cards. A report counts only when its
+// sender is the card's worker and its recipient is the card's lead, which is also the caller. A report that names a card
+// (--re <task id>) goes to that card; any other belongs to the card the worker held when it was sent, from the card's
+// start until the worker's next card. The log is written the moment a message is sent, so a report is here before
+// the lead's turn ends and the message reaches it.
+func collectReports(logFile string, all, chosen []taskCard, caller string) (map[string][]taskReport, error) {
+	reports := map[string][]taskReport{}
+	if len(chosen) == 0 {
+		return reports, nil
+	}
+	type window struct {
+		card       taskCard
+		start, end time.Time
+	}
+	ends := map[int]time.Time{}
+	last := map[string]int{}
+	for i, c := range all {
+		if j, ok := last[c.Agent]; ok {
+			if t, ok := cardTime(c.StartedAt); ok {
+				ends[j] = t
+			}
+		}
+		last[c.Agent] = i
+	}
+	chosenID := map[string]bool{}
+	for _, c := range chosen {
+		chosenID[c.ID] = true
+	}
+	var windows []window
+	byID := map[string]taskCard{}
+	for i, c := range all {
+		if !chosenID[c.ID] {
+			continue
+		}
+		start, ok := cardTime(c.StartedAt)
+		if !ok {
+			continue
+		}
+		windows = append(windows, window{c, start, ends[i]})
+		if c.ID != "" {
+			byID[c.ID] = c
+		}
+	}
+	f, err := os.Open(logFile)
+	if os.IsNotExist(err) {
+		return reports, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 1<<16)
+	seen := map[string]bool{}
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 && bytes.Contains(line, []byte(`"from"`)) {
+			var m struct {
+				ID      string    `json:"id"`
+				From    string    `json:"from"`
+				To      string    `json:"to"`
+				Text    string    `json:"text"`
+				Kind    string    `json:"kind"`
+				ReplyTo string    `json:"reply_to"`
+				Time    time.Time `json:"time"`
+			}
+			if json.Unmarshal(line, &m) == nil && (m.Kind == "send" || m.Kind == "reply") && m.From != m.To &&
+				party(m.To) == caller && (m.ID == "" || !seen[m.ID]) {
+				var home *taskCard
+				if c, ok := byID[m.ReplyTo]; ok && m.ReplyTo != "" && c.Agent == m.From && party(c.Lead) == caller {
+					home = &c
+				} else {
+					for i := range windows {
+						w := &windows[i]
+						if w.card.Agent == m.From && party(w.card.Lead) == caller && !m.Time.Before(w.start) && (w.end.IsZero() || m.Time.Before(w.end)) {
+							home = &w.card
+							break
+						}
+					}
+				}
+				if home != nil {
+					if m.ID != "" {
+						seen[m.ID] = true
+					}
+					reports[home.ID] = append(reports[home.ID], taskReport{m.ID, m.Kind, m.Time, m.Text})
+				}
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return reports, nil
+}
+
+// printResults writes each chosen card with every report its worker sent to the caller, oldest first. Only cards the
+// caller handed out are shown: a card led by someone else is not the caller's to read.
+func printResults(boardFile, logFile string, opt taskOptions, now time.Time, out io.Writer) error {
+	caller := party(opt.Caller)
+	cards, err := readCards(boardFile)
+	if err != nil {
+		return err
+	}
+	matched, err := filterCards(cards, opt)
+	if err != nil {
+		return err
+	}
+	var chosen []taskCard
+	for _, c := range matched {
+		if party(c.Lead) == caller {
+			chosen = append(chosen, c)
+		}
+	}
+	if len(chosen) == 0 {
+		switch {
+		case len(matched) > 0 && opt.ID != "":
+			fmt.Fprintf(out, "Task %s was handed out by %s; its reports go to %s, not to %s.\n", matched[0].ID, matched[0].Lead, matched[0].Lead, caller)
+		case opt.ID != "" || opt.Agent != "":
+			fmt.Fprintf(out, "No task of yours matches (you are %s).\n", caller)
+		default:
+			fmt.Fprintf(out, "No tasks handed out by %s.\n", caller)
+		}
+		return nil
+	}
+	if !opt.All && opt.ID == "" && opt.Agent == "" && len(chosen) > 10 {
+		chosen = chosen[len(chosen)-10:]
+	}
+	reports, err := collectReports(logFile, cards, chosen, caller)
+	if err != nil {
+		return err
+	}
+	loc := now.Location()
+	for i, c := range chosen {
+		if i > 0 {
+			fmt.Fprintln(out)
+		}
+		cardLine(c, now, out)
+		list := reports[c.ID]
+		if len(list) == 0 {
+			fmt.Fprintln(out, "(no report yet)")
+			continue
+		}
+		for j, r := range list {
+			fmt.Fprintf(out, "--- report %d of %d from %s, %s, id %s\n%s\n", j+1, len(list), c.Agent, r.Time.In(loc).Format("2006-01-02 15:04:05"), r.ID, strings.TrimRight(r.Text, "\n"))
+		}
 	}
 	return nil
 }

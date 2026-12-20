@@ -37,3 +37,57 @@ pub fn save(ws: &Path, t: &Value) -> Result<PathBuf> {
     fs::create_dir_all(&dir)?; let file = dir.join(slug(&lit(t.get("name")), "agent") + ".md"); fs::write(&file, serialize(t))?; if !text(&t["file"]).contains("builtin-agents") { drop_old(&t["file"], &file); } Ok(file)
 }
 pub fn remove(file: &str) -> Result<bool> { if file.contains("builtin-agents") { bail!("Built-in templates cannot be deleted.") } fs::remove_file(file).map_err(|e| anyhow!("{e}: {file}"))?; Ok(true) }
+
+/// Use the same visible list as the boss prompt. A qualified name identifies one
+/// scope. Preserve project-first resolution for existing unqualified scripts.
+pub fn for_spawn(list: Vec<Value>, reference: &str) -> anyhow::Result<Value> {
+    let mut parts = reference.split('+');
+    let key = parts.next().unwrap_or_default();
+    let (scope,name) = key.split_once(':').unwrap_or(("",key));
+    let mut flags = std::collections::HashMap::new();
+    for part in parts {
+        let (k,v) = if part=="auto-approve" { ("auto-approve","auto") } else {
+            part.split_once('=').ok_or_else(|| anyhow::anyhow!("Invalid spawn option"))?
+        };
+        if !matches!(k,"auto-approve"|"apps"|"tools"|"effort"|"provider"|"model") || v.is_empty() || flags.insert(k,v).is_some() {
+            anyhow::bail!("Invalid or duplicate spawn option: {k}")
+        }
+    }
+    let mut t = list.into_iter()
+        .filter(|t| t["name"]==name && (scope.is_empty() || t["scope"]==scope))
+        .min_by_key(|t| (flags.get("provider").is_some_and(|p| t["provider"]!=*p),
+                        flags.get("model").is_some_and(|m| t["model"]!=*m)))
+        .ok_or_else(||anyhow::anyhow!("Template {key} not found"))?;
+    if let Some(&provider)=flags.get("provider") && t["provider"]!=provider {
+        t["provider"]=provider.into();
+        for k in ["model","effort","permission"] { t[k]="".into(); }
+        if let Some(extra)=t["extra"].as_object_mut() {
+            extra.shift_remove("dispatch_approve");
+            extra.shift_remove("codex_fast");
+        }
+    }
+    for k in ["model","effort"] { if let Some(&v)=flags.get(k) { t[k]=v.into(); } }
+    for (flag,k) in [("apps","dispatch_apps"),("tools","dispatch_mcp"),("auto-approve","dispatch_approve")] {
+        if let Some(&v)=flags.get(flag) { t["extra"][k]=v.into(); }
+    }
+    Ok(t)
+}
+
+#[cfg(test)]
+mod spawn_tests {
+    use super::*;
+    #[test]
+    fn resolve_same_name_and_explicit_overrides() {
+        let candidates=vec![json!({"name":"test","scope":"project","provider":"claude","model":"a","extra":{"dispatch_approve":"auto"}}),
+            json!({"name":"test","scope":"global","provider":"codex","model":"b","extra":{}})];
+        assert_eq!(for_spawn(candidates.clone(),"test").unwrap()["model"],"a");
+        assert_eq!(for_spawn(candidates.clone(),"test+provider=codex").unwrap()["model"],"b");
+        let t=for_spawn(candidates.clone(),"global:test+model=c+tools=ddgs+apps=none+effort=high+auto-approve").unwrap();
+        assert_eq!(t["model"],"c");
+        assert_eq!(t["extra"],json!({"dispatch_apps":"none","dispatch_mcp":"ddgs","dispatch_approve":"auto"}));
+        let t=for_spawn(candidates.clone(),"project:test+provider=codex").unwrap();
+        assert_eq!(t["model"],"");
+        assert!(t["extra"]["dispatch_approve"].is_null());
+        assert!(for_spawn(candidates,"test+invalid=x").is_err());
+    }
+}

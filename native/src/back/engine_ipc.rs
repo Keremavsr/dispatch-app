@@ -106,6 +106,7 @@ impl Engine {
             "context:list" => self.processes.iter().filter_map(|(n, x)| x.context.clone().map(|c| (n.clone(), c))).collect::<Map<_, _>>().into(),
             "context:compact" => {
                 let n = name(); let Some(x) = self.agent(&n) else { bail!("This provider cannot compact its conversation from here.") };
+                if x.terminal.rpc() { bail!("Manual compaction requires terminal mode. Codex will still compact automatically.") }
                 if !["claude", "codex"].contains(&x.provider.as_str()) { bail!("This provider cannot compact its conversation from here.") }
                 if self.is_working(&n) || x.blocked || !x.ready { bail!("{n} is busy. Compact when it is idle.") }
                 self.emit_message("you", &n, "/compact", "send");
