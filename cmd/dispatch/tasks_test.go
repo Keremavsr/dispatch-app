@@ -235,3 +235,26 @@ func TestPrintResultsLongReport(t *testing.T) {
 		t.Fatal("brief output must preserve Unicode and link to the full report")
 	}
 }
+
+func TestObservedUsage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tasks.json")
+	data := `[
+	{"id":"task1","agent":"one","lead":"boss","title":"private","status":"done","startedAt":"2026-01-01T00:00:00Z","endedAt":"2026-01-01T00:00:10Z","observedUsage":{"claude":{"events":1,"input":4,"cacheRead":7,"cacheWrite":0,"output":8},"codex":{"events":2,"input":18,"cacheRead":20,"output":3}}},
+	{"id":"task2","agent":"two","lead":"boss","status":"working"},
+	{"id":"task3","agent":"three","lead":"one","status":"working"}]`
+	if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := printTaskUsage(file, taskOptions{Caller: "boss", Usage: true}, time.Now(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"10s\tclaude\t1\t4\t7\t0\t8", "codex\t2\t18\t20\t-\t3", "task2\ttwo\tworking\t-\t-"} {
+		if !strings.Contains(out.String(), s) {
+			t.Fatal(out.String())
+		}
+	}
+	if strings.Contains(out.String(), "private") || strings.Contains(out.String(), "task3") {
+		t.Fatal(out.String())
+	}
+}
