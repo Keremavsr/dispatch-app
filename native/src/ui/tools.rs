@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, sync::Arc, time::Duration};
 
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
+fn stays(tool: Option<&Value>, status: Option<&Value>) -> bool { tool.is_some_and(|x| x["keepAlive"] == json!(true) || status.is_some_and(|s| s["keep"] == json!(true))) }
 fn short(x: &str) -> String { if x.chars().count() > 9 { x.chars().take(8).chain(['…']).collect() } else { x.into() } }
 
 #[derive(Clone, Debug, PartialEq, Default)] pub struct Folder { id: String, name: String, items: Vec<String>, open: bool }
@@ -74,6 +75,14 @@ fn icon_format(url: &str, kind: &str, bytes: &[u8]) -> Option<ImageFormat> {
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).trim_start_matches('\u{feff}').trim_start().to_lowercase();
     let svg = head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg"));
     match ImageFormat::from_mime_type(kind) { Some(ImageFormat::Svg) | None if svg => Some(ImageFormat::Svg), Some(ImageFormat::Svg) => None, Some(f) => Some(f), None if url.ends_with(".png") && bytes.starts_with(b"\x89PNG") => Some(ImageFormat::Png), None if url.ends_with(".ico") && bytes.starts_with(&[0, 0, 1, 0]) => Some(ImageFormat::Ico), None => None }
+}
+#[cfg(test)] mod left_pages {
+    use super::stays; use serde_json::json;
+    #[test] fn a_page_is_kept_when_it_asks_for_it() {
+        let (tool, wolf) = (json!({ "id": "yard" }), json!({ "id": "wolf", "keepAlive": true }));
+        assert!(stays(Some(&tool), Some(&json!({ "keep": true })))); assert!(stays(Some(&wolf), None));
+        assert!(!stays(Some(&tool), None)); assert!(!stays(Some(&tool), Some(&json!({ "live": true })))); assert!(!stays(None, Some(&json!({ "keep": true }))), "the tool was removed");
+    }
 }
 #[cfg(test)] mod icon_answers {
     use super::icon_format; use gpui_kit::ImageFormat;
@@ -155,10 +164,13 @@ impl Tools {
             },
         }
     }
+    /// Pages that stay as they were left: those loaded from the start (Wolf), and those that ask for it themselves with the status
+    /// `{ keep: true }` (Yard: what is open, half-written YAML, a shell). The latter live from the first visit until Dispatch closes.
+    fn kept(&self, id: &str) -> bool { stays(self.tool(id), self.status.get(id)) }
     /// Which tool page is on the screen, if any.
     pub fn show(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let next = id.unwrap_or("").to_string(); let on = id.is_some(); if on == self.shown && (next == self.current || !on) { return }
-        if self.shown { let old = self.current.clone(); if let Some(v) = self.views.get(&old) { v.update(cx, |v, _| v.hide()); } if self.tool(&old).is_none_or(|x| x["keepAlive"] != json!(true)) { self.views.remove(&old); self.up.remove(&old); self.status.remove(&old); } }
+        if self.shown { let old = self.current.clone(); if let Some(v) = self.views.get(&old) { v.update(cx, |v, _| v.hide()); } if !self.kept(&old) { self.views.remove(&old); self.up.remove(&old); self.status.remove(&old); } }
         self.shown = on; self.still = None; self.shape = None; self.turn += 1; if on { self.current = next; } if on && self.current == "bellyflop" { self.own.update(cx, |b, cx| b.load(window, cx)); } if on && !self.covered && let Some(v) = self.views.get(&self.current) { v.update(cx, |v, _| v.show()); } self.probe(window, cx); cx.notify();
     }
     /// Something of ours lies over the page now, or no longer does.
