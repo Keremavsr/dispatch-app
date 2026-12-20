@@ -49,7 +49,7 @@ func (b Bus) Send(m Message) error {
 	// Progress is pulled through tasks --results. Do not wake a model or
 	// deliver a final reply to the task board for an intermediate update.
 	if m.Kind == "progress" {
-		return b.appendLog(data)
+		return b.progress(m, data)
 	}
 	f, e := os.CreateTemp(d, ".pending-")
 	if e != nil {
