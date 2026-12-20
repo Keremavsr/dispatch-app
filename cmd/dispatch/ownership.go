@@ -1,20 +1,23 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"github.com/fatihacan1/dispatch-app/internal/bus"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // Claims coordinate cooperating writers on this board. They are not OS access controls.
 // Keep baselines, never file contents. Missing files can be claimed before creation.
-type claim struct{ Task, Start, Agent, Lead, Path, Before string }
+type claim struct{ Task, Start, Agent, Lead, Path, Before, Base string }
 
 func (x claim) belongs(c taskCard) bool {
 	return x.Task == c.ID && x.Agent == c.Agent && x.Start == c.StartedAt && x.Lead == c.Lead
@@ -56,9 +59,7 @@ func canonicalFile(path string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "windows" {
-		real = strings.ToLower(real)
-	}
+
 	return real, nil
 }
 func taskFiles(board string, opt taskOptions, path string, changes bool, out io.Writer) error {
@@ -108,7 +109,7 @@ func taskFiles(board string, opt taskOptions, path string, changes bool, out io.
 							status = "modified"
 						}
 					}
-					fmt.Fprintf(out, "%s\t%q\n", status, x.Path)
+					fmt.Fprintf(out, "%s\t%q\tgit-base=%s\n", status, x.Path, usageLabel(x.Base))
 				}
 			}
 			return nil
@@ -130,7 +131,7 @@ func taskFiles(board string, opt taskOptions, path string, changes bool, out io.
 				if !x.belongs(card) {
 					continue
 				}
-				if x.Path == real {
+				if x.Path == real || (runtime.GOOS == "windows" && strings.EqualFold(x.Path, real)) {
 					if x.belongs(c) {
 						return nil
 					}
@@ -142,7 +143,38 @@ func taskFiles(board string, opt taskOptions, path string, changes bool, out io.
 				break
 			}
 		}
-		keep = append(keep, claim{c.ID, c.StartedAt, c.Agent, c.Lead, real, before})
+		base := ""
+		if before != "missing" {
+			base = gitBaseline(real, before)
+		}
+		keep = append(keep, claim{c.ID, c.StartedAt, c.Agent, c.Lead, real, before, base})
 		return writeState(file, keep)
 	})
+}
+
+// Reference an existing committed blob only if the file is byte-for-byte
+// identical. No staging, external filters, network fetches or workspace writes.
+func gitBaseline(path, before string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	run := func(output io.Writer, args ...string) bool {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = filepath.Dir(path)
+		cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1")
+		cmd.Stdout = output
+		return cmd.Run() == nil
+	}
+	var rev strings.Builder
+	if !run(&rev, "rev-parse", "--verify", "HEAD") {
+		return ""
+	}
+	id := strings.TrimSpace(rev.String())
+	if (len(id) != 40 && len(id) != 64) || strings.Trim(id, "0123456789abcdef") != "" {
+		return ""
+	}
+	h := sha256.New()
+	if !run(h, "cat-file", "blob", id+":./"+filepath.Base(path)) || fmt.Sprintf("%x", h.Sum(nil)) != before {
+		return ""
+	}
+	return id
 }

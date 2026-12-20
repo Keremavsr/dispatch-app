@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,5 +43,34 @@ func TestClaims(t *testing.T) {
 	}
 	if run("two", "boss", "") != nil || !strings.Contains(out.String(), "modified") {
 		t.Fatal(out.String())
+	}
+}
+
+func TestCommittedBaselineExcludesLocalEdits(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git missing")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "example.txt")
+	if err := os.WriteFile(file, []byte("invented"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "example.txt"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "fixture"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(err, string(output))
+		}
+	}
+	first, _ := fingerprint(file)
+	if gitBaseline(file, first) == "" {
+		t.Fatal("missing clean baseline")
+	}
+	if err := os.WriteFile(file, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed, _ := fingerprint(file)
+	if gitBaseline(file, changed) != "" {
+		t.Fatal("local edits misclassified")
 	}
 }
