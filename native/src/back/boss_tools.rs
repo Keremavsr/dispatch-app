@@ -80,6 +80,31 @@ mod tests {
     }
 
     #[test]
+    fn claude_receives_only_the_explicit_bellyflop_preset() {
+        let exe = r"C:\fixture path\bellyflop.exe";
+        let resolve = |name: &str| {
+            assert_eq!(name, exe);
+            Ok(crate::back::usage::Spec { file: name.into(), args: vec![] })
+        };
+        let env = |_: &str| json!({"DISPATCH_BELLYFLOP_SETTINGS":"fixture.json"});
+        let opts = Opts {
+            agent: Some("boss".into()),
+            local_desktop: Some(json!({"command":"codex-only"})),
+            bellyflop: Some(exe.into()),
+            builtin_env: Some(&env),
+            ..Default::default()
+        };
+        let off = configure("claude", &json!({"extra":{}}), &resolve, None, &opts).unwrap();
+        assert_eq!(off["args"], json!([]));
+        let on = configure("claude", &json!({"extra":{"dispatch_mcp":"bellyflop"}}), &resolve, None, &opts).unwrap();
+        assert_eq!(on["args"][0], "--mcp-config");
+        let cfg: Value = serde_json::from_str(on["args"][1].as_str().unwrap()).unwrap();
+        assert_eq!(cfg, json!({"mcpServers":{"dispatch_bellyflop":{
+            "command":exe,"args":["mcp"],"env":{"DISPATCH_BELLYFLOP_SETTINGS":"fixture.json"}
+        }}}));
+    }
+
+    #[test]
     fn switching_providers_does_not_mix_tools() {
         let server = json!({"command":"C:\\test dir\\bellyflop.exe","args":["mcp"],"env":{"BELLYFLOP_INNER":"1"}});
         let dir = std::env::temp_dir().join(crate::back::js::uuid());
