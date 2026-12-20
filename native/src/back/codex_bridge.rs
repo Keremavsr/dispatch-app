@@ -1,6 +1,6 @@
 //! Chat-only Codex transport. Blocking protocol work never runs on the engine thread.
 use super::*;
-use crate::back::codex_rpc::{CodexEvent, CodexRpcConfig};
+use crate::back::codex_rpc::{CodexEvent, CodexRpcConfig, ErrorKind};
 use std::time::Duration;
 
 const BOSS: &str = "boss";
@@ -25,6 +25,27 @@ fn input(msg: &Value, previous: bool) -> String {
         if previous { ", previous chat" } else { "" },
         s(&msg["text"])
     )
+}
+
+/// A Codex item as a step of the chat; None for items that are no step.
+fn step(item: &Value) -> Option<Value> {
+    let (tool, act, target, detail) = match item["type"].as_str()? {
+        "commandExecution" => { let c = s(&item["command"]); ("Shell".to_string(), "run", c.clone(), json!({"command":c})) }
+        "fileChange" => {
+            let files = item["changes"].as_array().into_iter().flatten().map(|c| s(&c["path"])).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
+            ("Edit".to_string(), "edit", if files.is_empty() { "files".into() } else { files }, json!({}))
+        }
+        "mcpToolCall" => (item["tool"].as_str().unwrap_or("MCP").to_string(), "other", String::new(), json!({})),
+        "webSearch" => { let q = s(&item["query"]); ("Search".to_string(), "web", q.clone(), json!({"query":q})) }
+        _ => return None,
+    };
+    Some(json!({"kind":"tool","tool":tool,"act":act,"target":target,"detail":detail,"id":item["id"],"text":tool}))
+}
+
+/// How an item ended, the way the chat reads it.
+fn result(item: &Value) -> Value {
+    let bad = matches!(item["status"].as_str(), Some("failed" | "declined"));
+    json!({"id":item["id"],"ok":!bad,"output":js::last(&s(&item["aggregatedOutput"]),4000)})
 }
 
 impl Engine {
@@ -108,13 +129,18 @@ impl Engine {
         a.in_flight = Some(item);
         let me = self.me.clone();
         std::thread::spawn(move || {
-            let ok = client.send(&text, &id).is_ok();
+            let sent = client.send(&text, &id);
             me.post(move |e| {
                 if !e.same(BOSS,serial) { return }
                 let a=e.agent_mut(BOSS).unwrap();
                 a.submitting=false;
-                let Some(item)=a.in_flight.take() else { return };
-                if ok {
+                let Some(mut item)=a.in_flight.take() else { return };
+                let refused=matches!(&sent,Err(e) if e.kind==ErrorKind::Rejected);
+                if refused && !item.retried {
+                    // Codex said no, so the message surely did not arrive: it waits in its file and goes once more.
+                    a.at_prompt=!a.turn; item.retried=true; a.queue.push_front(item);
+                    e.later(3000,move |e| { if e.same(BOSS,serial) { e.deliver(BOSS) } });
+                } else if sent.is_ok() {
                     a.delivered_at=now();
                     let _=fs::remove_file(&item.file);
                     e.deliver(BOSS);
@@ -123,7 +149,8 @@ impl Engine {
                     // A timeout can mean the server already accepted the message.
                     // Keep it in history but never replay it on restart.
                     let _=fs::remove_file(&item.file);
-                    e.emit_message("dispatch","you",&format!("Could not confirm delivery of message {id}. Check the conversation before resending. No automatic retry."),"send");
+                    let note=if refused { format!("Codex refused message {id} twice; it did not arrive. Send it again.") } else { format!("Could not confirm delivery of message {id}. Check the conversation before resending. No automatic retry.") };
+                    e.emit_message("dispatch","you",&note,"send");
                     e.deliver(BOSS);
                 }
             });
@@ -148,17 +175,11 @@ impl Engine {
                 json!({"steps":[{"kind":"text","text":text}]})
             }
             CodexEvent::Item { started, item, .. } => {
-                let tool = match item["type"].as_str() {
-                    Some("commandExecution") => "Shell",
-                    Some("fileChange") => "Edit",
-                    Some("mcpToolCall") => item["tool"].as_str().unwrap_or("MCP"),
-                    Some("webSearch") => "Search",
-                    _ => return,
-                };
+                let Some(step) = step(&item) else { return };
                 if started {
-                    json!({"steps":[{"kind":"tool","name":tool,"id":item["id"],"text":tool}]})
+                    json!({"steps":[step]})
                 } else {
-                    json!({"steps":[],"answered":[item["id"]],"results":[{"id":item["id"],"error":item["status"]=="failed"}]})
+                    json!({"steps":[],"answered":[item["id"]],"results":[result(&item)]})
                 }
             }
             CodexEvent::TurnCompleted {
@@ -214,6 +235,15 @@ mod tests {
         t["provider"] = "claude".into();
         assert!(!enabled("boss", &t, yes));
         assert!(!enabled("boss", &json!({"provider":"codex"}), yes));
+    }
+    #[test]
+    fn items_become_steps_that_end() {
+        let item = json!({"type":"commandExecution","id":"c1","command":"npm test","status":"failed","aggregatedOutput":"1 failing"});
+        let st = step(&item).unwrap();
+        assert_eq!((st["act"].as_str(), st["tool"].as_str(), st["target"].as_str()), (Some("run"), Some("Shell"), Some("npm test")));
+        assert_eq!(result(&item), json!({"id":"c1","ok":false,"output":"1 failing"}));
+        assert_eq!(result(&json!({"id":"c2","status":"completed"}))["ok"], true);
+        assert!(step(&json!({"type":"reasoning"})).is_none());
     }
     #[test]
     fn distinguish_reports() {
