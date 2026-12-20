@@ -37,12 +37,14 @@ fn tool_notes_keep_rules_and_share_log_instructions() {
     js::write_json(&file, &json!([
         {"name":"First","id":"first","agents":true,"command":"private-command","note":"Read only."},
         {"name":"Second","id":"second","agents":true,"command":"private-command","note":"Ask before publishing."},
+        {"name":"Lazy","id":"lazy","agents":true,"note":"No uploads.\n[details]\nprivate example."},
         {"name":"Hidden","id":"hidden","agents":false,"note":"private-note"}
     ])).unwrap();
     let tools = Tools::new(&dir, Waits::default(), Box::new(|_,_| {}));
     let prompt = tools.prompt(false);
     assert_eq!(prompt.matches("<id>.log").count(), 1);
     assert!(prompt.contains("[id first]: Read only.") && prompt.contains("[id second]: Ask before publishing."));
+    assert!(prompt.contains("No uploads.") && prompt.contains("dispatch capabilities tool lazy --no-health"));
     assert!(!prompt.contains("private") && prompt.contains("tell your lead"));
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
@@ -164,7 +166,14 @@ impl Tools {
     /// What agents are told about them. The boss may start and stop them; others report a broken one to their lead.
     pub fn prompt(&self, boss: bool) -> String {
         let l: Vec<String> = self.read().iter().filter(|t| truthy(&t["agents"])).map(|t| { let id = text(&t["id"]); let w = |k: &str| text(&t[k]);
-            format!("- {}{}{}", w("name"), if truthy(&t["command"]) { format!(" [id {id}]") } else { String::new() }, if truthy(&t["note"]) { format!(": {}", re!(r"\s*\n\s*").replace_all(&w("note"), " ")) } else { String::new() }) }).collect(); if l.is_empty() { return String::new() }
+            // Only explicitly marked reference material can be deferred. Legacy notes stay verbatim.
+            let note = w("note").replace("\r\n","\n");
+            let note = match note.split_once("\n[details]\n") {
+                Some((rules,details)) if !rules.trim().is_empty() && !details.trim().is_empty() && !id.is_empty() && id.bytes().all(|b|b.is_ascii_alphanumeric() || b"-_".contains(&b)) =>
+                    format!("{rules} Before use read dispatch capabilities tool {id} --no-health. If unavailable, stop using this tool."),
+                _ => note,
+            };
+            format!("- {}{}{}", w("name"), if truthy(&t["command"]) { format!(" [id {id}]") } else { String::new() }, if truthy(&t["note"]) { format!(": {}", re!(r"\s*\n\s*").replace_all(&note, " ")) } else { String::new() }) }).collect(); if l.is_empty() { return String::new() }
         let manage = if boss { "If one is down or erroring, run dispatch tool log <id> and dispatch tool restart <id> (also list, start, stop); if its terminal waits for the user (a sign-in, a question), tell the user." } else { "If a custom tool is not running or its terminal waits for the user (a sign-in, a question), tell your lead; do not try to start it yourself." };
         let logs = if l.iter().any(|line| line.contains(" [id ")) {
             format!(" Dispatch runs tools marked [id ...]. Check the end of {} for readiness or prompts.", self.log_file("<id>").display())

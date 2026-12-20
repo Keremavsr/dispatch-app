@@ -21,7 +21,7 @@ never shows a tool's command, environment or settings.
   (none)              custom tools with their health, and the skill folders
   agents [QUERY]      configured providers, models, tools and app selection for this operation
   tools [QUERY]       custom tools, filtered by every word of QUERY   [--no-health]
-  tool ID             one tool: note, page, folder, log file, health
+  tool ID             one tool: note, page, folder, log file, health [--no-health]
   health [ID...]      ask each tool's local address whether it answers
   skills [QUERY]      skills (SKILL.md) in every folder, filtered      [--limit N]
   skill NAME          one skill: where its SKILL.md is, what it is for, who loads it
@@ -173,8 +173,10 @@ func capabilitiesMain(args []string, p capabilities.Places, stdout, stderr io.Wr
 		if !found {
 			return fail(fmt.Errorf("no custom tool %q; dispatch capabilities tools lists them", query))
 		}
-		h := capabilities.Check(x, healthWait)
-		x.Health = &h
+		if !o.noHealth {
+			h := capabilities.Check(x, healthWait)
+			x.Health = &h
+		}
 		if o.json {
 			return writeJSON(stdout, x)
 		}

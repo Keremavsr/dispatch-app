@@ -190,3 +190,10 @@ func TestAgentRosterOnlyShowsSelections(t *testing.T) {
 		t.Fatal("accepted invalid operation")
 	}
 }
+
+func TestReadToolInstructionsOffline(t *testing.T) {
+	code, out, err := runCap(capFixture(t), "tool", "grab", "--no-health")
+	if code != 0 || !strings.Contains(out, "not checked") || !strings.Contains(out, "Paste a link") || strings.Contains(out, "SECRET") {
+		t.Fatal(code, out, err)
+	}
+}
