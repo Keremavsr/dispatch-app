@@ -689,6 +689,36 @@ mod tests {
     }
 
     #[test]
+    fn interleaved_reports_and_user_correction_across_resume() {
+        let (rpc, f) = fake(&cfg(), Some("chatgpt"), |_, _| false);
+        let rpc = rpc.unwrap();
+        rpc.send("request", "u1").unwrap();
+        for id in ["a-progress", "b-progress", "u-correction", "b-final"] {
+            assert_eq!(rpc.send(id, id).unwrap(), Sent::Steered("turn-1".into()));
+        }
+        send(&f.to_client, json!({"method":"turn/completed","params":{"threadId":"th-1",
+            "turn":{"id":"turn-1","status":"completed","items":[]}}}));
+        assert!(wait_for(&f, |events| events.iter().any(|e| matches!(e, CodexEvent::TurnCompleted { .. }))));
+        let mut c = cfg();
+        c.resume_thread_id = Some(rpc.thread_id());
+        drop(rpc);
+        let (rpc, g) = fake(&c, Some("chatgpt"), |_, _| false);
+        let rpc = rpc.unwrap();
+        rpc.send("late report", "a-final").unwrap();
+        assert_eq!(rpc.send("late report", "a-final").unwrap_err().kind, ErrorKind::Duplicate);
+        let mut ids = Vec::new();
+        for server in [&f, &g] {
+            for msg in server.log.lock().unwrap().iter() {
+                if let Some(id) = msg["params"]["clientUserMessageId"].as_str() {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+        assert_eq!(ids, ["u1","a-progress","b-progress","u-correction","b-final","a-final"]);
+        assert_eq!(last(&g,"thread/resume")["params"]["threadId"], "th-1");
+    }
+
+    #[test]
     fn the_same_message_is_never_sent_twice() {
         let (rpc, f) = fake(&cfg(), Some("chatgpt"), |_, _| false);
         let rpc = rpc.unwrap();
