@@ -5,6 +5,29 @@ use std::time::Duration;
 
 const BOSS: &str = "boss";
 
+// Rename before writing to the pipe. The inbox scanner only claims .json files.
+// After a crash even a successful write might lack an acknowledgement.
+fn reserve(item: &mut Item) -> std::io::Result<()> {
+    if item.retried && item.file.ends_with(".rpc-pending") { return Ok(()) }
+    let pending = format!("{}.rpc-pending", item.file);
+    fs::rename(&item.file, &pending)?;
+    item.file = pending;
+    Ok(())
+}
+
+pub(super) fn interrupted(inbox: &Path) -> Vec<String> {
+    let mut ids = vec![];
+    for name in js::names(inbox, ".rpc-pending").unwrap_or_default() {
+        let file = inbox.join(&name);
+        let id = js::read_text(&file).as_deref().and_then(parse_message)
+            .map(|m| s(&m["id"])).unwrap_or_else(|| name.clone());
+        if fs::rename(&file, file.with_extension("rpc-uncertain")).is_ok() {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
 pub(super) fn enabled(name: &str, t: &Value, switch: Option<&Value>) -> bool {
     switch == Some(&Value::Bool(true)) && full_access_boss(name, t)
 }
@@ -121,9 +144,14 @@ impl Engine {
             return;
         };
         let client = client.clone();
-        let Some(item) = a.queue.pop_front() else {
+        let Some(mut item) = a.queue.pop_front() else {
             return;
         };
+        if let Err(err) = reserve(&mut item) {
+            a.queue.push_front(item);
+            self.emit_message("dispatch","you",&format!("Codex delivery paused before sending. Cannot reserve the inbox file: {err}. Check the inbox and restart the boss."),"send");
+            return;
+        }
         let text = input(&item.msg, item.previous);
         let id = s(&item.msg["id"]);
         a.submitting = true;
@@ -149,9 +177,8 @@ impl Engine {
                     e.deliver(BOSS);
                 } else {
                     a.at_prompt=!a.turn;
-                    // A timeout can mean the server already accepted the message.
-                    // Keep it in history but never replay it on restart.
-                    let _=fs::remove_file(&item.file);
+                    if refused { let _=fs::remove_file(&item.file); }
+                    else { let _=fs::rename(&item.file,Path::new(&item.file).with_extension("rpc-uncertain")); }
                     let note=if refused { format!("Codex refused message {id} twice; it did not arrive. Send it again.") } else { format!("Could not confirm delivery of message {id}. Check the conversation before resending. No automatic retry.") };
                     e.emit_message("dispatch","you",&note,"send");
                     e.deliver(BOSS);
@@ -212,6 +239,11 @@ impl Engine {
             }
             CodexEvent::Exited { .. } => {
                 if a.ready {
+                    if let Some(item) = a.in_flight.take() {
+                        let id = s(&item.msg["id"]);
+                        let _ = fs::rename(&item.file,Path::new(&item.file).with_extension("rpc-uncertain"));
+                        self.emit_message("dispatch","you",&format!("Codex disconnected before confirming message {id}. Check the conversation before resending. No automatic retry."),"send");
+                    }
                     self.on_exit(BOSS, serial, 1);
                 }
                 return;
@@ -225,6 +257,23 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupted_delivery_is_not_replayed() {
+        let inbox = std::env::temp_dir().join(js::uuid());
+        fs::create_dir(&inbox).unwrap();
+        let msg = json!({"id":"test1","from":"user","to":"boss","kind":"send","text":"example","time":js::iso(now())});
+        let file = inbox.join("test1.json");
+        js::write_json(&file,&msg);
+        let mut item = Item { msg, file:file.to_string_lossy().into_owned(),previous:false,retried:false,setup:None };
+        reserve(&mut item).unwrap();
+        assert!(js::names(&inbox,".json").unwrap().is_empty());
+        item.retried=true;
+        reserve(&mut item).unwrap();
+        assert_eq!(interrupted(&inbox),vec!["test1"]);
+        assert!(interrupted(&inbox).is_empty());
+        assert!(inbox.join("test1.json.rpc-uncertain").exists());
+        fs::remove_dir_all(inbox).unwrap();
+    }
     #[test]
     fn opt_in_does_not_elevate_permissions() {
         let mut t = json!({"provider":"codex","extra":{"dispatch_approve":"auto"}});

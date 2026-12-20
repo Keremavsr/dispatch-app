@@ -6,7 +6,7 @@ In Settings, under Agents, turn on **Codex App Server**. Start or restart a Code
 
 This is a chat-only preview. The Boss uses a local stdio connection to the installed Codex CLI. Sign in to Codex with ChatGPT first. Dispatch checks the selected account before opening the thread and refuses API-key accounts in this mode. It never falls back to a separate API call. Normal plan limits apply. Manual compaction and interactive terminal prompts still require terminal mode. Unexpected approval requests are declined.
 
-The Boss role and workspace instructions go to the thread separately from user input. Each incoming message has a Dispatch id and sender. While a turn runs, Dispatch targets that turn with `turn/steer`. After a rejected steer it can start a new turn once the old turn has ended. A timeout is ambiguous. Check the conversation before resending.
+The Boss role and workspace instructions go to the thread separately from user input. Each incoming message has a Dispatch id and sender. While a turn runs, Dispatch targets that turn with `turn/steer`. After a rejected steer it can start a new turn once the old turn has ended. Dispatch moves the inbox file to .rpc-pending before contacting Codex. A timeout, disconnect or interrupted restart may leave delivery unconfirmed. Dispatch keeps the original file as .rpc-uncertain and warns you instead of replaying it. Check the conversation before resending. This also covers a crash between reserving the file and writing the request.
 
 ## Pick a template and read reports
 

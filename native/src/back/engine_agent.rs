@@ -270,6 +270,11 @@ impl Engine {
         }
         // Messages received while stopped are still on disk; the watcher reports a file once, so they are collected again now.
         let inbox = dot.join("inbox").join(name);
+        if name == "boss" {
+            for id in bridge::interrupted(&inbox) {
+                self.emit_message("dispatch","you",&format!("Delivery of message {id} was interrupted. Check the conversation before resending. No automatic retry."),"send");
+            }
+        }
         if let Some(mut files) = js::names(&inbox, ".json") { files.sort(); for f in files { let full = inbox.join(&f); if let Some(msg) = js::read_text(&full).as_deref().and_then(parse_message) && let Some(a) = self.agent_mut(name) { a.queue.push_back(Item { msg, file: full.to_string_lossy().into_owned(), previous: false, retried: false, setup: None }); } } }
         let _ = fs::write(dot.join("agents.json"), json!(self.processes.keys()).to_string());
         if rpc { return Ok(()) }
@@ -523,7 +528,7 @@ impl Engine {
     fn hold(&mut self, name: &str) { if let Some(mut a) = self.processes.remove(name) { self.hold_of(&mut a); self.processes.insert(name, a); } }
     fn hold_of(&mut self, a: &mut Agent) {
         a.blocked = true; self.clear(a.timer.take());
-        if a.submitting { a.submitting = false; if let Some(item) = a.in_flight.take() && !a.queue.iter().any(|x| x.file == item.file) { a.queue.push_front(item); } }
+        if a.submitting && !a.terminal.rpc() { a.submitting = false; if let Some(item) = a.in_flight.take() && !a.queue.iter().any(|x| x.file == item.file) { a.queue.push_front(item); } }
     }
     pub fn answer_trust(&mut self, name: &str) -> bool {
         let Some(a) = self.agent(name) else { return false };
@@ -999,7 +1004,7 @@ impl Engine {
         let target = id.and_then(|i| self.read_chat(name, i)); if id.is_some() && target.is_none() { bail!("Chat not found") }
         let provider = s(&sv["provider"]);
         if let Some(t) = &target && !self.demo && (!js::truthy(&t["sessionId"]) || !(["claude", "codex", "antigravity", "opencode", "local", "copilot"].contains(&provider.as_str()) || provider.starts_with("local:"))) { bail!("Cannot resume this {provider} chat: provider session ID or resume support is unavailable.") }
-        let queued: Vec<Item> = if let Some(mut old) = self.processes.remove(name) { self.clear(old.timer.take()); self.set_attention_of(name, &mut old, None); old.kill(); old.in_flight.into_iter().chain(old.queue).collect() } else { vec![] };
+        let queued: Vec<Item> = if let Some(mut old) = self.processes.remove(name) { self.clear(old.timer.take()); self.set_attention_of(name, &mut old, None); old.kill(); old.in_flight.into_iter().chain(old.queue).filter(|x| !x.file.ends_with(".rpc-pending")).collect() } else { vec![] };
         let chat = match &target { Some(t) => t.clone(), None => self.create_chat(name) };
         if name != "boss" { for prev in self.chats(name) { if prev["id"] != chat["id"] { let _ = fs::remove_file(self.chat_path(name, &s(&prev["id"]))); } } }
         if let Some(sv) = self.saved_mut(name) { sv["chatId"] = chat["id"].clone(); sv["sessionId"] = chat["sessionId"].clone(); sv["stopped"] = false.into(); } self.save_operation();
@@ -1019,6 +1024,7 @@ impl Engine {
 
     // ── The inbox: one message file ──
     pub fn inbox_file(&mut self, file: &str) {
+        if file.ends_with(".rpc-pending") || file.ends_with(".rpc-uncertain") { return }
         let inbox = self.dot().join("inbox"); let in_inbox = js::inside(&inbox.to_string_lossy(), file) || file.to_lowercase().starts_with(&inbox.to_string_lossy().to_lowercase());
         let Some(text) = js::read_text(Path::new(file)) else { return };
         let Some(msg) = parse_message(&text) else { if in_inbox { let _ = fs::remove_file(file); } return };
