@@ -25,12 +25,37 @@ try {
   for(let n=0;n<2;n++) run('send','--progress','--from','two','--to','boss','checking');
   assert.match(run('tasks','--brief','--id','second'),/1 total/);
   assert.equal(fs.readdirSync(path.join(home,'inbox','boss')).length,0);
+  const git=(...args)=>execFileSync('git',args,{cwd:dir,env,windowsHide:true,encoding:'utf8',timeout:12000});
+  git('init','--quiet');
+  git('add','new.txt');
+  git('-c','user.name=Dispatch Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgSign=false','commit','-qm','fixture');
+  const isolated=(action)=>run('tasks','--id','second','--workspace',action);
+  const firstAttempt=isolated('start').match(/^Attempt 1: (.+)$/m)[1];
+  const userFile=path.join(dir,'new.txt');
+  fs.writeFileSync(userFile,'concurrent edit');
+  fs.writeFileSync(path.join(firstAttempt,'new.txt'),'worker edit');
+  assert.match(isolated('diff'),/worker edit/);
+  const secondAttempt=isolated('reset').match(/^Attempt 2: (.+)$/m)[1];
+  assert.equal(fs.readFileSync(userFile,'utf8'),'concurrent edit');
+  assert.equal(fs.readFileSync(path.join(firstAttempt,'new.txt'),'utf8'),'worker edit');
+  assert.equal(fs.readFileSync(path.join(secondAttempt,'new.txt'),'utf8'),'fixture');
+  for(const attempt of [firstAttempt,secondAttempt]){
+    assert.equal(path.dirname(attempt),path.dirname(dir));
+    assert.match(path.basename(attempt),/^dispatch-task-[0-9]+$/);
+    git('worktree','remove','--force',attempt);
+  }
+  fs.writeFileSync(path.join(dir,'response.json'),JSON.stringify({test:[{ok:true}],irrelevant:'omitted'}));
+  const summary=run('summarize','--file','response.json','--fields','/test/0/ok');
+  assert.match(summary,/true/);
+  assert.doesNotMatch(summary,/omitted/);
+  const fingerprint=summary.match(/fingerprint ([0-9a-f]+)/)[1];
+  assert.match(run('summarize','--file','response.json','--fields','/test/0/ok','--since',fingerprint),/^unchanged/);
   next.status='done'; next.endedAt=new Date().toISOString();
   write('tasks.json',[first,next]);
   run('tasks','--id','second','--review','accepted');
   assert.match(run('tasks','--usage'),/accepted\t-\t1\tfirst/);
   assert.match(run('tasks','--id','first','--history'),/rework\tlogic/);
-  console.log('OK: routing, file claim, progress deduplication, quiet inbox, retry, review and history');
+  console.log('OK: isolation, reset, summary, routing, file claim, progress deduplication, quiet inbox, retry, review and history');
 } finally {
   // Only this run's newly created, isolated fixture directory.
   if(path.dirname(dir)===os.tmpdir() && path.basename(dir).startsWith('dispatch-cli-check-')) fs.rmSync(dir,{recursive:true,force:true});

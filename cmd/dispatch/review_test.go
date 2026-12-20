@@ -52,3 +52,10 @@ func TestLeadReview(t *testing.T) {
 		t.Fatal("board changed")
 	}
 }
+
+func TestReviewPathMatchesNativeRoutine(t *testing.T) {
+	c := taskCard{ID: "task123", StartedAt: "2026-01-01T00:00:01Z", Agent: "worker", Lead: "boss"}
+	if filepath.Base(reviewFile("tasks.json", c)) != "9d5df268755b848137558dbfdc4eeec68e9c5ed933d384040c29fc532c9676b4.json" {
+		t.Fatal("native review lookup mismatch")
+	}
+}

@@ -58,3 +58,13 @@ func TestSpawnRefRefusesSilentDrops(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutineRef(t *testing.T) {
+	ref, err := spawnRef(spawnOptions{Template: "built-in:analysis", Routine: true})
+	if err != nil || ref != "built-in:analysis+routine=once" {
+		t.Fatal(ref, err)
+	}
+	if _, err = spawnRef(spawnOptions{Prompt: "temporary", Set: set("prompt"), Routine: true}); err == nil {
+		t.Fatal("expected saved template")
+	}
+}
