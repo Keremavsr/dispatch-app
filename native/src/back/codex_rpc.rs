@@ -11,7 +11,7 @@
 //! Sign-in: ChatGPT only. The thread is forced to `forced_login_method = "chatgpt"` and `model_provider = "openai"`, an API key
 //! account is refused, and the key variables are taken out of the child's environment.
 //!
-//! Delivery: a message is written once. No request is ever sent again on its own; a timeout leaves the message's client id
+//! Delivery: a message is written once. No request is ever sent again on its own; a timeout, disconnect or invalid response leaves its id
 //! reserved, because the server may have taken it. The one exception is a steer the server answers with an error after the
 //! turn it named has ended: that message was not delivered, so it starts the next turn instead.
 //!
@@ -122,7 +122,7 @@ pub struct CodexError {
 impl CodexError {
     fn new(kind: ErrorKind, message: impl Into<String>) -> Self { Self { kind, message: message.into(), info: None, rpc_code: None } }
     /// True when the message may have been taken by Codex, so sending it again could duplicate it.
-    pub fn maybe_delivered(&self) -> bool { self.kind == ErrorKind::Timeout }
+    pub fn maybe_delivered(&self) -> bool { matches!(self.kind, ErrorKind::Timeout | ErrorKind::Protocol | ErrorKind::Closed) }
     fn from_turn(v: &Value) -> Self {
         let info = v.get("codexErrorInfo").filter(|x| !x.is_null()).cloned();
         let mut message = v["message"].as_str().unwrap_or("Codex turn failed").to_string();
@@ -889,6 +889,7 @@ mod tests {
         });
         let rpc = rpc.unwrap();
         assert_eq!(rpc.send("hello", "m1").unwrap_err().kind, ErrorKind::Closed);
+        assert_eq!(rpc.send("hello", "m1").unwrap_err().kind, ErrorKind::Duplicate);
         assert!(wait_for(&f, |e| e.iter().any(|e| matches!(e, CodexEvent::Exited { expected: false, .. }))));
         assert!(rpc.exited());
         assert_eq!(rpc.send("again", "m2").unwrap_err().kind, ErrorKind::Closed);
