@@ -9,6 +9,11 @@ import (
 )
 
 func main() {
+	// go generate runs in internal/theme. Never write package theme in tools/logogen.
+	if info, err := os.Stat("logo.go"); err != nil || !info.Mode().IsRegular() {
+		fmt.Fprintln(os.Stderr, "run go generate ./internal/theme from the module root")
+		os.Exit(1)
+	}
 	f, e := os.Open("../../assets/logo.png")
 	if e != nil {
 		panic(e)
