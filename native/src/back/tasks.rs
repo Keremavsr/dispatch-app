@@ -31,9 +31,14 @@ impl Board {
         if self.from.is_none() || !truthy(m) || is(m, "from", "dispatch") { return false } let (from, to) = (lit(m.get("from")), lit(m.get("to")));
         // A lead's new work: a plain send (not a question, not an answer) to an agent it leads.
         if is(m, "kind", "send") && !truthy(&m["reply_to"]) && from != to && lead_of(&to).as_ref() == Some(&from) {
+            // The same task arriving again (a replay after a restart, a resend) is the card it already has, not a new one.
+            if truthy(&m["id"]) && self.tasks.iter().any(|t| t["id"] == m["id"]) { return false }
             if let Some(t) = self.of(&to) { close(t, "done", Some("Superseded"), now); } let id = if truthy(&m["id"]) { m["id"].clone() } else { format!("{to}-{now}").into() }; let body = text(&m["text"]);
             self.tasks.push(json!({ "id": id, "agent": to, "lead": from, "title": title_of(&body), "text": body, "startedAt": if truthy(&m["time"]) { m["time"].clone() } else { iso(now).into() }, "status": "working", "endedAt": null })); return self.commit()
         }
+        // Replies to known cards must not finish another task. Question IDs still fall through.
+        if truthy(&m["reply_to"]) && let Some(t) = self.tasks.iter().find(|t| t["id"] == m["reply_to"])
+            && (!open(t) || !is(t, "agent", &from) || !is(t, "lead", &to)) { return false }
         // The agent reported back to its lead: done. Its own questions do not end the task.
         if matches!(m["kind"].as_str(), Some("send" | "reply")) && from != to && let Some(t) = self.of(&from) && is(t, "lead", &to) { close(t, "done", None, now); return self.commit() } false
     }
@@ -57,4 +62,27 @@ impl Board {
     /// Cards still open for agents that are no longer around.
     pub fn reconcile(&mut self, gone: impl Fn(&str) -> bool, now: i64) -> bool { if self.from.is_none() { return false } let mut any = false; for t in &mut self.tasks { if open(t) && gone(t["agent"].as_str().unwrap_or("")) { close(t, "stopped", Some("Stopped"), now); any = true; } } any && self.commit() }
     pub fn list(&self) -> Vec<Value> { self.tasks.clone() }
+}
+
+#[test]
+fn replay_and_late_reports_after_reopening() {
+    let path = std::env::temp_dir().join(super::js::uuid());
+    let mut b = Board::default();
+    b.open(Some(&path), None);
+    let lead = |_: &str| Some(String::from("boss"));
+    let job = |id: &str, to: &str| json!({"id":id,"from":"boss","to":to,"kind":"send","text":"job"});
+    let report = |id: &str, from: &str| json!({"reply_to":id,"from":from,"to":"boss","kind":"reply"});
+    assert!(b.message(&job("a","one"), lead, 1));
+    assert!(b.message(&job("b","two"), lead, 2));
+    assert!(b.message(&job("c","one"), lead, 3));
+    let mut b = Board::default();
+    b.open(Some(&path), None);
+    assert!(!b.message(&job("a","one"), lead, 4));
+    assert!(b.message(&report("b","two"), lead, 5));
+    assert!(!b.message(&report("a","one"), lead, 6));
+    assert_eq!(b.tasks.len(), 3);
+    assert!(open(&b.tasks[2]));
+    assert!(b.message(&report("c","one"), lead, 7));
+    assert!(!b.message(&report("c","one"), lead, 8));
+    fs::remove_file(path).unwrap();
 }
