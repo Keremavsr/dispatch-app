@@ -1,5 +1,4 @@
-0.2.11
-- **On another computer you now see all of its open projects.** Before, only its first project was there, and the tab above it carried the name of one of your own. The tabs are now those of the other computer: go between them, open and close projects. What is in front on its own screen stays as it is.
-- **Picking a project that is already open there works.** Nothing happened before.
-- **After a lost connection you are back in the project you were in.**
-- Both computers need this version for it. If only the sharing one has it, picking an open project under the plus works already.
+0.2.12
+- **Updates arrive reliably.** When one update was still being installed and you started the next one, the next one was lost and Dispatch stayed closed. It now waits its turn, and Dispatch opens again afterwards.
+- **Opening Dispatch in the middle of an update works.** It tells you that it is being updated and opens by itself in the new version.
+- This update itself is still started by the old version: press Update and wait until Dispatch opens again.
