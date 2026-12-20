@@ -137,6 +137,11 @@ func TestPrintResults(t *testing.T) {
 		t.Fatalf("questions and later work must stay out:\n%s", got)
 	}
 
+	got = run(taskOptions{Caller: "boss", Brief: true, ID: "t1aa"})
+	if !strings.Contains(got, "late note") || strings.Contains(got, "first part done") || !strings.Contains(got, "3 total") {
+		t.Fatalf("expected only the latest report: %s", got)
+	}
+
 	got = run(taskOptions{Caller: "boss", Results: true, ID: "t3cc"})
 	if strings.Contains(got, "late note") || strings.Count(got, "id m9") != 1 {
 		t.Fatalf("filtered task must only show its own report: %s", got)
@@ -177,7 +182,7 @@ func TestPrintResultsLongReport(t *testing.T) {
 	if err := os.WriteFile(board, []byte(`[{"id":"long0001","agent":"coder","lead":"boss","title":"Big","status":"done","startedAt":"2026-01-01T12:00:00Z","endedAt":"2026-01-01T12:10:00Z"}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	big := strings.Repeat("y", 200_000)
+	big := strings.Repeat("?", 200_000)
 	writeLog(t, logFile, logLine{ID: "big", From: "coder", To: "boss", Kind: "send", Text: big, Time: time.Date(2026, 1, 1, 12, 5, 0, 0, time.UTC)})
 	var out bytes.Buffer
 	if err := printResults(board, logFile, taskOptions{Caller: "boss", ID: "long0001"}, time.Date(2026, 1, 1, 13, 0, 0, 0, time.UTC), &out); err != nil {
@@ -185,5 +190,13 @@ func TestPrintResultsLongReport(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), big) {
 		t.Fatal("a report longer than a scanner line must come through whole")
+	}
+	out.Reset()
+	if err := printResults(board, logFile, taskOptions{Caller: "boss", Brief: true}, time.Now(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() > 1400 || !strings.Contains(out.String(), strings.Repeat("?", 480)+"?") ||
+		!strings.Contains(out.String(), "dispatch tasks --results --id long0001") {
+		t.Fatal("brief output must preserve Unicode and link to the full report")
 	}
 }

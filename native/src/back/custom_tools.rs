@@ -29,6 +29,25 @@ fn resolve_local(value: &str, origin: &str) -> String {
 }
 fn page_of(t: &Value) -> String { if truthy(&t["hidden"]) { String::new() } else { text(js::or(&t["page"], &t["detectedPage"])) } }
 
+#[test]
+fn tool_notes_keep_rules_and_share_log_instructions() {
+    let dir = std::env::temp_dir().join(js::uuid());
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("custom-tools.json");
+    js::write_json(&file, &json!([
+        {"name":"First","id":"first","agents":true,"command":"private-command","note":"Read only."},
+        {"name":"Second","id":"second","agents":true,"command":"private-command","note":"Ask before publishing."},
+        {"name":"Hidden","id":"hidden","agents":false,"note":"private-note"}
+    ])).unwrap();
+    let tools = Tools::new(&dir, Waits::default(), Box::new(|_,_| {}));
+    let prompt = tools.prompt(false);
+    assert_eq!(prompt.matches("<id>.log").count(), 1);
+    assert!(prompt.contains("[id first]: Read only.") && prompt.contains("[id second]: Ask before publishing."));
+    assert!(!prompt.contains("private") && prompt.contains("tell your lead"));
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
 struct Live { term: Arc<Term>, output: String, log: String, started: String, exit: Option<i64>, pending: String, save: bool }
 pub type Tell = dyn Fn(&str, Value) + Send + Sync;
 pub struct Waits { pub retry: Vec<u64>, pub slow: u64, pub most: u64 }
@@ -145,9 +164,12 @@ impl Tools {
     /// What agents are told about them. The boss may start and stop them; others report a broken one to their lead.
     pub fn prompt(&self, boss: bool) -> String {
         let l: Vec<String> = self.read().iter().filter(|t| truthy(&t["agents"])).map(|t| { let id = text(&t["id"]); let w = |k: &str| text(&t[k]);
-            format!("- {}{}{}", w("name"), if truthy(&t["command"]) { format!(" [id {id}] (Dispatch runs it for the user; its terminal output is in {}, read the end of it to see whether it is up or waiting for something)", self.log_file(&id).display()) } else { String::new() }, if truthy(&t["note"]) { format!(": {}", re!(r"\s*\n\s*").replace_all(&w("note"), " ")) } else { String::new() }) }).collect(); if l.is_empty() { return String::new() }
+            format!("- {}{}{}", w("name"), if truthy(&t["command"]) { format!(" [id {id}]") } else { String::new() }, if truthy(&t["note"]) { format!(": {}", re!(r"\s*\n\s*").replace_all(&w("note"), " ")) } else { String::new() }) }).collect(); if l.is_empty() { return String::new() }
         let manage = if boss { "If one is down or erroring, run dispatch tool log <id> and dispatch tool restart <id> (also list, start, stop); if its terminal waits for the user (a sign-in, a question), tell the user." } else { "If a custom tool is not running or its terminal waits for the user (a sign-in, a question), tell your lead; do not try to start it yourself." };
-        format!("\nCustom tools the user added (use them when they fit the task):\n{}\n{manage}", l.join("\n"))
+        let logs = if l.iter().any(|line| line.contains(" [id ")) {
+            format!(" Dispatch runs tools marked [id ...]. Check the end of {} for readiness or prompts.", self.log_file("<id>").display())
+        } else { String::new() };
+        format!("\nCustom tools the user added (use them when they fit the task):{logs}\n{}\n{manage}", l.join("\n"))
     }
     /// The last lines of a tool's log.
     pub fn tail(&self, id: &str, lines: i64) -> String { let t = match self.live(id) { Some(l) => l.lock().unwrap().log.clone(), None => js::read_text(&self.log_file(id)).unwrap_or_default() }; let l: Vec<&str> = t.split('\n').collect(); l[l.len().saturating_sub(lines.clamp(1, 200) as usize)..].join("\n") }
