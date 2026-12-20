@@ -189,6 +189,10 @@ func collectReports(logFile string, all, chosen []taskCard, caller string) (map[
 	var windows []window
 	byID := map[string]taskCard{}
 	for i, c := range all {
+		// A filtered-out task still owns its explicit replies.
+		if c.ID != "" {
+			byID[c.ID] = c
+		}
 		if !chosenID[c.ID] {
 			continue
 		}
@@ -197,9 +201,6 @@ func collectReports(logFile string, all, chosen []taskCard, caller string) (map[
 			continue
 		}
 		windows = append(windows, window{c, start, ends[i]})
-		if c.ID != "" {
-			byID[c.ID] = c
-		}
 	}
 	f, err := os.Open(logFile)
 	if os.IsNotExist(err) {
@@ -226,8 +227,10 @@ func collectReports(logFile string, all, chosen []taskCard, caller string) (map[
 			if json.Unmarshal(line, &m) == nil && (m.Kind == "send" || m.Kind == "reply") && m.From != m.To &&
 				party(m.To) == caller && (m.ID == "" || !seen[m.ID]) {
 				var home *taskCard
-				if c, ok := byID[m.ReplyTo]; ok && m.ReplyTo != "" && c.Agent == m.From && party(c.Lead) == caller {
-					home = &c
+				if c, ok := byID[m.ReplyTo]; ok {
+					if chosenID[c.ID] && c.Agent == m.From && party(c.Lead) == caller {
+						home = &c
+					}
 				} else {
 					for i := range windows {
 						w := &windows[i]

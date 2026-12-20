@@ -137,6 +137,11 @@ func TestPrintResults(t *testing.T) {
 		t.Fatalf("questions and later work must stay out:\n%s", got)
 	}
 
+	got = run(taskOptions{Caller: "boss", Results: true, ID: "t3cc"})
+	if strings.Contains(got, "late note") || strings.Count(got, "id m9") != 1 {
+		t.Fatalf("filtered task must only show its own report: %s", got)
+	}
+
 	got = run(taskOptions{Caller: "boss", Results: true, Agent: "coder"})
 	if !strings.Contains(got, "Second job") || strings.Count(got, "id m9") != 1 || strings.Contains(got, "late note on the first job\n--- report 2") {
 		t.Fatalf("second job, logged twice, reported once:\n%s", got)
