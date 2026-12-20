@@ -165,7 +165,7 @@ impl Tools {
         }
     }
     /// Pages that stay as they were left: those loaded from the start (Wolf), and those that ask for it themselves with the status
-    /// `{ keep: true }` (Yard: what is open, half-written YAML, a shell). The latter live from the first visit until Dispatch closes.
+    /// `{ keep: true }`, which any tool may send (see desktop/README.md). The latter live from the first visit until Dispatch closes.
     fn kept(&self, id: &str) -> bool { stays(self.tool(id), self.status.get(id)) }
     /// Which tool page is on the screen, if any.
     pub fn show(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {

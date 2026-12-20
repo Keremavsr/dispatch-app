@@ -26,3 +26,10 @@ A custom tool (Tools, Add a tool) that serves a local web screen gets a button i
 - Dispatch finds the port from the Page field, else the tool's command, else its note (`http://127.0.0.1:PORT`, `localhost`, or `[::1]`). Mention the address in the note.
 - Detection runs when the tool (re)starts and when Dispatch starts (short timeout, async, retried while the tool boots). The result is cached as `detectedPage` in `~/.dispatch/custom-tools.json`; a manual Page always wins. Only local addresses are accepted.
 - Hide the button with "Show in the rail" in the tool's edit form.
+- Dispatch closes a tool's page when you go elsewhere, and loads it again when you come back. A page that should stay as it was left (an open item, half-written text, a live connection) asks for it when it loads:
+
+  ```js
+  if (parent !== window) parent.postMessage({ type: 'dispatch:tool-status', status: { keep: true } }, '*')
+  ```
+
+  It is then only hidden, from the first visit until Dispatch closes. `document.hidden` is true meanwhile: pause polling, and refresh on `visibilitychange`. It costs the memory of an open browser tab, so ask only if something would be lost. Each status replaces the one before, so a page that sends other statuses puts `keep: true` in all of them.
