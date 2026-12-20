@@ -19,11 +19,12 @@ def lan():
     finally: s.close()
 class Computer:
     """One Dispatch with a home of its own."""
-    def __init__(s,name): s.name=name; s.home=os.path.join(base,name); s.project=os.path.join(s.home,name+'-project'); os.makedirs(s.home+'/tmp'); s.app=None
+    def __init__(s,name): s.name=name; s.home=os.path.join(base,name); s.project=os.path.join(s.home,name+'-project'); s.extra=os.path.join(s.home,name+'-extra'); os.makedirs(s.home+'/tmp'); s.app=None
     def settings(s,i,port):
         id=f'{str(i)*8}-1111-4111-8111-111111111111'; boss={'name':'boss','description':'Leads','provider':'claude','model':'claude-haiku-5-5','body':'Lead.','extra':{}}
         put(f'{s.project}/.dispatch/operations/{id}.json',{'id':id,'name':s.name,'created':'2026-12-19T10:00:00.000Z','agents':[{'name':'boss','template':boss,'task':''}]})
-        put(f'{s.project}/.dispatch/trust.json',{'trusted':True}); put(s.home+'/.dispatch/tabs.json',{'tabs':[s.project],'active':s.project})
+        put(f'{s.project}/.dispatch/trust.json',{'trusted':True}); put(s.home+'/.dispatch/tabs.json',{'tabs':[s.project]+([s.extra] if i==1 else []),'active':s.project})
+        if i==1: put(f'{s.extra}/.dispatch/operations/{id}.json',{'id':id,'name':'Extra','created':'2026-12-19T10:00:00.000Z','agents':[{'name':'boss','template':boss,'task':''}]}); put(f'{s.extra}/.dispatch/trust.json',{'trusted':True})
         for d in ('.dispatch','electron'): put(f'{s.home}/{d}/remote.json',{'port':port})
     def open(s):
         os.environ.update(DISPATCH_NATIVE_HOME=s.home,TEMP=s.home+'\\tmp',TMP=s.home+'\\tmp',DISPATCH_TEST_TABS='1'); os.environ.pop('DISPATCH_NATIVE_REHEARSAL',None)
@@ -43,7 +44,7 @@ class Computer:
             except (OSError,ValueError): continue
             if len(v)>1: return v
         return {}
-    def said(s,text): return any(text in open(f,encoding='utf8',errors='replace').read() for f in glob.glob(s.project+'/.dispatch/**/*.jsonl',recursive=True))
+    def said(s,text,where=None): return any(text in open(f,encoding='utf8',errors='replace').read() for f in glob.glob((where or s.project)+'/.dispatch/**/*.jsonl',recursive=True))
     def say(s,text): s.app.step('click label:"Message boss…"'); s.app.step('type '+text); s.app.step('key enter')
 port=free(); far,near=Computer('far'),Computer('near'); far.settings(1,port); near.settings(2,free())
 def typed(name):
@@ -61,11 +62,21 @@ try:
     check('it shows its link',far.there('id:rm-copy')); token=far.config().get('token',''); link=f'dispatch://{lan()}:{port}/{token}?name=far'
     near.open(); check('the other computer opens',near.ready()); near.to_sharing(); near.app.step('click label:"dispatch://…"'); near.app.step('type '+link); near.app.step('click id:rm-join')
     check('it connects with the link',near.there('id:remote-badge')); look(near,'connected'); near.app.step('click id:chat'); near.ready(); answers('connected','merhaba'); typed('yazdim')
+    check('its projects are the tabs',near.there('label:"far-project"') and near.there('label:"far-extra"') and near.there('label:"near-project"',False)); look(near,'tabs')
+    near.app.step('click label:"far-extra"'); near.ready(); near.say('ikinci'); check('the second project answers',near.there('label:"Received: ikinci"'))
+    check('it ran in that project',far.said('ikinci',far.extra) and not far.said('ikinci'),(far.said('ikinci',far.extra),far.said('ikinci')))
+    far.app.step('click id:chat'); time.sleep(1.5); look(far,'own')
+    check('the other computer keeps its own in front',far.app.bounds('label:"Received: ikinci"') is None and far.app.bounds('label:"Received: merhaba"') is not None)
+    near.app.step('click label:"far-project"'); check('and back',near.there('label:"Received: merhaba"') and near.there('label:"Received: ikinci"',False)); near.app.step('click label:"far-extra"'); check('once more',near.there('label:"Received: ikinci"'))
+    import urllib.request as web # a Dispatch before 0.2.11 knows no tabs: it asks for the folder, then reads what is there
+    old=lambda c,*v: json.load(web.urlopen(web.Request(f'http://{lan()}:{port}/invoke?token={token}&client=old',json.dumps({'channel':c,'args':v}).encode()),timeout=20)).get('value')
+    same=lambda x,y: os.path.normcase(os.path.normpath(x))==os.path.normcase(os.path.normpath(y))
+    was=old('info')['workspace']; old('workspace',far.extra); check('an older Dispatch gets to the other open project too',same(was,far.project) and same(old('info')['workspace'],far.extra)); check('and nothing moves on the screen there',far.there('label:"Received: merhaba"',limit=3))
     far.close(); check('a lost connection is said',near.there('id:rg-leave'))
-    far.open(); check('the shared computer is back',far.ready()); check('it connects again by itself',near.there('id:rg-leave',False)); answers('after its restart','tekrar')
+    far.open(); check('the shared computer is back',far.ready()); check('it connects again by itself',near.there('id:rg-leave',False)); check('in the project it was in',near.there('label:"Received: ikinci"')); near.app.step('click label:"far-project"'); near.ready(); answers('after its restart','tekrar')
     near.close(); near.open(); check('after a restart here it connects by itself',near.there('id:remote-badge') and near.ready()); answers('after a restart here','yine')
     far.to_sharing(); far.app.step('click id:rm-share'); check('with sharing off the connection ends',near.there('id:rg-leave')); look(near,'lost')
-    near.app.step('click id:rg-leave'); check('back on this computer',near.there('id:remote-badge',False) and not near.config().get('target')); near.ready(); near.say('burada')
+    near.app.step('click id:rg-leave'); check('back on this computer',near.there('id:remote-badge',False) and not near.config().get('target')); check('with its own project',near.there('label:"near-project"') and near.there('label:"far-extra"',False)); near.ready(); near.say('burada')
     check('it works here again',near.there('label:"Received: burada"') and near.said('burada') and not far.said('burada'))
 finally:
     for c in (near,far):

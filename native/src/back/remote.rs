@@ -59,7 +59,7 @@ fn reach_target(target: &Value) -> Value {
 const PAGE: &str = "Access-Control-Allow-Origin: null\r\n";
 pub type Serve = dyn Fn(&str, Value, &str) -> Result<Value> + Send + Sync;
 /// What is only told, with no answer: keystrokes and sizes.
-pub type Hear = dyn Fn(&str, Value) + Send + Sync;
+pub type Hear = dyn Fn(&str, Value, &str) + Send + Sync;
 struct Client { id: String, n: u64, stream: TcpStream }
 impl Client {
     /// False when it is gone. One that takes nothing any more is cut off, so that it notices and comes back.
@@ -124,7 +124,11 @@ impl Remote {
         if let Some(s) = self.stop.lock().unwrap().take() { s.store(true, Ordering::Relaxed); (self.awake)(false); }
         self.drop_clients(); for (_, d) in self.dialogs.lock().unwrap().drain() { let _ = d.send(json!({ "canceled": true, "filePaths": [] })); }
     }
-    /// An event of the first tab, for every computer that works here.
+    pub fn anyone(&self) -> bool { !self.clients.lock().unwrap().is_empty() }
+    /// What each computer that works here is told, if anything.
+    pub fn tell_each(&self, f: impl Fn(&str) -> Option<(String, Value)>) { self.clients.lock().unwrap().retain_mut(|c| f(&c.id).is_none_or(|(channel, value)| c.tell(&format!("data: {}\n\n", json!({ "channel": channel, "value": value }))))); }
+    pub fn tell(&self, client: &str, channel: &str, value: &Value) { self.tell_each(|c| (c == client).then(|| (channel.into(), value.clone()))) }
+    /// An event for every computer that works here.
     pub fn broadcast(&self, channel: &str, value: &Value) {
         let mut all = self.clients.lock().unwrap(); if all.is_empty() { return }
         let line = format!("data: {}\n\n", json!({ "channel": channel, "value": value })); all.retain_mut(|c| c.tell(&line));
@@ -169,7 +173,7 @@ impl Remote {
             match c { "remote-fs:list" => list_dir(a.get(0).and_then(Value::as_str).filter(|x| !x.is_empty())), "remote-fs:join" => Ok(js::join(&s(&a[0]), &s(&a[1])).into()), _ => { self.caller.lock().unwrap().push(client.clone()); let r = (self.serve)(c, a, &client); let mut l = self.caller.lock().unwrap(); if let Some(i) = l.iter().rposition(|x| *x == client) { l.remove(i); } r } }
         };
         match req.path.as_str() {
-            "/send" => { (self.hear)(&channel, args); httpd::json(200, &json!({ "ok": true })) }
+            "/send" => { (self.hear)(&channel, args, &client); httpd::json(200, &json!({ "ok": true })) }
             "/invoke" => match call(&channel, args) { Ok(v) => httpd::json(200, &json!({ "value": v })), Err(e) if e.to_string().starts_with("No handler") => httpd::json(404, &json!({ "error": e.to_string() })), Err(e) => httpd::json(200, &json!({ "error": e.to_string() })) },
             _ => httpd::json(404, &json!({ "error": "Not found" })),
         }
@@ -187,12 +191,14 @@ fn list_dir(target: Option<&str>) -> Result<Value> {
 pub type Tell = dyn Fn(&str, Value) + Send + Sync;
 pub type Local = dyn Fn(&str, Value) -> Result<Value> + Send + Sync;
 pub struct Away { me: Weak<Away>, st: Mutex<AwaySt>, tell: Box<Tell>, local: Box<Local>, ear: AtomicU64, client: String, asked: Mutex<HashMap<String, mpsc::Sender<Value>>>, line: Mutex<Option<mpsc::Sender<(String, Value)>>> }
-#[derive(Default)] struct AwaySt { target: Value, state: String, error: String, versions: Value, later: String }
+#[derive(Default)] struct AwaySt { tabs: bool, front: String, target: Value, state: String, error: String, versions: Value, later: String }
 fn older(a: &str, b: &str) -> bool { let p = |s: &str| s.split('.').map(|x| x.parse::<f64>().unwrap_or(0.)).collect::<Vec<_>>(); let (x, y) = (p(a), p(b)); for i in 0..3 { let (u, v) = (x.get(i).copied().unwrap_or(0.), y.get(i).copied().unwrap_or(0.)); if u != v { return u < v } } false }
 impl Away {
     pub fn new(tell: Box<Tell>, local: Box<Local>) -> Arc<Self> { Arc::new_cyclic(|me| Self { me: me.clone(), st: Mutex::new(AwaySt { state: "local".into(), ..Default::default() }), tell, local, ear: AtomicU64::new(0), client: js::uuid(), asked: Default::default(), line: Default::default() }) }
     pub fn on(&self) -> bool { self.st.lock().unwrap().target.is_object() }
     pub fn state(&self) -> Value { let st = self.st.lock().unwrap(); json!({ "state": st.state, "error": st.error, "versions": st.versions, "name": s(&st.target["name"]), "host": s(&st.target["hosts"][0]) }) }
+    /// The other computer shows all of its projects, and this window goes between them by itself.
+    pub fn tabs(&self) -> bool { self.st.lock().unwrap().tabs }
     fn set(&self, state: &str, error: &str) { { let mut st = self.st.lock().unwrap(); st.state = state.into(); st.error = error.into(); } (self.tell)("remote:state", self.state()); }
     fn there(&self, p: &str) -> Result<String> { let t = self.st.lock().unwrap().target.clone(); if !t.is_object() { bail!("Not connected") } Ok(format!("http://{}:{}{p}?token={}&client={}", s(&t["hosts"][0]), t["port"].as_u64().unwrap_or(0), enc(&s(&t["token"])), self.client)) }
     fn post(&self, p: &str, payload: &Value) -> Result<Value> { self.post_in(p, payload, 600) }
@@ -237,13 +243,15 @@ impl Away {
         while self.ear.load(Ordering::Relaxed) == era {
             if let Ok((code, lines)) = self.events() {
                 if code != 200 { if self.ear.load(Ordering::Relaxed) == era { self.set("failed", "The other computer refused the connection. Its link may have changed."); } return }
-                self.set("connected", ""); if let Some(me) = self.me.upgrade() { std::thread::spawn(move || me.compare()); }
+                let front = self.st.lock().unwrap().front.clone(); let there = self.invoke("tabs:enter", json!([front])).ok(); self.st.lock().unwrap().tabs = there.is_some();
+                self.set("connected", ""); if let Some(v) = there { self.st.lock().unwrap().front = s(&v["shown"]["path"]); (self.tell)("tab-shown", v["shown"].clone()); (self.tell)("tabs", v["tabs"].clone()); } if let Some(me) = self.me.upgrade() { std::thread::spawn(move || me.compare()); }
                 for line in lines.lines() {
                     if self.ear.load(Ordering::Relaxed) != era { return }
                     let Ok(line) = line else { break }; let Some(data) = line.strip_prefix("data: ") else { continue }; let Ok(mut v) = serde_json::from_str::<Value>(data) else { continue };
                     let channel = s(&v["channel"]); let value = v["value"].take();
                     if channel == "remote:clipboard" { if s(&value["client"]) == self.client { (self.tell)("desk", json!({ "op": "copy", "text": s(&value["text"]) })); } continue }
                     if channel == "remote:dialog" { if s(&value["client"]) == self.client { (self.tell)(&channel, value); } continue }
+                    if channel == "tabs" || channel == "tab-shown" { if self.tabs() { if channel == "tab-shown" { self.st.lock().unwrap().front = s(&value["path"]); } (self.tell)(&channel, value); } continue }
                     if !super::app::local_channel(&channel) && !super::app::SHARED.contains(&channel.as_str()) { (self.tell)(&channel, value); }
                 }
             }
@@ -254,7 +262,7 @@ impl Away {
             let t = self.st.lock().unwrap().target.clone(); let r = reach_target(&t); let mut st = self.st.lock().unwrap(); if r["ok"] == json!(true) && st.target == t && self.ear.load(Ordering::Relaxed) == era { st.target = r["target"].clone(); }
         }
     }
-    pub fn leave(&self) { self.ear.fetch_add(1, Ordering::Relaxed); { let mut st = self.st.lock().unwrap(); st.target = Value::Null; st.versions = Value::Null; } self.set("local", ""); }
+    pub fn leave(&self) { self.ear.fetch_add(1, Ordering::Relaxed); { let mut st = self.st.lock().unwrap(); st.target = Value::Null; st.versions = Value::Null; st.tabs = false; st.front.clear(); } self.set("local", ""); }
     pub fn answer(&self, id: &str, result: Value) -> Result<Value> { if let Some(t) = self.asked.lock().unwrap().remove(id) { let _ = t.send(result); return Ok(json!(true)) } self.post("/dialog", &json!({ "id": id, "result": result }))?; Ok(json!(true)) }
     pub fn list(&self, dir: &Value) -> Result<Value> { Ok(self.post("/invoke", &json!({ "channel": "remote-fs:list", "args": if js::truthy(dir) { json!([dir]) } else { json!([]) } }))?["value"].take()) }
     // ── Two computers, two versions: the window offers to update the older one ──
@@ -331,7 +339,7 @@ mod tests {
     fn until(what: &str, f: impl Fn() -> bool) { for _ in 0..150 { if f() { return } std::thread::sleep(Duration::from_millis(100)); } panic!("never: {what}") }
     fn home(name: &str, v: Value) -> PathBuf { let d = std::env::temp_dir().join(format!("dispatch-remote-{name}-{}", js::uuid())); std::fs::create_dir_all(&d).unwrap(); js::write_json(&d.join("remote.json"), &v).unwrap(); d }
     fn host(dir: &Path) -> Arc<Remote> { host_that(dir, Default::default()) }
-    fn host_that(dir: &Path, told: Arc<Mutex<String>>) -> Arc<Remote> { Remote::new(dir, Box::new(|c, a, _| if c == "update:status" { Ok(json!({ "current": "0.2.9" })) } else { Ok(json!([c, a])) }), Box::new(move |c, a| if c == "input" { told.lock().unwrap().push_str(&s(&a[1])); }), Box::new(|_| {})) }
+    fn host_that(dir: &Path, told: Arc<Mutex<String>>) -> Arc<Remote> { Remote::new(dir, Box::new(|c, a, _| if c == "update:status" { Ok(json!({ "current": "0.2.9" })) } else { Ok(json!([c, a])) }), Box::new(move |c, a, _| if c == "input" { told.lock().unwrap().push_str(&s(&a[1])); }), Box::new(|_| {})) }
     type Heard = Arc<Mutex<Vec<(String, Value)>>>;
     fn window() -> (Arc<Away>, Heard) { let h: Heard = Default::default(); let h2 = h.clone(); (Away::new(Box::new(move |c, v| h2.lock().unwrap().push((c.into(), v))), Box::new(|_, _| Ok(json!({ "current": "0.2.9" })))), h) }
     fn state(a: &Away, s: &str) -> bool { a.state()["state"] == s }

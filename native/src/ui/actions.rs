@@ -108,7 +108,7 @@ impl Shell {
     /// Under the plus: a tab without a folder, a folder to choose, and the projects used last.
     pub fn project_menu(&mut self, cx: &mut Context<Self>) {
         self.store.update(cx, |s, cx| s.load_recent(cx)); let s = self.store.read(cx); let open: Vec<String> = s.tabs["tabs"].as_array().into_iter().flatten().filter_map(|t| t["path"].as_str().map(|p| p.to_lowercase())).collect();
-        let mut l = vec![Item::new("New tab without a folder", |s, _, cx| s.tab_call("tabs:open-blank", json!([]), cx)).icon("chat"), Item::new("Open folder…", |s, _, cx| s.open_project(cx)).icon("folder")];
+        let mut l = vec![]; if s.tabs["single"] != json!(true) { l.push(Item::new("New tab without a folder", |s, _, cx| s.tab_call("tabs:open-blank", json!([]), cx)).icon("chat")); } l.extend([Item::new("Open folder…", |s, _, cx| s.open_project(cx)).icon("folder")]);
         for (i, w) in s.recent.iter().filter(|w| !open.contains(&w.to_lowercase())).take(8).enumerate() { let p = w.clone(); let name = w.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(w).to_string(); l.push(Item::new(name, move |s, _, cx| s.tab("tabs:open", json!(p), cx)).under(w.clone()).line(i == 0)); }
         let at = super::kit::placed("tab-new"); self.open_menu(point(at.left(), at.bottom() + px(6.)), l, cx); self.tab_menu = true;
     }
@@ -119,7 +119,7 @@ impl Shell {
     }
     /// Opens, switches to or closes a project tab, then reads the project that is in front now.
     pub fn tab(&mut self, channel: &'static str, arg: Value, cx: &mut Context<Self>) { self.tab_call(channel, json!([arg]), cx) }
-    pub fn tab_call(&mut self, channel: &'static str, args: Value, cx: &mut Context<Self>) { let channel = if channel == "tabs:open" && crate::core::away() { "workspace" } else { channel }; /* tabs are folders of this computer */ if matches!(channel, "tabs:open" | "workspace" | "tabs:open-blank") { self.store.update(cx, |s, cx| { s.opening = Some("Opening workspace"); cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_secs(15)).await; let _ = this.update(cx, |s: &mut crate::model::Store, cx| { s.opening = None; cx.notify(); }); }).detach(); }); } self.store.update(cx, |s, cx| s.call(channel, args, cx, move |s, _, cx| if !channel.starts_with("tabs:") { s.reopen(cx) } else {
+    pub fn tab_call(&mut self, channel: &'static str, args: Value, cx: &mut Context<Self>) { let channel = if channel == "tabs:open" && self.store.read(cx).tabs["single"] == json!(true) { "workspace" } else { channel }; /* another computer with a Dispatch before 0.2.11 */ if matches!(channel, "tabs:open" | "workspace" | "tabs:open-blank") { self.store.update(cx, |s, cx| { s.opening = Some("Opening workspace"); cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_secs(15)).await; let _ = this.update(cx, |s: &mut crate::model::Store, cx| { s.opening = None; cx.notify(); }); }).detach(); }); } self.store.update(cx, |s, cx| s.call(channel, args, cx, move |s, _, cx| if !channel.starts_with("tabs:") { s.reopen(cx) } else {
             // The core says by itself that another tab is in front; the folder may also be the one that already was.
             cx.spawn(async move |this, cx| { cx.background_executor().timer(std::time::Duration::from_millis(400)).await; let _ = this.update(cx, |s: &mut crate::model::Store, cx| if s.opening == Some("Opening workspace") { s.opening = None; cx.notify(); }); }).detach();
         })); }

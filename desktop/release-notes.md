@@ -1,6 +1,5 @@
-0.2.10
-- **Tools from the Market update themselves.** When Dispatch opens, each one gets its newest version before it starts, so nothing restarts while you use it. A switch at the top of the Market turns this off. Tools that run from a folder of your own are left alone.
-- **Yard is in the Market**: your Kubernetes clusters on one page, every app from its web address to its disk, what is broken and why.
-- **A tool update no longer stops** because npm had changed a file in the tool's folder, and one that failed halfway is tried again at the next start.
-- **The Market has an install script for the Mac.** Before, it only had the one for Windows.
-- **Tools in the Market show their own icons** before they are installed.
+0.2.11
+- **On another computer you now see all of its open projects.** Before, only its first project was there, and the tab above it carried the name of one of your own. The tabs are now those of the other computer: go between them, open and close projects. What is in front on its own screen stays as it is.
+- **Picking a project that is already open there works.** Nothing happened before.
+- **After a lost connection you are back in the project you were in.**
+- Both computers need this version for it. If only the sharing one has it, picking an open project under the plus works already.

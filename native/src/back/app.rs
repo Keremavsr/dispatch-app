@@ -46,7 +46,8 @@ struct St {
 pub struct App {
     me: Weak<App>, st: Mutex<St>, emit: Box<Emit>, opts: engine::Opts, bin_dir: PathBuf,
     pub telegram: Arc<Telegram>, pub tools: Arc<Tools>, pub bellyflop: Arc<Bellyflop>, pub live: Arc<Live>, pub whisper: Arc<Whisper>, pub updater: Arc<Updater>,
-    pub remote: Arc<Remote>, pub away: Arc<Away>, pub mobile: Arc<Mobile>,
+    /// Other computers that work here: the project each one looks at, and whether it knows about tabs (0.2.11 and newer).
+    guests: Mutex<HashMap<String, (u64, bool)>>, pub remote: Arc<Remote>, pub away: Arc<Away>, pub mobile: Arc<Mobile>,
     /// Held while it is decided which tab an event belongs to and it is passed on, so none lands in the project beside it.
     front: Mutex<()>, asked: Mutex<HashMap<String, mpsc::Sender<Value>>>, keys: Mutex<HashMap<String, Arc<dyn Fn() + Send + Sync>>>, notes: Mutex<Vec<(String, u64)>>,
 }
@@ -69,7 +70,7 @@ impl Host for TabHost {
     fn usage(&self, all: &Value) -> bool { let Some(a) = self.app() else { return false }; for t in a.tabs() { let v = all.clone(); t.handle.post(move |e| e.on_usage(&v)); } true }
     fn send(&self, channel: &str, value: Value) { if let Some(a) = self.app() { a.tab_event(self.id, channel, value); } }
     fn free(&self, folder: &str) -> bool { self.app().is_none_or(|a| a.tabs().iter().all(|t| t.id == self.id || { let i = t.info(); i.needs_folder || !same(&i.workspace, folder) })) }
-    fn focus_folder(&self, folder: &str) { if let Some(a) = self.app() && let Some(t) = a.tabs().into_iter().find(|t| { let i = t.info(); !i.needs_folder && same(&i.workspace, folder) }) { a.activate(t.id); } }
+    fn focus_folder(&self, folder: &str) { if let Some(a) = self.app() && let Some(t) = a.tabs().into_iter().find(|t| { let i = t.info(); !i.needs_folder && same(&i.workspace, folder) }) { match a.remote.caller() { Some(c) => a.guest_goes(&c, t.id), None => a.activate(t.id) } } }
     fn changed(&self) { if let Some(a) = self.app() { a.refresh(self.id, |a| { a.save_tabs(); a.broadcast_tabs(None); }); } }
     fn boss_done(&self, text: &str) { if let Some(a) = self.app() { a.notify_boss_done(self.id, text); } }
     fn custom_tools_prompt(&self, boss: bool) -> String { self.app().map(|a| a.tools.prompt(boss)).unwrap_or_default() }
@@ -127,10 +128,10 @@ impl App {
             let bf = Bellyflop::new(local_ai::LocalAi::new(local_ai::Vault::default()), &exe);
             let live = Live::new(bf.clone(), Arc::new(AppStrip(me.clone())));
             let m = me.clone(); let updater = Updater::new(Box::new(move |c, v| { if let Some(a) = m.upgrade() { a.broadcast(c, v); } }), opts.packaged);
-            let (m, m2, m3) = (me.clone(), me.clone(), me.clone()); let remote = Remote::new(&dir, Box::new(move |c, a, client| m.upgrade().map(|x| x.serve(c, a, client)).unwrap_or_else(|| Err(anyhow!("Dispatch is closing")))), Box::new(move |c, a| if let Some(t) = m3.upgrade().and_then(|x| x.tabs().into_iter().next()) { t.handle.send(c, a); }), Box::new(move |on| if let Some(a) = m2.upgrade() { a.tell_desk("awake", json!({ "on": on })); }));
+            let (m, m2, m3) = (me.clone(), me.clone(), me.clone()); let remote = Remote::new(&dir, Box::new(move |c, a, client| m.upgrade().map(|x| x.serve(c, a, client)).unwrap_or_else(|| Err(anyhow!("Dispatch is closing")))), Box::new(move |c, a, client| if let Some(t) = m3.upgrade().and_then(|x| x.guest_tab(client)) { t.handle.send(c, a); }), Box::new(move |on| if let Some(a) = m2.upgrade() { a.tell_desk("awake", json!({ "on": on })); }));
             let (m, m2) = (me.clone(), me.clone()); let away = Away::new(Box::new(move |c, v| { if let Some(a) = m.upgrade() { (a.emit)(c, v); } }), Box::new(move |c, a| m2.upgrade().ok_or_else(|| anyhow!("Dispatch is closing"))?.own(c, &a, None).unwrap_or_else(|| Err(anyhow!("No handler for {c}")))));
             let m = me.clone(); let mobile = Mobile::new(&dir, Box::new(move |c, a| m.upgrade().ok_or_else(|| anyhow!("Dispatch is closing"))?.mobile_call(c, a)));
-            App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, remote, away, mobile, front: Default::default(), asked: Default::default(), keys: Default::default(), notes: Default::default() }
+            App { me: me.clone(), st: Mutex::new(St { seen: (false, true, false), ..Default::default() }), emit, opts, bin_dir, telegram, tools, bellyflop: bf, live, whisper: Arc::new(Whisper::new(Duration::from_secs(600))), updater, guests: Default::default(), remote, away, mobile, front: Default::default(), asked: Default::default(), keys: Default::default(), notes: Default::default() }
         });
         let a = app.clone(); app.telegram.on_change(move |s| { a.broadcast("telegram", s); for t in a.tabs() { t.handle.post(|e| e.on_telegram_change()); } });
         let a = app.clone(); app.mobile.on_status(move |s| a.broadcast("mobile:status", s));
@@ -145,9 +146,10 @@ impl App {
 
     // ── The window ──
     /// An event for the window, as the tab in front would have passed it on.
-    fn tell_window(&self, channel: &str, value: Value) { if !self.away.on() || local_channel(channel) || SHARED.contains(&channel) { (self.emit)(channel, value); } }
+    /// While it works on another computer, the tabs in the window are those of that computer.
+    fn tell_window(&self, channel: &str, value: Value) { if matches!(channel, "tabs" | "tab-shown") && self.away.on() { return } if !self.away.on() || local_channel(channel) || SHARED.contains(&channel) { (self.emit)(channel, value); } }
     /// To every tab: the one in front shows it, another computer that works here hears it too.
-    pub fn broadcast(&self, channel: &str, value: Value) { self.remote.broadcast(channel, &value); self.tell_window(channel, value); }
+    pub fn broadcast(&self, channel: &str, value: Value) { if channel == "tabs" { self.tell_guests_tabs(); } else { self.remote.broadcast(channel, &value); } self.tell_window(channel, value); }
     fn tab_event(&self, id: u64, channel: &str, value: Value) {
         self.tell_others(id, channel, &value); let _one = self.front.lock().unwrap();
         if self.st.lock().unwrap().active == Some(id) { self.tell_window(channel, value); }
@@ -156,8 +158,42 @@ impl App {
     }
     /// Another computer that works here, and the phone.
     fn tell_others(&self, id: u64, channel: &str, value: &Value) {
-        if self.st.lock().unwrap().tabs.first().is_some_and(|t| t.id == id) { self.remote.broadcast(channel, value); }
+        if channel != "tab-shown" && self.remote.anyone() {
+            let first = self.st.lock().unwrap().tabs.first().map(|t| t.id); let guests = self.guests.lock().unwrap();
+            self.remote.tell_each(|c| match guests.get(c) {
+                Some((t, _)) if *t == id => Some((channel.into(), value.clone())), Some((_, true)) if BEHIND.contains(&channel) => Some(("behind".into(), json!({ "id": id, "channel": channel, "value": value }))),
+                None if first == Some(id) => Some((channel.into(), value.clone())), _ => None });
+        }
         if let Some(t) = self.tab(id) { self.mobile.tab_event(&t.info().workspace, t.open(), channel, value); }
+    }
+    // ── Another computer looks at one project at a time, whatever is in front here ──
+    fn guest_tab(&self, client: &str) -> Option<Arc<Tab>> { let id = self.guests.lock().unwrap().get(client).map(|g| g.0); id.and_then(|i| self.tab(i)).or_else(|| self.tabs().into_iter().next()) }
+    fn shown(&self, id: u64) -> Value { let info = self.tab(id).map(|t| t.info()).unwrap_or_default(); json!({ "id": id, "path": info.workspace, "needsFolder": info.needs_folder }) }
+    fn guest_state(&self, id: u64) -> Value { let mut v = self.tabs_state(None); for t in v["tabs"].as_array_mut().into_iter().flatten() { t["active"] = json!(t["id"] == id); } v }
+    fn tell_guests_tabs(&self) { if !self.remote.anyone() { return } let g = self.guests.lock().unwrap(); for (c, (id, _)) in g.iter().filter(|x| x.1.1) { self.remote.tell(c, "tabs", &self.guest_state(*id)); } }
+    fn guest_goes(&self, client: &str, id: u64) {
+        let Some(t) = self.tab(id) else { return }; *t.loaded.lock().unwrap() = true; let shown = self.shown(id);
+        { let mut g = self.guests.lock().unwrap(); let e = g.entry(client.into()).or_insert((id, false)); e.0 = id; if e.1 { self.remote.tell(client, "tab-shown", &shown); } } self.tell_guests_tabs();
+    }
+    /// The tab calls of another computer. `tabs:enter` is its first one, with the folder it looked at before; without one it starts with what is in front here.
+    fn guest_tabs(&self, channel: &str, a: &Value, client: &str) -> Option<Result<Value>> {
+        let now = self.guest_tab(client).map(|t| t.id); let id = || arg(a, 0).as_u64();
+        let open = |folder: &str| -> Result<Value> {
+            let Some((id, blank)) = self.opened(folder, now)? else { return Ok(Value::Null) }; self.save_tabs(); self.broadcast_tabs(None); self.guest_goes(client, id);
+            if let Some(b) = blank && self.st.lock().unwrap().active != Some(b) && !self.guests.lock().unwrap().values().any(|g| g.0 == b) { self.close_tab(b)?; } Ok(id.into())
+        };
+        Some(match channel {
+            "tabs:enter" => {
+                let was = s(&arg(a, 0)); let t = self.open_tabs().into_iter().find(|t| !was.is_empty() && same(&t.info().workspace, &was)).or_else(|| self.active()).or_else(|| self.tabs().into_iter().next())?;
+                self.guests.lock().unwrap().insert(client.into(), (t.id, true)); Ok(json!({ "shown": self.shown(t.id), "tabs": self.guest_state(t.id) }))
+            }
+            "tabs:list" => Ok(self.guest_state(now.unwrap_or(0))),
+            "tabs:switch" => { if let Some(i) = id() { self.guest_goes(client, i); } Ok(json!(true)) }
+            "tabs:step" => { let tabs = self.tabs(); let n = tabs.len(); if let Some(i) = tabs.iter().position(|t| Some(t.id) == now) { self.guest_goes(client, tabs[if super::vault_tools::number(&arg(a, 0)) < 0.0 { i + n - 1 } else { i + 1 } % n].id); } Ok(json!(true)) }
+            "tabs:open" => open(&s(&arg(a, 0))),
+            "tabs:open-blank" => self.chat_folder().and_then(|f| open(&f)),
+            _ => return None,
+        })
     }
     fn send_to(&self, id: Option<u64>, channel: &str, value: Value) { if let Some(id) = id { self.tab_event(id, channel, value) } }
     fn send_active(&self, channel: &str, value: Value) { let id = self.st.lock().unwrap().active; self.send_to(id, channel, value) }
@@ -214,7 +250,7 @@ impl App {
         self.st.lock().unwrap().tabs.push(tab.clone()); tab
     }
     pub fn activate(&self, id: u64) {
-        let info = self.tab(id).map(|t| t.info()).unwrap_or_default(); let shown = json!({ "id": id, "path": info.workspace, "needsFolder": info.needs_folder });
+        let shown = self.shown(id);
         let from = { let _one = self.front.lock().unwrap(); let from = { let mut st = self.st.lock().unwrap(); if st.active == Some(id) || !st.tabs.iter().any(|t| t.id == id) { return } let from = st.active.and_then(|a| st.tabs.iter().position(|t| t.id == a)); st.active = Some(id); from }; self.tell_window("tab-shown", shown); from };
         if let Some(t) = self.tab(id) { *t.loaded.lock().unwrap() = true; }
         self.save_tabs(); self.broadcast_tabs(from); self.tell_others(id, "tab-shown", &Value::Null);
@@ -224,18 +260,21 @@ impl App {
         if n == 1 { bail!("This is the last tab.") }
         tab.handle.quit();
         let next = { let mut st = self.st.lock().unwrap(); st.tabs.remove(i); if st.tg_default == Some(id) { st.tg_default = None; } if st.active == Some(id) { st.active = None; Some(st.tabs[i.min(st.tabs.len() - 1)].id) } else { None } };
+        let near = { let st = self.st.lock().unwrap(); st.tabs[i.min(st.tabs.len() - 1)].id }; let moved: Vec<String> = self.guests.lock().unwrap().iter().filter(|g| g.1.0 == id).map(|g| g.0.clone()).collect(); for c in moved { self.guest_goes(&c, near); }
         match next { Some(n) => self.activate(n), None => { self.save_tabs(); self.broadcast_tabs(None); } }
         Ok(())
     }
     pub fn open_tab(&self, folder: &str, caller: Option<u64>) -> Result<Value> {
-        let folder = if folder.is_empty() { match self.pick(json!({ "mode": "open", "title": "Open a project in a new tab", "folder": true })) { Some(f) => f, None => return Ok(Value::Null) } } else { folder.to_string() };
+        let Some((id, blank)) = self.opened(folder, caller)? else { return Ok(Value::Null) }; self.activate(id); if let Some(b) = blank { let _ = self.close_tab(b); } Ok(id.into())
+    }
+    /// The tab of a folder, a new one when it is not open yet, and the empty tab it takes the place of. Nothing when no folder was chosen.
+    fn opened(&self, folder: &str, caller: Option<u64>) -> Result<Option<(u64, Option<u64>)>> {
+        let folder = if folder.is_empty() { match self.pick(json!({ "mode": "open", "title": "Open a project in a new tab", "folder": true })) { Some(f) => f, None => return Ok(None) } } else { folder.to_string() };
         match std::fs::metadata(&folder) { Ok(m) if m.is_dir() => {} Ok(_) => bail!("Not a folder."), Err(_) => bail!("ENOENT: no such file or directory, stat '{folder}'") }
-        if let Some(t) = self.open_tabs().into_iter().find(|t| same(&t.info().workspace, &folder)) { self.activate(t.id); return Ok(t.id.into()) }
+        if let Some(t) = self.open_tabs().into_iter().find(|t| same(&t.info().workspace, &folder)) { return Ok(Some((t.id, None))) }
         let blank = caller.and_then(|c| self.tab(c)).filter(|t| t.info().needs_folder);
         if blank.is_none() && self.tabs().len() >= MAX_TABS { bail!("Up to {MAX_TABS} projects can be open. Close a tab first.") }
-        let tab = self.create_tab(Some(&folder)); self.activate(tab.id);
-        if let Some(b) = blank { let _ = self.close_tab(b.id); }
-        Ok(tab.id.into())
+        Ok(Some((self.create_tab(Some(&folder)).id, blank.map(|b| b.id))))
     }
     /// A tab without a project gets a folder of its own, "Dispatch Chats/Chat 1"; one opened and never used is taken again.
     fn chat_folder(&self) -> Result<String> {
@@ -392,6 +431,11 @@ impl App {
     /// One call of the window. App channels are answered here, the rest by the tab in front (or another computer).
     pub fn invoke(&self, channel: &str, a: Value) -> Result<Value> {
         if let Some(h) = test_hook() { match channel { "voice:status" => return Ok(json!({ "installed": true, "mic": "" })), "voice:warm" => return Ok(json!(true)), "voice:transcribe" => { let n = h.words.fetch_add(1, std::sync::atomic::Ordering::Relaxed); return Ok(json!(["Merhaba", "Merhaba dünya", "Merhaba dünya nasılsın"][n.min(2)])) } _ => {} } }
+        if self.away.on() && channel.starts_with("tabs:") {
+            if self.away.tabs() { return self.away.invoke(channel, a) } // a Dispatch before 0.2.11 shows one project only
+            if channel == "tabs:list" { let i = self.away.invoke("info", json!([]))?; let p = s(&i["workspace"]); return Ok(json!({ "max": MAX_TABS, "single": true, "tabs": [{ "id": 0, "name": js::basename(&p), "path": p, "active": true }] })) }
+            bail!("Update Dispatch on the other computer to switch between its projects.")
+        }
         if self.away.on() && !local_channel(channel) { return self.away.invoke(channel, a) }
         if let Some(r) = self.own(channel, &a, None) { return r }
         let t = self.active().ok_or_else(|| anyhow!("This project tab is closed."))?; t.handle.invoke(channel, a)
@@ -484,7 +528,7 @@ impl App {
             "remote:state" => Ok(self.away.state()),
             "remote:retry" => Ok(self.away.reach_out(&self.remote)),
             "remote:join" => self.remote.connect(&s(&arg(a, 0))).map(|_| self.away.reach_out(&self.remote)),
-            "remote:leave" => { self.remote.disconnect(); self.away.leave(); Ok(json!(true)) }
+            "remote:leave" => { self.remote.disconnect(); self.away.leave(); let id = self.st.lock().unwrap().active; if let Some(id) = id { self.tell_window("tab-shown", self.shown(id)); self.tell_window("tabs", self.tabs_state(None)); } Ok(json!(true)) }
             "remote:answer" => self.away.answer(&s(&arg(a, 0)), arg(a, 1)),
             "remote:list" => self.away.list(&arg(a, 0)),
             "remote:status" => Ok(self.remote.status()),
@@ -504,10 +548,10 @@ impl App {
             _ => { let _ = client; return None }
         })
     }
-    /// A call of another computer that works on this one (Settings > Other computers): it speaks to the first tab.
+    /// A call of another computer that works on this one (Settings > Other computers): it speaks to the project it looks at.
     fn serve(&self, channel: &str, a: Value, client: &str) -> Result<Value> {
-        if let Some(r) = self.own(channel, &a, Some(client)) { return r }
-        let t = self.tabs().into_iter().next().ok_or_else(|| anyhow!("This project tab is closed."))?; t.handle.invoke(channel, a)
+        if let Some(r) = self.guest_tabs(channel, &a, client).or_else(|| self.own(channel, &a, Some(client))) { return r }
+        let t = self.guest_tab(client).ok_or_else(|| anyhow!("This project tab is closed."))?; t.handle.invoke(channel, a)
     }
     /// A call of a paired phone, by the desktop's own channel name. `tab:<id>|channel` speaks to that tab.
     fn mobile_call(&self, channel: &str, a: Value) -> Result<Value> {
