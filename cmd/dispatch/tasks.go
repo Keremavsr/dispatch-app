@@ -11,15 +11,24 @@ import (
 	"time"
 )
 
+type observedUsage struct {
+	Events     uint64
+	Input      uint64
+	CacheRead  uint64
+	CacheWrite *uint64
+	Output     uint64
+}
+
 type taskCard struct {
-	ID        string `json:"id"`
-	Agent     string `json:"agent"`
-	Lead      string `json:"lead"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason"`
-	StartedAt string `json:"startedAt"`
-	EndedAt   string `json:"endedAt"`
+	ObservedUsage map[string]observedUsage `json:"observedUsage"`
+	ID            string                   `json:"id"`
+	Agent         string                   `json:"agent"`
+	Lead          string                   `json:"lead"`
+	Title         string                   `json:"title"`
+	Status        string                   `json:"status"`
+	Reason        string                   `json:"reason"`
+	StartedAt     string                   `json:"startedAt"`
+	EndedAt       string                   `json:"endedAt"`
 }
 
 // taskOptions selects cards. ID matches a card id or a unique prefix of at least 4 characters; Agent matches the worker.
@@ -28,6 +37,7 @@ type taskOptions struct {
 	All     bool
 	Results bool
 	Brief   bool
+	Usage   bool
 	ID      string
 	Agent   string
 	Caller  string
@@ -111,6 +121,62 @@ func cardLine(c taskCard, now time.Time, out io.Writer) {
 		status += " (" + c.Reason + ")"
 	}
 	fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, c.Agent, status, elapsed(end.Sub(start)), c.Lead, string(title))
+}
+
+// Show only counts from the caller's tasks. A missing sample is not zero cost.
+func printTaskUsage(file string, opt taskOptions, now time.Time, out io.Writer) error {
+	if opt.Results || opt.Brief {
+		return fmt.Errorf("--usage cannot be combined with --brief or --results")
+	}
+	cards, err := readCards(file)
+	if err != nil {
+		return err
+	}
+	own := cards[:0]
+	for _, c := range cards {
+		if party(c.Lead) == party(opt.Caller) {
+			own = append(own, c)
+		}
+	}
+	cards, err = filterCards(own, opt)
+	if err != nil {
+		return err
+	}
+	if !opt.All && opt.ID == "" && opt.Agent == "" && len(cards) > 10 {
+		cards = cards[len(cards)-10:]
+	}
+	fmt.Fprintln(out, "Observed worker tokens only. Missing values are unknown. No billing or quota data.")
+	fmt.Fprintln(out, "TASK\tAGENT\tSTATUS\tTIME\tPROVIDER\tEVENTS\tINPUT\tCACHE_READ\tCACHE_WRITE\tOUTPUT")
+	for _, c := range cards {
+		duration := "-"
+		if start, ok := cardTime(c.StartedAt); ok {
+			end := now
+			if !isOpen(c) {
+				end, _ = cardTime(c.EndedAt)
+			}
+			if !end.Before(start) {
+				duration = elapsed(end.Sub(start))
+			}
+		}
+		prefix := fmt.Sprintf("%s\t%s\t%s\t%s", c.ID, c.Agent, c.Status, duration)
+		found := false
+		for _, p := range []string{"claude", "codex"} {
+			u := c.ObservedUsage[p]
+			if u.Events == 0 {
+				continue
+			}
+			found = true
+			write := "-"
+			if u.CacheWrite != nil {
+				write = fmt.Sprint(*u.CacheWrite)
+			}
+			fmt.Fprintf(out, "%s\t%s\t%d\t%d\t%d\t%s\t%d\n", prefix, p, u.Events, u.Input, u.CacheRead, write, u.Output)
+		}
+		if !found {
+			fmt.Fprintln(out, prefix+"\t-\t-\t-\t-\t-\t-")
+		}
+	}
+	return nil
 }
 
 // printTasks writes the open cards (working, waiting, stalled) one per line: id, agent, status, elapsed, lead, title.

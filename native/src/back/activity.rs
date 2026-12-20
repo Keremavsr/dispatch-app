@@ -589,11 +589,11 @@ fn last_usage(provider: &str, file: &Path) -> Option<Value> {
 
 /// What a watcher saw since it was last asked.
 #[derive(Debug, Clone)]
-pub enum Seen { Event(Value), Session(String), Usage(Value), Live(Value) }
-impl Seen { pub fn json(&self) -> Value { match self { Seen::Event(v) => json!({ "event": v }), Seen::Session(s) => json!({ "session": s }), Seen::Usage(v) => json!({ "usage": v }), Seen::Live(v) => json!({ "live": v }) } } }
+pub enum Seen { Sample(super::task_usage::Sample), Event(Value), Session(String), Usage(Value), Live(Value) }
+impl Seen { pub fn json(&self) -> Value { match self { Seen::Sample(s) => json!({"sampleAt":s.at}), Seen::Event(v) => json!({ "event": v }), Seen::Session(s) => json!({ "session": s }), Seen::Usage(v) => json!({ "usage": v }), Seen::Live(v) => json!({ "live": v }) } } }
 enum Kind { Lines { claude: bool, file: Option<PathBuf>, pos: Option<u64>, rest: String, searched_at: i64 }, Agy { file: Option<PathBuf>, last: Option<i64>, ended_at: i64, sig: String, read_at: i64, last_usage: String, memo: Memo }, Open { id: Option<String>, from: Option<i64>, sig: String, read_at: i64, states: HashMap<String, (HashSet<String>, bool, bool)> }, Nothing }
 /// Follows one agent's transcript. `tick` reads what is new (the engine calls it every second or so); `stop` lets go of it.
-pub struct Watch { kind: Kind, cwd: String, session: Option<String>, name: String, account_dir: Option<String>, since: i64, live: bool }
+pub struct Watch { meter: super::task_usage::Meter, kind: Kind, cwd: String, session: Option<String>, name: String, account_dir: Option<String>, since: i64, live: bool }
 impl Watch {
     pub fn new(provider: &str, cwd: &str, session: Option<&str>, name: &str, account_dir: Option<&str>, live: bool) -> Self {
         let session = session.filter(|s| !s.is_empty()).map(String::from); let account = account_dir.filter(|s| !s.is_empty()).map(String::from);
@@ -604,7 +604,7 @@ impl Watch {
             "codex" => Kind::Lines { claude: false, file: None, pos: None, rest: String::new(), searched_at: 0 },
             _ => Kind::Nothing,
         };
-        Self { kind, cwd: cwd.into(), session, name: name.into(), account_dir: account, since: js::now(), live }
+        Self { meter: Default::default(), kind, cwd: cwd.into(), session, name: name.into(), account_dir: account, since: js::now(), live }
     }
     pub fn tick(&mut self) -> Vec<Seen> { let mut out = vec![]; let _ = self.read(&mut out); out }
     fn read(&mut self, out: &mut Vec<Seen>) -> Option<()> {
@@ -630,7 +630,10 @@ impl Watch {
                     if js::trim(line).is_empty() { continue } let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
                     if self.live && *claude && let Some(l) = claude_live(&o) { out.push(Seen::Live(l)); }
                     let e = if *claude { parse_claude(&o) } else { parse_codex(&o) };
-                    if !e["usage"].is_null() { out.push(Seen::Usage(e["usage"].clone())); }
+                    if !e["usage"].is_null() {
+                        if let Some(sample) = self.meter.observe(*claude, &o, self.since) { out.push(Seen::Sample(sample)); }
+                        out.push(Seen::Usage(e["usage"].clone()));
+                    }
                     if e["steps"].as_array().is_some_and(|s| !s.is_empty()) || e.get("turn").is_some() || e.get("answered").is_some() || e["results"].as_array().is_some_and(|r| !r.is_empty()) { out.push(Seen::Event(e)); }
                 }
                 Some(())
@@ -763,6 +766,40 @@ fn provider_usage_keeps_cache_writes_separate() {
         "info":{"last_token_usage":{"input_tokens":40,"cached_input_tokens":24,"output_tokens":7}}}}));
     assert_eq!(event["usage"]["fresh"], 16);
     assert!(event["usage"]["cacheWrite"].is_null());
+}
+
+#[test]
+fn watch_counts_new_worker_events_once_without_rebilling_history() {
+    use std::io::Write;
+    for provider in ["claude", "codex"] {
+        let dir = std::env::temp_dir().join(js::uuid());
+        let base = dir.to_str().unwrap();
+        let file = if provider == "claude" {
+            claude_file(base, "trial", Some(base))
+        } else {
+            dir.join("sessions/2026/01/01/trial.jsonl")
+        };
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let event = |id: u64| if provider == "claude" {
+            json!({"timestamp":js::iso(js::now()),"type":"assistant","message":{"id":id.to_string(),"model":"test",
+                "content":[],"usage":{"input_tokens":5,"output_tokens":2}}})
+        } else {
+            json!({"timestamp":js::iso(js::now()),"type":"event_msg","payload":{"type":"token_count","info":{
+                "total_token_usage":{"total_tokens":id*7},"last_token_usage":{"input_tokens":5,"cached_input_tokens":1,"output_tokens":2}}}})
+        };
+        let mut f = fs::File::create(&file).unwrap();
+        writeln!(f,"{}",event(1)).unwrap();
+        let mut watch = Watch::new(provider,base,Some("trial"),"worker",Some(base),false);
+        let count = |events: Vec<Seen>| events.iter().filter(|e| matches!(e, Seen::Sample(_))).count();
+        assert_eq!(count(watch.tick()),0);
+        let row = event(2);
+        writeln!(f,"{row}").unwrap();
+        writeln!(f,"{row}").unwrap();
+        assert_eq!(count(watch.tick()),1, "{provider}");
+        assert_eq!(count(watch.tick()),0);
+        drop(f);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[cfg(test)] mod turns {

@@ -1,0 +1,102 @@
+//! Measure new transcript events only. Never sum status snapshots or restored context.
+use super::js::from_iso;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+#[derive(Default)]
+pub struct Meter {
+    messages: HashSet<String>,
+    totals: HashSet<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Sample {
+    pub at: i64,
+    pub provider: &'static str,
+    pub input: u64,
+    pub read: u64,
+    pub write: Option<u64>,
+    pub output: u64,
+}
+
+impl Meter {
+    pub fn observe(&mut self, claude: bool, record: &Value, since: i64) -> Option<Sample> {
+        let at = from_iso(record["timestamp"].as_str()?)?;
+        if at < since {
+            return None;
+        }
+        if claude {
+            let m = &record["message"];
+            let id = m["id"].as_str().filter(|id| !id.is_empty())?;
+            let u = &m["usage"];
+            let sample = Sample {
+                at,
+                provider: "claude",
+                input: u["input_tokens"].as_u64()?,
+                read: u["cache_read_input_tokens"].as_u64().unwrap_or(0),
+                write: Some(u["cache_creation_input_tokens"].as_u64().unwrap_or(0)),
+                output: u["output_tokens"].as_u64()?,
+            };
+            self.messages.insert(id.to_owned()).then_some(sample)
+        } else {
+            let info = &record["payload"]["info"];
+            let total = info["total_token_usage"]["total_tokens"].as_u64()?;
+            let u = &info["last_token_usage"];
+            let read = u["cached_input_tokens"].as_u64()?;
+            let sample = Sample {
+                at,
+                provider: "codex",
+                input: u["input_tokens"].as_u64()?.checked_sub(read)?,
+                read,
+                write: None,
+                output: u["output_tokens"].as_u64()?,
+            };
+            self.totals.insert(total).then_some(sample)
+        }
+    }
+}
+
+impl Sample {
+    pub fn add_to(&self, card: &mut Value) {
+        let u = &mut card["observedUsage"];
+        if !u.is_object() {
+            *u = json!({});
+        }
+        let row = &mut u[self.provider];
+        if !row.is_object() {
+            *row = json!({});
+        }
+        let mut add = |key: &str, count: u64| {
+            row[key] = row[key].as_u64().unwrap_or(0).saturating_add(count).into();
+        };
+        add("events", 1);
+        add("input", self.input);
+        add("cacheRead", self.read);
+        if let Some(write) = self.write {
+            add("cacheWrite", write);
+        }
+        add("output", self.output);
+    }
+}
+
+#[test]
+fn only_new_distinct_complete_events_are_counted() {
+    let mut meter = Meter::default();
+    let mut card = json!({});
+    let a = json!({"timestamp":"2026-01-01T00:00:00Z","message":{"id":"private-id","content":"private-text",
+        "usage":{"input_tokens":2,"cache_read_input_tokens":8,"cache_creation_input_tokens":3,"output_tokens":4}}});
+    let b = json!({"timestamp":"2026-01-01T00:00:00Z","payload":{"info":{"total_token_usage":{"total_tokens":2000},
+        "last_token_usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":7}}}});
+    for (claude, record) in [(true, a), (false, b)] {
+        assert!(meter.observe(claude, &record, i64::MAX).is_none());
+        meter.observe(claude, &record, 0).unwrap().add_to(&mut card);
+        assert!(meter.observe(claude, &record, 0).is_none());
+    }
+    assert_eq!(
+        card,
+        json!({"observedUsage":{
+            "claude":{"events":1,"input":2,"cacheRead":8,"cacheWrite":3,"output":4},
+            "codex":{"events":1,"input":20,"cacheRead":80,"output":7}
+        }})
+    );
+}

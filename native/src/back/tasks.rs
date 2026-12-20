@@ -42,6 +42,20 @@ impl Board {
         // The agent reported back to its lead: done. Its own questions do not end the task.
         if matches!(m["kind"].as_str(), Some("send" | "reply")) && from != to && let Some(t) = self.of(&from) && is(t, "lead", &to) { close(t, "done", None, now); return self.commit() } false
     }
+    // A watcher can deliver its batch after the task closed. Match the
+    // transcript timestamp, never the time that the watcher polled.
+    pub fn observe(&mut self, agent: &str, samples: &[&super::task_usage::Sample]) -> bool {
+        let mut changed = false;
+        for s in samples {
+            let Some(card) = self.tasks.iter_mut().rev().find(|t| is(t, "agent", agent)
+                && t["startedAt"].as_str().and_then(from_iso).is_some_and(|start| start <= s.at))
+                else { continue };
+            if !open(card) && !card["endedAt"].as_str().and_then(from_iso).is_some_and(|end| s.at <= end) { continue }
+            s.add_to(card);
+            changed = true;
+        }
+        changed && self.commit()
+    }
     pub fn attention(&mut self, name: &str, reason: &str, now: i64) -> bool {
         let Some(t) = self.of(name) else { return false }; if reason == "Exited" { close(t, "stopped", Some("Exited"), now); return self.commit() }
         if WAITING.contains(&reason) { if is(t, "status", "waiting") && is(t, "waitReason", reason) { return false } t["status"] = "waiting".into(); t["waitReason"] = reason.into(); t["waitingAt"] = iso(now).into(); forget(t, &["waitToldAt"]); return self.commit() }
@@ -84,5 +98,23 @@ fn replay_and_late_reports_after_reopening() {
     assert!(open(&b.tasks[2]));
     assert!(b.message(&report("c","one"), lead, 7));
     assert!(!b.message(&report("c","one"), lead, 8));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn delayed_usage_stays_with_the_original_task() {
+    let path = std::env::temp_dir().join(super::js::uuid());
+    let mut b = Board::default();
+    b.open(Some(&path), None);
+    for (id, time) in [("first", 1000), ("second", 3000)] {
+        b.message(&json!({"id":id,"from":"boss","to":"worker","kind":"send","text":"job"}), |_| Some("boss".into()), time);
+    }
+    let s = super::task_usage::Sample { at: 2000, provider:"codex", input:5, read:1, write:None, output:2 };
+    assert!(!b.observe("another", &[&s]));
+    assert!(b.observe("worker", &[&s]));
+    let mut restored = Board::default();
+    restored.open(Some(&path), None);
+    assert_eq!(restored.tasks[0]["observedUsage"]["codex"]["input"], 5);
+    assert!(restored.tasks[1]["observedUsage"].is_null());
     fs::remove_file(path).unwrap();
 }

@@ -304,9 +304,15 @@ impl Engine {
         self.seen_activity(name, serial, seen);
     }
     fn seen_activity(&mut self, name: &str, serial: u64, seen: Vec<activity::Seen>) {
+        if !self.same(name, serial) { return }
+        let samples: Vec<_> = seen.iter().filter_map(|x| match x {
+            activity::Seen::Sample(s) => Some(s), _ => None,
+        }).collect();
+        if !samples.is_empty() && self.board_open() { self.board.observe(name, &samples); }
         for x in seen {
             if !self.same(name, serial) { return }
             match x {
+                activity::Seen::Sample(_) => (),
                 activity::Seen::Usage(u) => self.set_context(name, serial, u, "transcript"),
                 activity::Seen::Live(l) => self.apply_live(name, serial, &l),
                 activity::Seen::Session(id) => self.on_session(name, &id),
