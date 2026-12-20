@@ -1,0 +1,44 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLeadReview(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tasks.json")
+	data := `[{"id":"first","lead":"boss","agent":"a","status":"done","startedAt":"2026-01-01T00:00:00Z","endedAt":"2026-01-01T00:00:05Z"},
+ {"id":"next","lead":"boss","agent":"b","status":"done","startedAt":"2026-01-01T00:00:06Z","endedAt":"2026-01-01T00:00:09Z"},
+ {"id":"third","lead":"boss","agent":"b","status":"working","startedAt":"2026-01-01T00:00:10Z"}]`
+	if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []taskOptions{{Caller: "a", ID: "first", Review: "accepted"}, {Caller: "boss", ID: "third", Review: "accepted"}, {Caller: "boss", ID: "first", RetryOf: "next"}, {Caller: "boss", ID: "next", Review: "accepted", Reason: "private"}} {
+		if updateReview(file, o) == nil {
+			t.Fatal(o)
+		}
+	}
+	for _, o := range []taskOptions{{ID: "first", Review: "rework", Reason: "logic"}, {ID: "next", Review: "accepted", RetryOf: "first"}, {ID: "third", RetryOf: "next"}} {
+		o.Caller = "boss"
+		for range 2 {
+			if err := updateReview(file, o); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var out strings.Builder
+	if err := printTaskUsage(file, taskOptions{Caller: "boss"}, time.Now(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"rework\tlogic\t0\t-", "accepted\t-\t1\tfirst", "-\t-\t2\tnext"} {
+		if !strings.Contains(out.String(), v) {
+			t.Fatal(out.String())
+		}
+	}
+	if raw, _ := os.ReadFile(file); string(raw) != data {
+		t.Fatal("board changed")
+	}
+}

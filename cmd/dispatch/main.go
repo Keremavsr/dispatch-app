@@ -635,6 +635,9 @@ func main() {
 		f := flag.NewFlagSet("tasks", flag.ExitOnError)
 		var opt taskOptions
 		f.BoolVar(&opt.All, "all", false, "also list the last 10 done or stopped tasks")
+		f.StringVar(&opt.Review, "review", "", "lead assessment of closed --id: accepted, rework, rejected (never user authorization)")
+		f.StringVar(&opt.Reason, "reason", "", "review category: tool, context, scope, logic, verification, other")
+		f.StringVar(&opt.RetryOf, "retry-of", "", "link --id to a prior closed task (full IDs, oldest first)")
 		f.BoolVar(&opt.Usage, "usage", false, "show observed worker tokens per task, without task or report text")
 		f.BoolVar(&opt.Brief, "brief", false, "show a short preview of the latest report per task (implies --results)")
 		f.BoolVar(&opt.Results, "results", false, "show the reports the workers sent back to you on the tasks you handed out")
@@ -646,6 +649,10 @@ func main() {
 		}
 		opt.Caller = envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		board := filepath.Join(b.Root, "tasks.json")
+		if opt.Review != "" || opt.Reason != "" || opt.RetryOf != "" {
+			fatal(updateReview(board, opt))
+			return
+		}
 		if opt.Usage {
 			fatal(printTaskUsage(board, opt, time.Now(), os.Stdout))
 		} else if opt.Results || opt.Brief {

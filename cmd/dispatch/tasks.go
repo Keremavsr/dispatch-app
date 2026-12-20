@@ -37,13 +37,14 @@ type taskCard struct {
 // taskOptions selects cards. ID matches a card id or a unique prefix of at least 4 characters; Agent matches the worker.
 // Caller is who runs the command: --results shows only the reports written to it.
 type taskOptions struct {
-	All     bool
-	Results bool
-	Brief   bool
-	Usage   bool
-	ID      string
-	Agent   string
-	Caller  string
+	Review, Reason, RetryOf string
+	All                     bool
+	Results                 bool
+	Brief                   bool
+	Usage                   bool
+	ID                      string
+	Agent                   string
+	Caller                  string
 }
 
 func readCards(file string) ([]taskCard, error) {
@@ -161,8 +162,13 @@ func printTaskUsage(file string, opt taskOptions, now time.Time, out io.Writer) 
 		cards = cards[len(cards)-10:]
 	}
 	fmt.Fprintln(out, "Observed worker tokens only. Missing values are unknown. No billing or quota data.")
-	fmt.Fprintln(out, "TASK\tAGENT\tSTATUS\tTIME\tPROVIDER\tEVENTS\tINPUT\tCACHE_READ\tCACHE_WRITE\tOUTPUT\tMODEL\tEFFORT")
+	fmt.Fprintln(out, "TASK\tAGENT\tSTATUS\tTIME\tPROVIDER\tEVENTS\tINPUT\tCACHE_READ\tCACHE_WRITE\tOUTPUT\tMODEL\tEFFORT\tLEAD_REVIEW\tREASON\tLINKED_RETRIES\tPREVIOUS")
 	for _, c := range cards {
+		a, err := readReview(file, c)
+		if err != nil {
+			return err
+		}
+		suffix := fmt.Sprintf("\t%s\t%s\t%d\t%s", usageLabel(a.Review), usageLabel(a.Reason), a.Retries, usageLabel(a.Previous))
 		duration := "-"
 		if start, ok := cardTime(c.StartedAt); ok {
 			end := now
@@ -181,10 +187,10 @@ func printTaskUsage(file string, opt taskOptions, now time.Time, out io.Writer) 
 				continue
 			}
 			found = true
-			fmt.Fprintf(out, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s\n", prefix, p, u.Events, u.Input, usageCount(u.CacheRead), usageCount(u.CacheWrite), u.Output, usageLabel(u.Model), usageLabel(u.Effort))
+			fmt.Fprintf(out, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s%s\n", prefix, p, u.Events, u.Input, usageCount(u.CacheRead), usageCount(u.CacheWrite), u.Output, usageLabel(u.Model), usageLabel(u.Effort), suffix)
 		}
 		if !found {
-			fmt.Fprintln(out, prefix+"\t-\t-\t-\t-\t-\t-\t-\t-")
+			fmt.Fprintln(out, prefix+"\t-\t-\t-\t-\t-\t-\t-\t-"+suffix)
 		}
 	}
 	return nil
