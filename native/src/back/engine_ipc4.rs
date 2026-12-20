@@ -139,7 +139,7 @@ impl Engine {
             "tools:voice-status" => go(reply, || Ok(tools::voice_status())),
             "tools:blender-status" => go(reply, || Ok(tools::blender_status())),
             "tools:unreal-status" => go(reply, || Ok(tools::unreal_status())),
-            "market:list" => { let mine = self.custom_list(); let g = self.global_dir(); go(reply, move || { let m = market::Market::new(&g); Ok(m.catalog().into_iter().map(|mut t| { let own = mine.iter().find(|x| x["id"] == t["id"]); t["installed"] = own.is_some().into(); t["managed"] = own.is_some_and(|o| m.managed(&s(&o["cwd"]))).into(); t }).collect::<Vec<_>>().into()) }) }
+            "market:list" => { let mine = self.custom_list(); let g = self.global_dir(); go(reply, move || { let m = market::Market::new(&g); Ok(m.with_pictures().into_iter().map(|mut t| { let own = mine.iter().find(|x| x["id"] == t["id"]); t["installed"] = own.is_some().into(); t["managed"] = own.is_some_and(|o| m.managed(&s(&o["cwd"]))).into(); t }).collect::<Vec<_>>().into()) }) }
             "bellyflop:test" => {
                 let Some(bf) = self.host.bellyflop() else { reply(Err(anyhow!("Bellyflop is not available here."))); return None };
                 let Some(png) = self.host.capture() else { reply(Err(anyhow!("Could not take a picture of the window."))); return None };

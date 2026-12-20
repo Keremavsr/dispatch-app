@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -13,7 +13,7 @@ if len(sys.argv)!=2:
             t=p.stdout.read(); bad|=p.returncode!=0; print('ok   ' if p.returncode==0 else 'FAIL ',n,flush=True); del runs[n]
             if p.returncode: print('\n'.join('      '+l for l in t.splitlines() if not l.startswith('> ') or 'FAILED' in l))
     sys.exit(bool(bad))
-name=sys.argv[1]; H=os.path.join(root,'.preview-home','reported-'+name); shutil.rmtree(H,ignore_errors=True); os.makedirs(H+'/tmp'); A,B=os.path.join(H,'elma'),os.path.join(H,'armut')
+name=sys.argv[1]; H=os.path.join(root,'.preview-home','reported-'+name); shutil.rmtree(H,onexc=lambda f,p,e:(os.path.exists(p) and (os.chmod(p,0o700),f(p)))); os.makedirs(H+'/tmp'); A,B=os.path.join(H,'elma'),os.path.join(H,'armut')
 def put(f,v): os.makedirs(os.path.dirname(f),exist_ok=True); open(f,'w',encoding='utf8').write(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))
 boss={'name':'boss','description':'Leads','provider':'claude','model':'claude-haiku-5-5','body':'Lead.','extra':{}}
 for i,(d,n) in enumerate(((A,'Elma'),(B,'Armut'))):
@@ -33,6 +33,11 @@ if name=='long-text':
     w=wave.open(H+'/ses.wav','w'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b''.join(struct.pack('<h',int((9000*math.sin(i*.09)*abs(math.sin(i*.0006)) if 8000<i<40000 else 0)+20*math.sin(i*1.7))) for i in range(48000))); w.close(); os.environ.update(DISPATCH_TEST_HOOK='1',DISPATCH_NATIVE_MIC_FILE=H+'\\ses.wav')
 clip=f'{A}/.dispatch/outputs/boss/klip.mp4'.replace('\\','/')
 if name=='video': os.makedirs(os.path.dirname(clip)); shutil.copy(os.path.join(root,'tests','klip.mp4'),clip); play((200,'message',{'text':f'Here it is:\n\n![Klip]({clip})'}))
+if name=='tools':
+    T=H+'/.dispatch/tools-src'; git=lambda *x:subprocess.run(['git',*x],check=True,capture_output=True,text=True,creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+    os.makedirs(T+'/plain'); git('clone','-q','--depth','3','https://github.com/fatihacan1/dispatch-warden.git',T+'/warden'); newest=git('-C',T+'/warden','rev-parse','HEAD'); git('-C',T+'/warden','reset','-q','--hard','HEAD~1')
+    tool=lambda i,n,c,auto:{'id':i,'name':n,'command':c,'cwd':os.path.join(H,'.dispatch','tools-src',i),'note':'n','autostart':auto,'agents':False}
+    put(H+'/.dispatch/custom-tools.json',[tool('warden','My Warden','npm run warden',False),tool('plain','Plain','echo started> ran.txt',True)]); os.environ['DISPATCH_TEST_TOOLS']='1'
 import drive
 from PIL import ImageChops
 a=drive.App(); st=a.step; BOX='label:"Message boss…"'
@@ -76,6 +81,14 @@ def question():
     check('it stands still while a clock runs above it',worst==0,worst); check('the command has colours',blue(p)>60,blue(p)); st('click label:"Yes"'); st('gone label:"Answer in terminal"')
 def video():
     say('goster'); st('key enter'); st('see label:"Play Klip"'); time.sleep(2); b=a.bounds('label:"Play Klip"'); n=sum(1 for r,g,b_ in colours(pic(*b)) if r>180 and g<90) if b else 0; check('it shows a picture of the film',n>20000,n); st('click label:"Play Klip"'); st('see label:"Open with default app"')
+def tools():
+    for _ in range(60):
+        if git('-C',T+'/warden','rev-parse','HEAD')==newest and 'note' in open(H+'/.dispatch/custom-tools.json',encoding='utf8').read() and not os.path.exists(T+'/warden/.git/dispatch-unfinished'): break
+        time.sleep(.5)
+    time.sleep(1); w=json.load(open(H+'/.dispatch/custom-tools.json',encoding='utf8'))[0]
+    check('a tool from the Market gets its newest version at the start',git('-C',T+'/warden','rev-parse','HEAD')==newest); check('and keeps its name and stays off',(w['name'],w['autostart'],w['page'])==('My Warden',False,'http://127.0.0.1:3250'),w)
+    check('one without news starts as always',os.path.exists(T+'/plain/ran.txt')); st('click label:"Extensions"'); st('click label:"Market"'); st('see id:tool-updates'); time.sleep(2); st('shot tools-market'); st('click id:tool-updates'); time.sleep(1)
+    check('the switch turns it off',json.load(open(H+'/.dispatch/ui.json',encoding='utf8')).get('toolUpdates') is False)
 try:
     st('see '+BOX); time.sleep(2.5); st('shot rep-'+name); globals()[name.replace('-','_')]()
     st('shot rep-'+name)

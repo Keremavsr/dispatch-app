@@ -1,9 +1,6 @@
-0.2.9
-- **Other computers connect again.** The link now carries every address of the computer that shares itself. Before, it had only one, and with a VPN on that was one the other computer could not reach. If your connection stopped working, update both computers, then copy the link again and paste it on the other one.
-- **A computer whose address changed is found again** by its name, without a new link.
-- **Sharing no longer stays off without a word** when its port is in use: Settings says why, and Dispatch keeps trying until it works.
-- **A connection that went silent is noticed.** When the other computer slept or lost its network, Dispatch says so and connects again by itself.
-- **Dispatch 0.1 can work on a computer with 0.2 again.**
-- **Typing in a terminal of another computer works**, with every letter in its place. Since 0.2 nothing typed there arrived.
-- **Telegram answers are short**, like a text message: no code, tables or Markdown, 500 letters at most, and "Show all" sends the rest. Ask for a long or detailed answer and it comes whole.
-- **No terminal window flashes up** when Dispatch checks Antigravity in the background.
+0.2.10
+- **Tools from the Market update themselves.** When Dispatch opens, each one gets its newest version before it starts, so nothing restarts while you use it. A switch at the top of the Market turns this off. Tools that run from a folder of your own are left alone.
+- **Yard is in the Market**: your Kubernetes clusters on one page, every app from its web address to its disk, what is broken and why.
+- **A tool update no longer stops** because npm had changed a file in the tool's folder, and one that failed halfway is tried again at the next start.
+- **The Market has an install script for the Mac.** Before, it only had the one for Windows.
+- **Tools in the Market show their own icons** before they are installed.

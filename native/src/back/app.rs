@@ -557,13 +557,29 @@ impl App {
     fn start_rest(&self) {
         { let mut st = self.st.lock().unwrap(); if st.rest { return } st.rest = true; }
         self.create_tray(); self.register_voice_key(); self.telegram.start();
-        if test_home().is_none() || env_on("DISPATCH_TEST_TOOLS") { self.tools.autostart(); }
+        if test_home().is_none() || env_on("DISPATCH_TEST_TOOLS") { self.start_tools(); }
         self.updater.begin();
         if self.opts.packaged && test_home().is_none() {
             let bin = self.bin_dir.clone(); std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(20)); if let Err(e) = super::bellyflop_update::check(&bin, super::bellyflop_update::RELEASES) { eprintln!("[bellyflop] {e}"); } std::thread::sleep(Duration::from_secs(6 * 3600 - 20)); });
         }
         if bellyflop::get()["goggles"] != "off" { std::thread::spawn(|| { if let Err(e) = super::goggles::ensure(&super::goggles::sources()) { eprintln!("[goggles] {e}"); } }); }
         if crate::core::live() { let me = self.me.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(4)); if let Some(a) = me.upgrade() { a.move_in(); } }); }
+    }
+    /// Tools from the Market get their newest version before they start, so nothing restarts while it is used. Tools in the user's own folders are
+    /// left alone. Off with the switch in the Market (ui.json toolUpdates).
+    fn start_tools(&self) {
+        let m = super::market::Market::new(&js::dispatch_home()); let ours: Vec<Value> = if self.read_ui()["toolUpdates"] == json!(false) { vec![] } else { self.tools.list().into_iter().filter(|t| m.managed(&s(&t["cwd"]))).collect() };
+        self.tools.autostart(&ours.iter().map(|t| s(&t["id"])).collect()); if ours.is_empty() { return }
+        let me = self.me.clone(); std::thread::spawn(move || { let known = m.catalog(); std::thread::scope(|all| for t in &ours { let (m, known, me) = (&m, &known, &me); all.spawn(move || {
+            let id = s(&t["id"]); let quitting = || me.upgrade().is_none_or(|a| a.st.lock().unwrap().quitting);
+            if let Some(new) = known.iter().find(|x| x["id"] == t["id"]) && m.behind(new) && !quitting() {
+                match m.update(new, &js::dispatch_home().join("tools").join(format!("{id}-update.log"))) {
+                    Ok(true) => if let Some(a) = me.upgrade() { let mut x = m.entry(new); for k in ["name", "autostart", "agents", "hidden"] { x[k] = t[k].clone(); } if let Err(e) = a.tools.save(&x) { eprintln!("Tool {id}: {e}"); } },
+                    r => eprintln!("Tool {id} was not updated: {r:?}"),
+                }
+            }
+            if !quitting() && let Some(a) = me.upgrade() { a.tools.start_held(&id); }
+        }); }); });
     }
     /// The other tabs continue their operations too, as their pages did when they loaded.
     fn restore_rest(&self) -> bool {

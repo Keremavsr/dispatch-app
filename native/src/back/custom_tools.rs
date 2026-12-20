@@ -135,10 +135,13 @@ impl Tools {
     pub fn stop_quiet(&self, id: &str) -> bool { self.end(id, false) }
     /// Quitting: does not count as the user turning a tool off.
     pub fn stop_all(&self) { let ids: Vec<String> = self.running.lock().unwrap().keys().cloned().collect(); std::thread::scope(|s| for id in &ids { s.spawn(move || self.end(id, false)); }); }
-    pub fn autostart(&self) {
+    /// The tools in `held` start later, with `start_held`.
+    pub fn autostart(&self, held: &HashSet<String>) {
         for t in self.read() { if !truthy(&t["page"]) && !ports_of(&t).is_empty() { self.look(&text(&t["id"]), !truthy(&t["command"]) || truthy(&t["stopped"])); } }
-        for t in self.read() { if truthy(&t["autostart"]) && !truthy(&t["stopped"]) && let Err(e) = self.start(&text(&t["id"]), true) { eprintln!("Custom tool {}: {e}", text(&t["name"])); } }
+        for t in self.read() { if !held.contains(&text(&t["id"])) { self.auto(&t); } }
     }
+    pub fn start_held(&self, id: &str) { if let Some(t) = self.read().into_iter().find(|t| t["id"] == id) { self.auto(&t); } }
+    fn auto(&self, t: &Value) { if truthy(&t["autostart"]) && !truthy(&t["stopped"]) && let Err(e) = self.start(&text(&t["id"]), true) { eprintln!("Custom tool {}: {e}", text(&t["name"])); } }
     /// What agents are told about them. The boss may start and stop them; others report a broken one to their lead.
     pub fn prompt(&self, boss: bool) -> String {
         let l: Vec<String> = self.read().iter().filter(|t| truthy(&t["agents"])).map(|t| { let id = text(&t["id"]); let w = |k: &str| text(&t[k]);
