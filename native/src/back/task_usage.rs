@@ -6,7 +6,9 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub struct Meter {
     messages: HashSet<String>,
-    totals: HashSet<u64>,
+    last_total: Option<u64>,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -14,12 +16,42 @@ pub struct Sample {
     pub at: i64,
     pub provider: &'static str,
     pub input: u64,
-    pub read: u64,
+    pub read: Option<u64>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub write: Option<u64>,
     pub output: u64,
 }
 
+fn model_id(v: &Value) -> Option<String> {
+    v.as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 96
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_:/".contains(&b))
+        })
+        .map(String::from)
+}
+fn effort(v: &Value) -> Option<String> {
+    v.as_str()
+        .filter(|s| {
+            matches!(
+                *s,
+                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+            )
+        })
+        .map(String::from)
+}
+
 impl Meter {
+    pub fn context(&mut self, record: &Value) {
+        if record["type"] == "turn_context" {
+            let p = &record["payload"];
+            self.model = model_id(&p["model"]);
+            self.effort = effort(&p["effort"]).or_else(|| effort(&p["reasoning_effort"]));
+        }
+    }
     pub fn observe(&mut self, claude: bool, record: &Value, since: i64) -> Option<Sample> {
         let at = from_iso(record["timestamp"].as_str()?)?;
         if at < since {
@@ -32,9 +64,11 @@ impl Meter {
             let sample = Sample {
                 at,
                 provider: "claude",
+                model: model_id(&m["model"]),
+                effort: effort(&m["effort"]),
                 input: u["input_tokens"].as_u64()?,
-                read: u["cache_read_input_tokens"].as_u64().unwrap_or(0),
-                write: Some(u["cache_creation_input_tokens"].as_u64().unwrap_or(0)),
+                read: u["cache_read_input_tokens"].as_u64(),
+                write: u["cache_creation_input_tokens"].as_u64(),
                 output: u["output_tokens"].as_u64()?,
             };
             self.messages.insert(id.to_owned()).then_some(sample)
@@ -46,12 +80,14 @@ impl Meter {
             let sample = Sample {
                 at,
                 provider: "codex",
+                model: self.model.clone(),
+                effort: self.effort.clone(),
                 input: u["input_tokens"].as_u64()?.checked_sub(read)?,
-                read,
+                read: Some(read),
                 write: None,
                 output: u["output_tokens"].as_u64()?,
             };
-            self.totals.insert(total).then_some(sample)
+            (self.last_total.replace(total) != Some(total)).then_some(sample)
         }
     }
 }
@@ -66,15 +102,39 @@ impl Sample {
         if !row.is_object() {
             *row = json!({});
         }
+        let first = row["events"].as_u64().unwrap_or(0) == 0;
+        for (key, value) in [
+            ("model", self.model.as_deref()),
+            ("effort", self.effort.as_deref()),
+        ] {
+            if first {
+                if let Some(v) = value {
+                    row[key] = v.into();
+                }
+            } else if row[key].as_str() != value {
+                row[key] = if value.is_some() && row[key].is_string() {
+                    "mixed".into()
+                } else {
+                    Value::Null
+                };
+            }
+        }
+        for (key, value) in [("cacheRead", self.read), ("cacheWrite", self.write)] {
+            if first {
+                if let Some(n) = value {
+                    row[key] = n.into();
+                }
+            } else if let Some(old) = row[key].as_u64() {
+                row[key] = value
+                    .map(|n| Value::from(old.saturating_add(n)))
+                    .unwrap_or(Value::Null);
+            }
+        }
         let mut add = |key: &str, count: u64| {
             row[key] = row[key].as_u64().unwrap_or(0).saturating_add(count).into();
         };
         add("events", 1);
         add("input", self.input);
-        add("cacheRead", self.read);
-        if let Some(write) = self.write {
-            add("cacheWrite", write);
-        }
         add("output", self.output);
     }
 }
@@ -99,4 +159,34 @@ fn only_new_distinct_complete_events_are_counted() {
             "codex":{"events":1,"input":20,"cacheRead":80,"output":7}
         }})
     );
+}
+
+#[test]
+fn reset_context_changes_and_unknown_fields() {
+    let mut meter = Meter::default();
+    let mut card = json!({});
+    let event = |total: u64| json!({"timestamp":"2026-01-01T00:00:00Z","payload":{"info":{"total_token_usage":{"total_tokens":total},"last_token_usage":{"input_tokens":8,"cached_input_tokens":2,"output_tokens":2}}}});
+    meter.context(&json!({"type":"turn_context","payload":{"model":"fixture","effort":"high","text":"private"}}));
+    for total in [10, 20, 10] {
+        meter
+            .observe(false, &event(total), 0)
+            .unwrap()
+            .add_to(&mut card);
+    }
+    assert_eq!(card["observedUsage"]["codex"]["events"], 3);
+    assert_eq!(card["observedUsage"]["codex"]["effort"], "high");
+    meter.context(&json!({"type":"turn_context","payload":{"model":"other","effort":"private"}}));
+    meter
+        .observe(false, &event(20), 0)
+        .unwrap()
+        .add_to(&mut card);
+    assert_eq!(card["observedUsage"]["codex"]["model"], "mixed");
+    assert!(card["observedUsage"]["codex"]["effort"].is_null());
+    let mut a = json!({"timestamp":"2026-01-01T00:00:00Z","message":{"model":"invalid private text","id":"a","usage":{"input_tokens":1,"output_tokens":1}}});
+    meter.observe(true, &a, 0).unwrap().add_to(&mut card);
+    a["message"]["id"] = "b".into();
+    a["message"]["usage"]["cache_read_input_tokens"] = 4.into();
+    meter.observe(true, &a, 0).unwrap().add_to(&mut card);
+    assert!(card["observedUsage"]["claude"]["cacheRead"].is_null());
+    assert!(!card.to_string().contains("private"));
 }

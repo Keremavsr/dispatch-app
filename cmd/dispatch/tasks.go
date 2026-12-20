@@ -12,11 +12,12 @@ import (
 )
 
 type observedUsage struct {
-	Events     uint64
-	Input      uint64
-	CacheRead  uint64
-	CacheWrite *uint64
-	Output     uint64
+	Events        uint64
+	Input         uint64
+	Model, Effort string
+	CacheRead     *uint64
+	CacheWrite    *uint64
+	Output        uint64
 }
 
 type taskCard struct {
@@ -124,6 +125,18 @@ func cardLine(c taskCard, now time.Time, out io.Writer) {
 }
 
 // Show only counts from the caller's tasks. A missing sample is not zero cost.
+func usageCount(n *uint64) string {
+	if n == nil {
+		return "-"
+	}
+	return fmt.Sprint(*n)
+}
+func usageLabel(s string) string {
+	if s == "" || len(s) > 96 || strings.ContainsAny(s, "\r\n\t") {
+		return "-"
+	}
+	return s
+}
 func printTaskUsage(file string, opt taskOptions, now time.Time, out io.Writer) error {
 	if opt.Results || opt.Brief {
 		return fmt.Errorf("--usage cannot be combined with --brief or --results")
@@ -146,7 +159,7 @@ func printTaskUsage(file string, opt taskOptions, now time.Time, out io.Writer) 
 		cards = cards[len(cards)-10:]
 	}
 	fmt.Fprintln(out, "Observed worker tokens only. Missing values are unknown. No billing or quota data.")
-	fmt.Fprintln(out, "TASK\tAGENT\tSTATUS\tTIME\tPROVIDER\tEVENTS\tINPUT\tCACHE_READ\tCACHE_WRITE\tOUTPUT")
+	fmt.Fprintln(out, "TASK\tAGENT\tSTATUS\tTIME\tPROVIDER\tEVENTS\tINPUT\tCACHE_READ\tCACHE_WRITE\tOUTPUT\tMODEL\tEFFORT")
 	for _, c := range cards {
 		duration := "-"
 		if start, ok := cardTime(c.StartedAt); ok {
@@ -166,14 +179,10 @@ func printTaskUsage(file string, opt taskOptions, now time.Time, out io.Writer) 
 				continue
 			}
 			found = true
-			write := "-"
-			if u.CacheWrite != nil {
-				write = fmt.Sprint(*u.CacheWrite)
-			}
-			fmt.Fprintf(out, "%s\t%s\t%d\t%d\t%d\t%s\t%d\n", prefix, p, u.Events, u.Input, u.CacheRead, write, u.Output)
+			fmt.Fprintf(out, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s\n", prefix, p, u.Events, u.Input, usageCount(u.CacheRead), usageCount(u.CacheWrite), u.Output, usageLabel(u.Model), usageLabel(u.Effort))
 		}
 		if !found {
-			fmt.Fprintln(out, prefix+"\t-\t-\t-\t-\t-\t-")
+			fmt.Fprintln(out, prefix+"\t-\t-\t-\t-\t-\t-\t-\t-")
 		}
 	}
 	return nil
