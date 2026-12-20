@@ -28,6 +28,8 @@ pub fn first() -> bool {
     // A test of the packaged app, on settings of its own, may run next to the real one.
     if std::env::var_os("DISPATCH_CORE_DATA").is_some() { return true }
     if !crate::core::live() { return true }
+    // In the middle of an update the old version does not open: the new one does, as soon as it is there.
+    if crate::core::installed().is_some() { crate::lang::load(); if crate::back::take_over::wait_instead(&crate::back::updater::folder(), &crate::lang::tr("Dispatch is being updated"), &crate::lang::tr("It opens by itself when the update is done.")) { return false } }
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("com.dispatch.desktop"));
         let held = CreateMutexW(None, false, w!("Local\\DispatchWindow")); let there = GetLastError() == ERROR_ALREADY_EXISTS; std::mem::forget(held);

@@ -41,6 +41,13 @@ pub fn read_feed(text: &str) -> Result<Value> {
 }
 fn sum_of(file: &Path) -> Option<String> { let mut h = sha2::Sha512::new(); let mut f = std::fs::File::open(file).ok()?; let mut b = vec![0; 1 << 16]; loop { let n = f.read(&mut b).ok()?; if n == 0 { break } h.update(&b[..n]); } use base64::Engine as _; Some(base64::engine::general_purpose::STANDARD.encode(h.finalize())) }
 
+/// Where updates are kept until they are installed.
+pub fn folder() -> PathBuf {
+    #[cfg(windows)] let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
+    #[cfg(target_os = "macos")] let base = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Library").join("Application Support");
+    base.join("Dispatch").join("update")
+}
+
 #[derive(Default)]
 struct Inner { staged: String, started: bool, busy: bool }
 pub struct Updater { me: Weak<Updater>, state: Mutex<Value>, inner: Mutex<Inner>, notify: Box<Notify>, feed: String, dir: PathBuf, enabled: bool, waits: [u64; 2] }
@@ -52,9 +59,7 @@ impl Updater {
         let enabled = packaged && !test;
         if !enabled && let Ok(t) = std::env::var("DISPATCH_TEST_UPDATE") && let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&t) { for (k, v) in m { state[k] = v; } }
         if enabled { state["enabled"] = json!(true); }
-        #[cfg(windows)] let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
-        #[cfg(target_os = "macos")] let base = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Library").join("Application Support");
-        let dir = base.join("Dispatch").join("update");
+        let dir = folder();
         Arc::new_cyclic(|me| Self { me: me.clone(), state: Mutex::new(state), inner: Default::default(), notify, feed: std::env::var("DISPATCH_UPDATE_FEED").unwrap_or_else(|_| FEED.into()), dir, enabled, waits: [2000, 5000] })
     }
     pub fn status(&self) -> Value { self.state.lock().unwrap().clone() }
@@ -80,7 +85,7 @@ impl Updater {
         // for its cache, and one bad answer is not the end of the check.
         let ask = || -> Result<Value> { let mut r = agent.get(format!("{}{LIST}?t={}", self.feed, js::now())).header("cache-control", "no-cache").call()?; if r.status() != 200 { bail!("Update check failed ({}).", r.status().as_u16()) } read_feed(&r.body_mut().read_to_string()?) };
         let mut i = ask(); for wait in self.waits { if i.is_ok() { break } std::thread::sleep(Duration::from_millis(wait)); i = ask(); } let i = i?; let version = js::text(&i["version"]); let current = js::text(&self.status()["current"]);
-        if !newer(&version, &current) { self.inner.lock().unwrap().staged.clear(); self.set(json!({ "available": "", "ready": false, "error": "" })); return Ok(()) }
+        if !newer(&version, &current) { self.inner.lock().unwrap().staged.clear(); let _ = std::fs::remove_dir_all(&self.dir); self.set(json!({ "available": "", "ready": false, "error": "" })); return Ok(()) }
         let s = self.status(); if s["ready"] == json!(true) && js::text(&s["available"]) == version { return Ok(()) }
         self.set(json!({ "available": version, "notes": note_of(&i), "error": "", "ready": false, "progress": 0 }));
         let file = self.load(&i)?; self.inner.lock().unwrap().staged = file.to_string_lossy().into_owned(); self.set(json!({ "ready": true, "progress": 100 }));
@@ -101,13 +106,11 @@ impl Updater {
         if base64::engine::general_purpose::STANDARD.encode(h.finalize()) != want { let _ = std::fs::remove_file(&part); bail!("The downloaded update is damaged. It is loaded again at the next check.") }
         let _ = std::fs::remove_file(&file); std::fs::rename(&part, &file)?; Ok(file)
     }
-    /// The installer asks nothing and waits until this Dispatch is closed. --force-run opens the new one afterwards.
+    /// The installer runs once this Dispatch is closed and no other installer is at work; see take_over.rs.
     #[cfg(windows)]
     fn launch(&self, again: bool) -> Result<()> {
-        let staged = { let mut i = self.inner.lock().unwrap(); if i.started || i.staged.is_empty() { return Ok(()) } i.started = true; i.staged.clone() };
-        let mut c = std::process::Command::new(&staged); c.args(["--updated", "/S"]); if again { c.arg("--force-run"); }
-        { use std::os::windows::process::CommandExt as _; c.creation_flags(0x0000_0008 | 0x0000_0200); } // detached, own group
-        c.spawn().map(|_| ()).map_err(|e| anyhow!("{e}"))
+        let mut i = self.inner.lock().unwrap(); if i.started || i.staged.is_empty() { return Ok(()) }
+        super::take_over::install(&self.dir, &i.staged, again).map_err(|e| anyhow!("The update could not be started: {e}"))?; i.started = true; Ok(())
     }
     /// Unpacks the new app now, so that what is wrong is said while Dispatch is still open; a small script of its own then waits
     /// until this Dispatch is closed, puts the new app where this one is and, when asked, opens it.
@@ -122,8 +125,8 @@ impl Updater {
     pub fn install(&self) -> bool {
         if !self.enabled { let s = self.status(); if s["ready"] != json!(true) { return false } self.set(json!({ "current": s["available"], "available": "", "ready": false })); return true }
         let staged = self.inner.lock().unwrap().staged.clone(); if self.status()["ready"] != json!(true) || staged.is_empty() || !Path::new(&staged).exists() { return false }
-        // On the Mac Dispatch closes only when the swap is under way; else it stays and says why.
-        if let Err(e) = self.launch(true) { eprintln!("[update] {e}"); if cfg!(target_os = "macos") { self.set(json!({ "error": e.to_string() })); return false } } true
+        // Dispatch closes only when the update is under way; else it stays and says why.
+        if let Err(e) = self.launch(true) { eprintln!("[update] {e}"); self.set(json!({ "error": e.to_string() })); return false } true
     }
     /// Closed with an update waiting: it is installed then, and the next start is the new version.
     pub fn quitting(&self) { if self.enabled && self.status()["ready"] == json!(true) { let _ = self.launch(false); } }

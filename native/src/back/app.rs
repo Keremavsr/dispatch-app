@@ -650,11 +650,12 @@ impl App {
     /// On quit every project's agents go down with everything they started.
     pub fn quit(&self) {
         { let mut st = self.st.lock().unwrap(); if st.quitting && st.tabs.is_empty() { return } st.quitting = true; }
+        self.updater.quitting(); // first: opened again while the agents still stop, Dispatch knows that an update is under way
         let tabs = std::mem::take(&mut self.st.lock().unwrap().tabs);
         let done: Vec<_> = tabs.iter().map(|t| { let (tx, rx) = mpsc::channel(); t.handle.post(move |e| { e.dispose(); let _ = tx.send(()); }); rx }).collect();
         for d in done { let _ = d.recv_timeout(Duration::from_secs(10)); } for t in &tabs { t.handle.quit(); }
         self.tools.stop_all(); super::vpns::stop_all(); self.telegram.stop(); self.remote.stop(); self.mobile.stop(); self.live.quit(); self.whisper.stop();
-        self.keys.lock().unwrap().clear(); self.tell_desk("keys-off", json!({})); self.updater.quitting();
+        self.keys.lock().unwrap().clear(); self.tell_desk("keys-off", json!({}));
     }
 }
 
