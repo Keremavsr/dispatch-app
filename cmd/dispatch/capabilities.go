@@ -378,9 +378,14 @@ func printRoots(w io.Writer, roots []capabilities.Root) {
 
 // agentRoster uses the operation selected by the engine, never the newest file.
 // Read only the public selection fields. The template also holds private prompts.
-func agentRoster(root, id, query string, asJSON bool, out io.Writer) error {
+type selection struct {
+	Name, Provider, Model, Effort, Tools, Apps string
+	Stopped                                    bool
+}
+
+func rosterRows(root, id, query string) ([]selection, error) {
 	if id == "" || filepath.Base(id) != id || strings.ContainsAny(id, "/\\:") || id == "." || id == ".." {
-		return fmt.Errorf("run this command from an active Dispatch operation")
+		return nil, fmt.Errorf("run this command from an active Dispatch operation")
 	}
 	var operation struct {
 		Agents []struct {
@@ -397,15 +402,12 @@ func agentRoster(root, id, query string, asJSON bool, out io.Writer) error {
 	}
 	data, err := os.ReadFile(filepath.Join(root, "operations", id+".json"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err = json.Unmarshal(data, &operation); err != nil {
-		return err
+		return nil, err
 	}
-	type selection struct {
-		Name, Provider, Model, Effort, Tools, Apps string
-		Stopped                                    bool
-	}
+
 	rows := []selection{}
 	for _, a := range operation.Agents {
 		t := a.Template
@@ -423,6 +425,13 @@ func agentRoster(root, id, query string, asJSON bool, out io.Writer) error {
 			continue
 		}
 		rows = append(rows, row)
+	}
+	return rows, nil
+}
+func agentRoster(root, id, query string, asJSON bool, out io.Writer) error {
+	rows, err := rosterRows(root, id, query)
+	if err != nil {
+		return err
 	}
 	if asJSON {
 		return json.NewEncoder(out).Encode(rows)

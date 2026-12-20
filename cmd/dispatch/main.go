@@ -26,7 +26,7 @@ import (
 func usage() {
 	fmt.Println(`dispatch - agent orchestration terminal
 
-Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | capabilities | kill | template | schedule | telegram | tool | outputs | beyin
+Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | recommend | capabilities | kill | template | schedule | telegram | tool | outputs | beyin
 Run dispatch COMMAND --help for command flags.`)
 }
 func fatal(e error) {
@@ -88,6 +88,10 @@ func main() {
 	b := bus.New(project)
 	if h := envName("DISPATCH_HOME", "MYARMY_HOME"); h != "" {
 		b.Root = h
+	}
+	if len(args) > 0 && args[0] == "recommend" {
+		fatal(recommend(b.Root, os.Getenv("DISPATCH_OPERATION_ID"), args[1:], os.Stdout))
+		return
 	}
 	if len(args) > 0 && args[0] == "capabilities" {
 		home, err := os.UserHomeDir()
