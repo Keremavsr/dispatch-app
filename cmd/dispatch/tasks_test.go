@@ -217,7 +217,7 @@ func TestPrintResultsLongReport(t *testing.T) {
 	if err := os.WriteFile(board, []byte(`[{"id":"long0001","agent":"coder","lead":"boss","title":"Big","status":"done","startedAt":"2026-01-01T12:00:00Z","endedAt":"2026-01-01T12:10:00Z"}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	big := strings.Repeat("?", 200_000)
+	big := strings.Repeat("\u015f", 200_000)
 	writeLog(t, logFile, logLine{ID: "big", From: "coder", To: "boss", Kind: "send", Text: big, Time: time.Date(2026, 1, 1, 12, 5, 0, 0, time.UTC)})
 	var out bytes.Buffer
 	if err := printResults(board, logFile, taskOptions{Caller: "boss", ID: "long0001"}, time.Date(2026, 1, 1, 13, 0, 0, 0, time.UTC), &out); err != nil {
@@ -230,7 +230,7 @@ func TestPrintResultsLongReport(t *testing.T) {
 	if err := printResults(board, logFile, taskOptions{Caller: "boss", Brief: true}, time.Now(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Len() > 1400 || !strings.Contains(out.String(), strings.Repeat("?", 480)+"?") ||
+	if out.Len() > 1400 || !strings.Contains(out.String(), strings.Repeat("\u015f", 479)+"\u2026") ||
 		!strings.Contains(out.String(), "dispatch tasks --results --id long0001") {
 		t.Fatal("brief output must preserve Unicode and link to the full report")
 	}
@@ -256,5 +256,15 @@ func TestObservedUsage(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "private") || strings.Contains(out.String(), "task3") {
 		t.Fatal(out.String())
+	}
+}
+
+func TestBriefFailureContext(t *testing.T) {
+	for _, label := range []string{"error[E0308]", "--- FAIL: TestBuild", "Hata: eksik", "panic: fixture"} {
+		text := "Build start\n" + strings.Repeat("\u015f", 1000) + "\nsource.go:42\n" + label + "\nreason\n" + strings.Repeat("x", 900)
+		got, clipped := reportPreview(text)
+		if !clipped || !strings.HasPrefix(got, "Build start") || !strings.Contains(got, "source.go:42\n"+label+"\nreason") || len([]rune(got)) > 480 {
+			t.Fatal(got)
+		}
 	}
 }
