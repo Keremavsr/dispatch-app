@@ -130,24 +130,26 @@ func updateReview(board string, opt taskOptions) error {
 			return nil
 		}
 		a.Updated = time.Now().UTC()
-		file := reviewFile(board, c)
-		dir := filepath.Dir(file)
-		if err = os.MkdirAll(dir, 0700); err != nil {
-			return err
-		}
-		f, err := os.CreateTemp(dir, ".pending-")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(f.Name())
-		err = json.NewEncoder(f).Encode(a)
-		closeErr := f.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		return os.Rename(f.Name(), file)
+		return writeState(reviewFile(board, c), a)
 	})
+}
+func writeState(file string, a any) error {
+	dir := filepath.Dir(file)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".pending-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(a)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), file)
 }

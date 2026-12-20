@@ -634,6 +634,8 @@ func main() {
 		// --results adds what each worker reported back to the caller, read from the message log as soon as it is sent.
 		f := flag.NewFlagSet("tasks", flag.ExitOnError)
 		var opt taskOptions
+		claim := f.String("claim", "", "coordinate one file writer for an open --id (repeat command per file)")
+		changes := f.Bool("changes", false, "show changes since --id claimed files, regardless of writer")
 		f.BoolVar(&opt.All, "all", false, "also list the last 10 done or stopped tasks")
 		f.StringVar(&opt.Review, "review", "", "lead assessment of closed --id: accepted, rework, rejected (never user authorization)")
 		f.StringVar(&opt.Reason, "reason", "", "review category: tool, context, scope, logic, verification, other")
@@ -649,6 +651,10 @@ func main() {
 		}
 		opt.Caller = envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		board := filepath.Join(b.Root, "tasks.json")
+		if *claim != "" || *changes {
+			fatal(taskFiles(board, opt, *claim, *changes, os.Stdout))
+			return
+		}
 		if opt.Review != "" || opt.Reason != "" || opt.RetryOf != "" {
 			fatal(updateReview(board, opt))
 			return
