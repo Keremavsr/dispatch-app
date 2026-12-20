@@ -244,6 +244,7 @@ func main() {
 		to := f.String("to", "", "recipient")
 		from := f.String("from", envName("DISPATCH_AGENT", "MYARMY_AGENT"), "sender")
 		wait := f.Bool("wait", false, "wait for reply")
+		progress := f.Bool("progress", false, "send only: record an interim report without waking the lead or closing the task")
 		replyTo := f.String("reply-to", "", "request message id to answer")
 		f.StringVar(replyTo, "re", "", "request message id to answer")
 		file := f.String("file", "", "read the message from this file (keeps line breaks and quotes)")
@@ -271,6 +272,15 @@ func main() {
 		}
 		id := bus.NewID()
 		kind := args[0]
+		if *progress {
+			if kind != "send" || *wait {
+				fatal(fmt.Errorf("--progress requires send without --wait"))
+			}
+			task, err := progressTask(filepath.Join(b.Root, "tasks.json"), *from, *to, *replyTo)
+			fatal(err)
+			*replyTo = task
+			kind = "progress"
+		}
 		if kind == "ask" && *wait {
 			kind = "ask-wait"
 		}

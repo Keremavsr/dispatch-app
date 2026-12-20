@@ -46,6 +46,11 @@ func (b Bus) Send(m Message) error {
 	if e != nil {
 		return e
 	}
+	// Progress is pulled through tasks --results. Do not wake a model or
+	// deliver a final reply to the task board for an intermediate update.
+	if m.Kind == "progress" {
+		return b.appendLog(data)
+	}
 	f, e := os.CreateTemp(d, ".pending-")
 	if e != nil {
 		return e
@@ -62,6 +67,10 @@ func (b Bus) Send(m Message) error {
 	if e = os.Rename(name, filepath.Join(d, fmt.Sprintf("%020d-%s.json", m.Time.UnixNano(), m.ID))); e != nil {
 		return e
 	}
+	return b.appendLog(data)
+}
+
+func (b Bus) appendLog(data []byte) error {
 	lf, e := os.OpenFile(filepath.Join(b.Root, "log.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
