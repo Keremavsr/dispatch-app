@@ -40,6 +40,19 @@
       "page": "http://127.0.0.1:3240",
       "permissions": ["Downloads yt-dlp and gallery-dl", "Saves files to Downloads\\Grab", "Local page on port 3240"],
       "note": "Downloads videos, images and audio from links (Instagram, X/Twitter, YouTube, TikTok, Reddit, Pinterest, Threads, Facebook, Vimeo, Bluesky, SoundCloud and ~1800 more) via yt-dlp and gallery-dl. Local API at http://127.0.0.1:3240, no token. Read GET http://127.0.0.1:3240/help first. POST /api/grab {\"text\":\"<message with links>\",\"kind\":\"auto|video|audio|images\",\"wait\":true} returns jobs with files [{path,type}]. Copy results into your outputs folder with POST /api/jobs/<id>/copy {\"to\":\"<folder>\"} before showing them. A job with a 'hint' needs the user's signed-in browser (they set it in the Grab tab)."
+    },
+    {
+      "id": "yard",
+      "name": "Yard",
+      "description": "Your Kubernetes clusters on one page: every app from its web address to its disk, what is broken and why, logs, shells and YAML.",
+      "icon": "https://raw.githubusercontent.com/fatihacan1/dispatch-yard/main/web/favicon.svg",
+      "repo": "https://github.com/fatihacan1/dispatch-yard",
+      "ref": "main",
+      "install": "npm install",
+      "command": "npm run yard",
+      "page": "http://127.0.0.1:3270",
+      "permissions": ["Reads this computer's kubeconfig", "Opens SSH tunnels to the servers you add", "Changes a cluster only after you unlock it", "Local page on port 3270"],
+      "note": "The user's Kubernetes clusters (the tool Yard): apps, what is broken and why, logs, port-forwards, jobs. Local API at http://127.0.0.1:3270, no token. Read GET /help first; GET /api/summary is the short answer. Clusters are locked (read-only): never unlock one or change anything unless the user asks."
     }
   ]
 }
