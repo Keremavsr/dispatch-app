@@ -15,6 +15,7 @@ from PIL import Image, ImageChops
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); exe=os.environ.get('DISPATCH_EXE') or os.path.expanduser('~/.cache/dispatch-native-target/debug/dispatch-native.exe')
 out=os.environ.get('DISPATCH_SHOTS') or os.path.join(root,'shots'); os.makedirs(out,exist_ok=True)
 u,gdi=ctypes.windll.user32,ctypes.windll.gdi32; u.SetProcessDPIAware()
+u.SetWindowPos.argtypes=[wt.HWND,wt.HWND]+[ctypes.c_int]*4+[wt.UINT]; u.GetForegroundWindow.restype=wt.HWND
 for f in (u.GetWindowDC,gdi.CreateCompatibleDC,gdi.CreateCompatibleBitmap,gdi.SelectObject): f.restype=ctypes.c_void_p
 gdi.CreateCompatibleDC.argtypes=[ctypes.c_void_p]; gdi.CreateCompatibleBitmap.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_int]; gdi.SelectObject.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; gdi.DeleteObject.argtypes=[ctypes.c_void_p]; gdi.DeleteDC.argtypes=[ctypes.c_void_p]; u.ReleaseDC.argtypes=[wt.HWND,ctypes.c_void_p]; u.PrintWindow.argtypes=[wt.HWND,ctypes.c_void_p,wt.UINT]; gdi.GetDIBits.argtypes=[ctypes.c_void_p,ctypes.c_void_p,wt.UINT,wt.UINT,ctypes.c_void_p,ctypes.c_void_p,wt.UINT]
 class BIH(ctypes.Structure): _fields_=[('a',wt.DWORD),('w',wt.LONG),('h',wt.LONG),('p',wt.WORD),('b',wt.WORD),('c',wt.DWORD),('s',wt.DWORD),('x',wt.LONG),('y',wt.LONG),('u',wt.DWORD),('i',wt.DWORD)]
@@ -23,7 +24,7 @@ def window_of(pid):
     @ctypes.WINFUNCTYPE(wt.BOOL,wt.HWND,wt.LPARAM)
     def each(h,_):
         p=wt.DWORD(); u.GetWindowThreadProcessId(h,ctypes.byref(p)); r=wt.RECT(); u.GetWindowRect(h,ctypes.byref(r))
-        if p.value==pid and u.IsWindowVisible(h) and r.right-r.left>400: found.append(h)
+        if p.value==pid and u.IsWindowVisible(h) and (r.right-r.left>400 or u.IsIconic(h)): found.append(h)
         return True
     u.EnumWindows(each,0); return found[0] if found else None
 def grab(h):
@@ -37,9 +38,18 @@ def box(a,b,tol=10):
     d=ImageChops.difference(a,b).convert('L').point(lambda v:255 if v>tol else 0); return d.getbbox()
 class App:
     def __init__(s):
-        s.bad=0; s.frames=os.path.join(out,f'frames-{os.getpid()}.txt'); env={**os.environ,'GPUI_KIT_DRIVER':'stdin','DISPATCH_NATIVE_QUIET':'1','GPUI_KIT_DRIVER_SIZE':os.environ.get('SIZE','1440x900'),'DISPATCH_NATIVE_FRAMES':s.frames}
-        s.err=os.path.join(out,f'stderr-{os.getpid()}.txt'); s.p=subprocess.Popen([exe],cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=open(s.err,'w'),text=True,encoding='utf8',bufsize=1); s.q=queue.Queue(); s.held={}; s.next=None; s.seen=0
+        s.bad=0; s.frames=os.path.join(out,f'frames-{os.getpid()}.txt'); env={**os.environ,'GPUI_KIT_DRIVER':'stdin','DISPATCH_NATIVE_QUIET':'1','AGY_CLI_DISABLE_AUTO_UPDATE':'true','GPUI_KIT_DRIVER_SIZE':os.environ.get('SIZE','1440x900'),'DISPATCH_NATIVE_FRAMES':s.frames}
+        s.err=os.path.join(out,f'stderr-{os.getpid()}.txt'); s.p=subprocess.Popen([exe],creationflags=subprocess.CREATE_NO_WINDOW,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=open(s.err,'w'),text=True,encoding='utf8',bufsize=1); s.q=queue.Queue(); s.held={}; s.next=None; s.seen=0
         threading.Thread(target=lambda:[s.q.put(l) for l in s.p.stdout],daemon=True).start()
+        threading.Thread(target=s.aside,daemon=True).start()
+    def aside(s):
+        """The window lies beside the screen. Pressed in the taskbar it comes in to be looked at; minimised, it goes back aside,
+        because a minimised window draws nothing and the test would fail."""
+        h=s.hwnd(); seen=False
+        while h and s.p.poll() is None:
+            if u.IsIconic(h): u.ShowWindow(h,4); u.SetWindowPos(h,wt.HWND(1),-6000,100,0,0,0x11); seen=False
+            elif not seen and u.GetForegroundWindow()==h: seen=True; u.SetWindowPos(h,None,(u.GetSystemMetrics(0)-1456)//2,(u.GetSystemMetrics(1)-908)//2,0,0,0x5)
+            time.sleep(.1)
     def cmd(s,line,t=15):
         s.p.stdin.write(line+'\n'); s.p.stdin.flush()
         try: return json.loads(s.q.get(timeout=t))
@@ -91,7 +101,7 @@ class App:
         else: time.sleep(.3)
         if s.held: s.check(l)
     def close(s):
-        try: mem=subprocess.run(['powershell.exe','-NoProfile','-c',f"(Get-Process -Id {s.p.pid}).PrivateMemorySize64/1MB"],capture_output=True,text=True).stdout.strip()[:6]
+        try: mem=subprocess.run(['powershell.exe','-NoProfile','-c',f"(Get-Process -Id {s.p.pid}).PrivateMemorySize64/1MB"],creationflags=subprocess.CREATE_NO_WINDOW,capture_output=True,text=True).stdout.strip()[:6]
         except Exception: mem='?'
         dead=s.p.poll(); s.p.terminate(); time.sleep(1); e=open(s.err,errors='replace').read()[-900:]; print('private MB',mem,'' if dead is None else f'EXITED {dead}','\nstderr:',e)
         for f in (s.err,s.frames):

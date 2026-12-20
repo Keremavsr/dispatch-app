@@ -16,6 +16,43 @@ pub type OnCommand = dyn Fn(&str, &str) -> Result<Option<Value>> + Send + Sync;
 pub type OnButton = dyn Fn(&str, &Value) -> Result<Option<Value>> + Send + Sync;
 pub struct Hooks { pub message: Box<OnMessage>, pub command: Box<OnCommand>, pub button: Box<OnButton>, pub commands: Vec<(String, String)>, pub log: Box<dyn Fn(&str) + Send + Sync> }
 
+/// The most an agent's answer may take on the phone: letters and lines.
+pub const PHONE: (usize, usize) = (500, 8);
+/// An agent's answer as a chat message: no code blocks, tables, pictures or Markdown signs, and short. True when something
+/// was left out, so that the rest can be offered.
+pub fn phone(text: &str) -> (String, bool) { plain(text, false) }
+/// The same answer whole, for a user who asked for it: code and the words of tables stay, only the signs go.
+pub fn whole(text: &str) -> String { plain(text, true).0 }
+/// An agent starts an answer with [long] when the user asked for a long one. The mark itself is never shown.
+pub fn asked_long(text: &str) -> (bool, &str) { let t = text.trim_start(); match t.get(..6) { Some(m) if m.eq_ignore_ascii_case("[long]") => (true, t[6..].trim_start()), _ => (false, text) } }
+fn plain(text: &str, all: bool) -> (String, bool) {
+    static RE: std::sync::LazyLock<[Regex; 5]> = std::sync::LazyLock::new(|| [r"!\[[^\]]*\]\([^)]*\)", r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"\[([^\]]+)\]\([^)]*\)", r"\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`", r"^\s*(?:#{1,6}\s+|>\s?)+"].map(|r| Regex::new(r).unwrap()));
+    let mut out: Vec<String> = vec![]; let mut code = false; let mut left = false;
+    for l in text.lines() {
+        let x = l.trim(); if x.starts_with("```") || x.starts_with("~~~") { code = !code; left = true; continue } if code { if all { out.push(l.to_string()); } continue }
+        if x.starts_with('|') { left = true; if all && !x.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) { out.push(x.trim_matches('|').split('|').map(|c| RE[3].replace_all(c.trim(), "$1$2$3").into_owned()).collect::<Vec<_>>().join(" · ")); } continue }
+        if x.len() > 2 && x.chars().all(|c| matches!(c, '-' | '*' | '_')) { continue }
+        let l = RE[4].replace(l, ""); let l = RE[0].replace_all(&l, |_: &regex::Captures| { left = true; "" }); let l = RE[1].replace_all(&l, "$1 ($2)"); let l = RE[2].replace_all(&l, "$1"); let l = RE[3].replace_all(&l, "$1$2$3").trim().to_string();
+        if l.is_empty() && out.last().is_none_or(|p| p.is_empty()) { continue } out.push(l);
+    }
+    while out.last().is_some_and(|l| l.is_empty()) { out.pop(); }
+    if all { return (if out.is_empty() { text.trim().into() } else { out.join("\n") }, false) }
+    let mut n = 0; let mut kept = String::new();
+    for (i, l) in out.iter().enumerate() {
+        let full = !l.is_empty(); if full { n += 1; } if n > PHONE.1 { left = true; break }
+        let used = kept.chars().count(); let room = PHONE.0.saturating_sub(used + 1);
+        if l.chars().count() > room {
+            left = true; let part: String = l.chars().take(room).collect();
+            // To the end of a sentence where there is one, else to the end of a word.
+            let end = part.rmatch_indices(['.', '!', '?', '…']).map(|(i, m)| i + m.len()).find(|i| part[*i..].starts_with(' ')).filter(|i| used + i > PHONE.0 / 3);
+            match end { Some(e) => { if i > 0 { kept.push('\n'); } kept.push_str(&part[..e]); } None if used < PHONE.0 / 2 => { if i > 0 { kept.push('\n'); } kept.push_str(part.rfind(' ').map_or(part.as_str(), |e| &part[..e])); kept.push('…'); } None => {} }
+            break
+        }
+        if i > 0 { kept.push('\n'); } kept.push_str(l);
+    }
+    let kept = kept.trim().to_string(); (if kept.is_empty() { "The answer is in Dispatch.".into() } else { kept }, left)
+}
+
 struct State { cfg: Value, running: bool, standby: bool, error: String, commands_set: bool, era: u64 }
 pub struct Telegram { dir: PathBuf, st: Mutex<State>, hooks: Hooks, listeners: Mutex<Vec<Arc<dyn Fn(Value) + Send + Sync>>>, api_base: String, stop_now: Arc<AtomicBool> }
 
@@ -178,3 +215,22 @@ impl Telegram {
     pub fn stop(&self) { { let mut s = self.st.lock().unwrap(); s.running = false; s.era += 1; } self.stop_now.store(true, Ordering::Relaxed); self.drop_lock(); }
 }
 #[allow(dead_code)] fn _unused() -> anyhow::Error { anyhow!("") }
+
+#[cfg(test)]
+mod phone_tests {
+    use super::{PHONE, asked_long, phone, whole};
+    #[test] fn a_long_answer_that_was_asked_for_goes_whole() {
+        let long = "Uzun bir cümle daha. ".repeat(80); assert_eq!(asked_long(&format!("[long] {long}")), (true, long.as_str())); assert_eq!(asked_long("ğüşiöç"), (false, "ğüşiöç")); assert_eq!(whole(&long).trim(), long.trim());
+        assert_eq!(whole("## A\n| **x** | y |\n|---|---|\n```\n  kod\n```"), "A\nx · y\n  kod");
+    }
+    #[test] fn a_short_answer_goes_as_it_is() { assert_eq!(phone("Oldu, yayında."), ("Oldu, yayında.".into(), false)); assert_eq!(phone("bir_iki_uc.txt 2 * 3 * 4"), ("bir_iki_uc.txt 2 * 3 * 4".into(), false)); }
+    #[test] fn markdown_signs_go_and_what_is_dropped_is_said() {
+        assert_eq!(phone("## Sonuç\n\n\n**Bitti**, `main` gönderildi. [Sayfa](https://a.b/c) ve [dosya](src/a.rs)"), ("Sonuç\n\nBitti, main gönderildi. Sayfa (https://a.b/c) ve dosya".into(), false));
+        assert_eq!(phone("Tamam.\n```rust\nfn main() {}\n```\n| a | b |\n|---|---|"), ("Tamam.".into(), true)); assert_eq!(phone("```\nx\n```"), ("The answer is in Dispatch.".into(), true));
+    }
+    #[test] fn a_long_answer_ends_at_a_sentence() {
+        let (t, left) = phone(&"Şu dosyayı değiştirdim ve testleri çalıştırdım. ".repeat(60)); assert!(left && t.chars().count() <= PHONE.0 && t.ends_with("çalıştırdım."), "{t}");
+        let (t, left) = phone(&(1..40).map(|i| format!("- madde {i}")).collect::<Vec<_>>().join("\n")); assert!(left); assert_eq!(t.lines().count(), PHONE.1);
+        let (t, left) = phone(&"ğ".repeat(3000)); assert!(left && t.chars().count() <= PHONE.0);
+    }
+}

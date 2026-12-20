@@ -12,9 +12,11 @@ pub type Handler = dyn Fn(Request, &mut TcpStream) -> Reply + Send + Sync;
 
 fn decode(s: &str) -> String { let b = s.as_bytes(); let mut out = Vec::new(); let mut i = 0; while i < b.len() { match b[i] { b'+' => { out.push(b' '); i += 1 } b'%' if i + 2 < b.len() => { if let Ok(x) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16) { out.push(x); i += 3 } else { out.push(b'%'); i += 1 } } c => { out.push(c); i += 1 } } } String::from_utf8_lossy(&out).into_owned() }
 fn status_text(c: u16) -> &'static str { match c { 200 => "OK", 204 => "No Content", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 413 => "Payload Too Large", 503 => "Service Unavailable", _ => "OK" } }
-pub fn write(stream: &mut TcpStream, code: u16, kind: &str, body: &[u8]) { let _ = write!(stream, "HTTP/1.1 {code} {}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", status_text(code), body.len()); let _ = stream.write_all(body); let _ = stream.flush(); }
+pub fn write(stream: &mut TcpStream, code: u16, kind: &str, body: &[u8]) { write_with(stream, code, kind, "", body) }
+/// As `write`, with more header lines, each ended by \r\n.
+pub fn write_with(stream: &mut TcpStream, code: u16, kind: &str, more: &str, body: &[u8]) { let _ = write!(stream, "HTTP/1.1 {code} {}\r\n{more}Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", status_text(code), body.len()); let _ = stream.write_all(body); let _ = stream.flush(); }
 /// Starts the head of an event stream; then write `data: ...\n\n` lines to the stream.
-pub fn events(stream: &mut TcpStream) -> bool { write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n: hello\n\n").and_then(|_| stream.flush()).is_ok() }
+pub fn events_with(stream: &mut TcpStream, more: &str) -> bool { write!(stream, "HTTP/1.1 200 OK\r\n{more}Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n: hello\n\n").and_then(|_| stream.flush()).is_ok() }
 
 fn read(stream: &TcpStream, most: usize) -> Option<Request> {
     let mut r = BufReader::new(stream.try_clone().ok()?); let mut line = String::new(); r.read_line(&mut line).ok()?;

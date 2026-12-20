@@ -21,11 +21,17 @@ impl Engine {
     pub fn tg_forward(&mut self, msg: &Value) {
         let from = s(&msg["from"]); if !self.tg_will_forward(&from) { return }
         let owner = self.owner(); let where_ = format!("[{}{}]", self.project(), if owner != "boss" { format!(" · {owner}") } else { String::new() });
-        self.tg_send(if from == owner { format!("{where_} {}", s(&msg["text"])) } else { format!("{where_} Dispatch: {}", s(&msg["text"])) }, Value::Null);
+        let (text, more) = self.tg_short(&s(&msg["text"]), js::truthy(&msg["long"])); self.tg_send(if from == owner { format!("{where_} {text}") } else { format!("{where_} Dispatch: {text}") }, more);
+    }
+    /// What an agent wrote, short enough for a phone; the whole of it waits behind a button.
+    fn tg_short(&mut self, text: &str, long: bool) -> (String, Value) {
+        if long { return (super::telegram::whole(text), Value::Null) }
+        let (short, left) = super::telegram::phone(text); if !left { return (short, Value::Null) }
+        let id = js::hex(6); self.tg_whole.push((id.clone(), super::telegram::whole(text))); if self.tg_whole.len() > 30 { self.tg_whole.remove(0); } (short, json!([[{ "text": "Show all", "data": format!("all:{id}") }]]))
     }
     pub fn telegram_help(&self, name: &str) -> String {
         if !self.tg_connected() { return String::new() } let owner = self.owner();
-        format!("\nTelegram: the user is on their phone; {}. Messages starting with [via Telegram] come from there (files they send are listed with their paths); your reply goes back automatically. Answer those like a chat message on a phone: a few short lines of plain text, no headings, tables or long lists. Send a file with dispatch telegram send --text \"<message>\" --file <path>; bot profile: dispatch telegram profile [--photo <jpg|png>] [--name \"<name>\"] [--description \"<text>\"] [--about \"<short text>\"].{}", if owner == name { "you answer it".to_string() } else { format!("{owner} answers it now") }, if name == "boss" { " Hand Telegram to another agent with dispatch telegram owner <agent>, back with dispatch telegram owner boss." } else { "" })
+        format!("\nTelegram: the user is on their phone; {}. Messages starting with [via Telegram] come from there (files they send are listed with their paths); your reply goes back automatically. Answer those as you would text a friend: 1 to 3 short sentences in the user's language, only what they need to know. No Markdown, lists, code, file paths, commit ids, logs or technical steps unless they ask for them; details stay in Dispatch. What is longer than 500 letters is cut off. Only when the user asks for it (a long answer, details, a full list, code), start your reply with [long]: it then goes whole, as long as it needs to be; the mark is not shown. Never use it on your own. Send a file with dispatch telegram send --text \"<message>\" --file <path>; bot profile: dispatch telegram profile [--photo <jpg|png>] [--name \"<name>\"] [--description \"<text>\"] [--about \"<short text>\"].{}", if owner == name { "you answer it".to_string() } else { format!("{owner} answers it now") }, if name == "boss" { " Hand Telegram to another agent with dispatch telegram owner <agent>, back with dispatch telegram owner boss." } else { "" })
     }
     pub fn set_tg_owner(&mut self, name: &str) -> Result<String> {
         if self.saved(name).is_none() { bail!("No agent {name} in this operation.") }
@@ -68,7 +74,7 @@ impl Engine {
         bg(move || {
             let saved: Vec<String> = files.iter().map(|f| t.download(f, &dir).unwrap_or_else(|e| format!("(not received: {e})"))).collect();
             let body = [text, if saved.is_empty() { String::new() } else { format!("Files from the user (open them with your tools): {}", saved.join(", ")) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
-            me.post(move |e| { let owner = e.owner(); e.send_message(&owner, &format!("[via Telegram, keep the answer short and plain text] {body}"), "you", "", move |e, r| done(e, r)); });
+            me.post(move |e| { let owner = e.owner(); e.send_message(&owner, &format!("[via Telegram: answer like a text message, 1 to 3 short sentences in plain words, no Markdown, code, paths or lists; only if this message asks for a long or detailed answer, begin with (long) in square brackets and write as much as needed] {body}"), "you", "", move |e, r| done(e, r)); });
         });
     }
     // ── Command approvals on the phone: a menu still open after 20 s (nobody at the desk) goes to Telegram with Approve / Deny.
@@ -105,6 +111,7 @@ impl Engine {
     }
     /// A button tapped on the phone: Approve / Deny on a command, Accept / Decline on a plugin form.
     pub fn telegram_button(&mut self, data: &str) -> Option<Value> {
+        if let Some(id) = data.strip_prefix("all:") { return self.tg_whole.iter().find(|w| w.0 == id).map(|w| json!({ "reply": w.1 })) }
         if let Some(c) = regex::Regex::new(r"^pq:([0-9a-f]+):([ad])$").unwrap().captures(data) {
             let name = self.processes.keys().into_iter().find(|n| self.agent(n).and_then(|a| a.question.as_ref()).is_some_and(|q| q["kind"] == "plugin" && s(&q["tgNonce"]) == c[1]))?;
             let accept = &c[2] == "a"; let title = self.agent(&name).and_then(|a| a.question.as_ref()).map(|q| s(&q["title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| "Plugin question".into());
@@ -137,7 +144,7 @@ impl Engine {
             let body = [title, s(&ask["message"]), fields].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"); let nonce = s(&ask["tgNonce"]);
             self.tg_send(format!("{tag} {name} asks:\n{body}\n\nTap Accept or Decline, or reply \"accept\" / \"decline\"."), json!([[{ "text": "Accept", "data": format!("pq:{nonce}:a") }, { "text": "Decline", "data": format!("pq:{nonce}:d") }]]));
         } else {
-            let text = ask["questions"].as_array().into_iter().flatten().map(|q| format!("{}{}\n{}", s(&q["question"]), if js::truthy(&q["multiSelect"]) { " (several allowed: 1,3)" } else { "" }, q["options"].as_array().into_iter().flatten().enumerate().map(|(i, o)| format!("{}. {}{}", i + 1, s(&o["label"]), if js::truthy(&o["description"]) { format!(" ({})", s(&o["description"])) } else { String::new() })).collect::<Vec<_>>().join("\n"))).collect::<Vec<_>>().join("\n\n");
+            let text = ask["questions"].as_array().into_iter().flatten().map(|q| format!("{}{}\n{}", s(&q["question"]), if js::truthy(&q["multiSelect"]) { " (several allowed: 1,3)" } else { "" }, q["options"].as_array().into_iter().flatten().enumerate().map(|(i, o)| format!("{}. {}{}", i + 1, s(&o["label"]), if js::truthy(&o["description"]) { format!(" ({})", js::cut(&s(&o["description"]), 90)) } else { String::new() })).collect::<Vec<_>>().join("\n"))).collect::<Vec<_>>().join("\n\n");
             self.tg_send(format!("{tag} {name} asks:\n{text}\n\nReply with a number, or write your own answer."), Value::Null);
         }
     }
@@ -153,15 +160,15 @@ impl Engine {
         })();
         let out = match r { Ok(Some(t)) => return self.reply_schedule(&id, &t), Ok(None) => (), Err(e) => return self.reply_schedule(&id, &format!("ERROR: {e}")) }; let _ = out;
         let Some(t) = self.tg() else { return self.reply_schedule(&id, "ERROR: Telegram is not connected. Connect it in Dispatch under Tools, Telegram.") };
-        let ws = self.workspace.clone(); let me = self.me.clone();
+        let ws = self.workspace.clone(); let me = self.me.clone(); let (short, more) = if req["action"] == "profile" { Default::default() } else { let t = js::text(&req["text"]); let (long, t) = super::telegram::asked_long(&t); self.tg_short(t, long) }; let has = js::truthy(&req["text"]);
         bg(move || {
             let r: Result<String> = (|| {
                 if req["action"] == "profile" {
                     let photo = if js::truthy(&req["photo"]) { js::resolve(&ws, &js::lit(Some(&req["photo"]))) } else { String::new() }; if !photo.is_empty() && !Path::new(&photo).exists() { bail!("No file {photo}.") }
                     return t.set_profile(&photo, &js::text(&req["name"]), &js::text(&req["description"]), &js::text(&req["about"]))
                 }
-                if js::truthy(&req["file"]) { let f = js::resolve(&ws, &js::lit(Some(&req["file"]))); if !Path::new(&f).exists() { bail!("No file {f}.") } t.send_file(&f, &js::text(&req["text"]))?; } else { t.send(&js::text(&req["text"]), &Value::Null)?; }
-                Ok("Sent to Telegram.".into())
+                if js::truthy(&req["file"]) { let f = js::resolve(&ws, &js::lit(Some(&req["file"]))); if !Path::new(&f).exists() { bail!("No file {f}.") } t.send_file(&f, if has { &short } else { "" })?; } else { t.send(if has { &short } else { "" }, &more)?; }
+                Ok(if more.is_null() { "Sent to Telegram.".into() } else { "Sent to Telegram, shortened: the user reads on a phone, so write 1 to 3 short sentences without code or tables.".into() })
             })();
             me.post(move |e| e.reply_schedule(&id, &match r { Ok(t) => t, Err(e) => format!("ERROR: {e}") }));
         });

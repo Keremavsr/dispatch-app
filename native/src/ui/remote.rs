@@ -46,9 +46,10 @@ impl Remote {
             let n = g(&now, "name"); let b = self.press("rm-leave", "Disconnect", false, self.busy, cx).on_click(cx.listener(|s, _, w, cx| s.run(0, "remote:leave", json!([]), w, cx))).into_any_element();
             rows.push(self.line(format!("Connected to {n}"), say(format!("Everything you do here runs on {n}. Your own computer is not touched.")), b, cx)); rows.extend(self.wrong(0, cx)); return rows
         }
-        let on = st["share"] == json!(true);
+        let on = st["share"] == json!(true); let want = on || st["wanted"] == json!(true);
         rows.push(self.line("Share on my network", say("Another computer on the same network can use this one: its agents, files, ComfyUI and voice typing. Leave this computer on. Off by default: while it is on, this computer can be reached from your local network and the connection is not encrypted, so use it only on a network you trust (home or office), never on public Wi-Fi.".into()),
-            switch("rm-share", "Share on my network", on, cx).on_click(cx.listener(move |s, _, w, cx| if !s.busy { s.run(0, "remote:share", json!([!on]), w, cx) })).into_any_element(), cx));
+            switch("rm-share", "Share on my network", want, cx).on_click(cx.listener(move |s, _, w, cx| if !s.busy { s.run(0, "remote:share", json!([!want]), w, cx) })).into_any_element(), cx));
+        let why = g(st, "shareError"); if !on && want && !why.is_empty() && self.error[0].is_empty() { rows.push(div().pt(px(10.)).text_size(px(12.5)).text_color(th.danger).child(why).into_any_element()); }
         if on {
             let link = g(st, "link"); let many = st["clients"].as_u64().unwrap_or(0); let l2 = link.clone();
             let note = col().gap(px(6.)).child(format!("Paste it on the other computer under Connect to a computer. Anyone with the link on this network can use this computer.{}", if many > 0 { format!(" {many} connected now.") } else { String::new() })).child(mono(link, 12., cx).text_color(th.text)).into_any_element();
@@ -191,7 +192,7 @@ impl Shell {
         if state == "connected" { let v = v.clone(); return self.versions_view(&v, &n, cx) }
         if state != "connecting" && state != "failed" { return None }
         let wait = state == "connecting"; let e = g(v, "error"); let e = if e.is_empty() { "It did not answer.".into() } else if e.ends_with(['.', '!', '?']) { e } else { format!("{e}.") };
-        let text = if wait { g(v, "host") } else { format!("{e} Check that it is on, on the same network, and that Dispatch is running there with sharing turned on.") };
+        let text = if wait { g(v, "host") } else { format!("{e} Check that it is on, on the same network, that Dispatch is running there with sharing turned on, and that its firewall lets Dispatch through.") };
         let acts = (!wait).then(|| row().mt(px(8.)).gap(px(8.)).child(button("rg-again", "Try again", true, false, cx).on_click(cx.listener(|s, _, _, cx| s.store.update(cx, |s, cx| s.act("remote:retry", json!([]), cx))))).child(leave("rg-leave", cx)));
         Some(div().absolute().top(px(54.)).left_0().right_0().bottom_0().occlude().flex().items_center().justify_center().bg(th.bg).child(motion::rise(col().items_center().gap(px(10.)).max_w(px(440.)).text_center().child(motion::pulse(div().child(icon("radio", 32., th.text)), "rg-sign", if wait { 0.35 } else { 1. }, 1400))
             .child(display(if wait { format!("Connecting to {n}…") } else { format!("Could not connect to {n}") }, 28., cx)).child(div().text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).child(text)).children(acts), ("remote-gate", wait as usize), 12., 0, cx)).into_any_element())

@@ -6,7 +6,7 @@ names=['drafts','links','long-text','switch','behind','scroll-up','frames','reme
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
-        while todo and len(runs)<3: n=todo.pop(0); runs[n]=subprocess.Popen([sys.executable,__file__,n],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf8',errors='replace',env={**os.environ,'PYTHONIOENCODING':'utf8'})
+        while todo and len(runs)<3: n=todo.pop(0); runs[n]=subprocess.Popen([sys.executable,__file__,n],creationflags=subprocess.CREATE_NO_WINDOW,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf8',errors='replace',env={**os.environ,'PYTHONIOENCODING':'utf8'})
         time.sleep(.3)
         for n,p in list(runs.items()):
             if p.poll() is None: continue

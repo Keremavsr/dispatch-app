@@ -37,6 +37,15 @@ pub fn first() -> bool {
     }
 }
 
+/// A window of the tests: shown beside every screen and behind everything, without taking the keyboard. Windows would move one
+/// that is only asked for there to the middle of the screen. It is in the taskbar; tools/drive.py brings it in when pressed.
+pub fn aside(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle}; use windows::Win32::UI::WindowsAndMessaging::{HWND_BOTTOM, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowPos, ShowWindow};
+    let Ok(h) = HasWindowHandle::window_handle(window) else { return }; let RawWindowHandle::Win32(h) = h.as_raw() else { return }; let h = h.hwnd.get();
+    // From another thread, as the zoom does: the messages arrive between two of the app's own steps.
+    std::thread::spawn(move || unsafe { let h = HWND(h as *mut _); let _ = SetWindowPos(h, Some(HWND_BOTTOM), -6000, 100, 1456, 908, SWP_NOACTIVATE); let _ = ShowWindow(h, SW_SHOWNOACTIVATE); let _ = SetWindowPos(h, Some(HWND_BOTTOM), -6000, 100, 1456, 908, SWP_NOACTIVATE); });
+}
+
 /// Windows takes a notification's icon and name from the Start menu shortcut that carries the app's id. An update keeps the
 /// shortcuts it finds, and those of 0.2.0 point at DispatchCore.exe, which is gone: notifications came without our icon.
 /// At every start the Start menu and desktop shortcuts point at this program again, and the Start menu one is made if missing.

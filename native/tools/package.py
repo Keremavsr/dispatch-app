@@ -6,7 +6,7 @@ import drive
 root=os.path.dirname(here); H=os.path.join(root,'.preview-home','paket'); os.makedirs(os.path.join(H,'tmp'),exist_ok=True); os.makedirs(os.path.join(H,'data'),exist_ok=True); exe=os.path.join(root,'..','desktop','release-native','win-unpacked','Dispatch.exe')
 env={**os.environ,'USERPROFILE':H,'DISPATCH_CORE_DATA':os.path.join(H,'data'),'TEMP':os.path.join(H,'tmp'),'TMP':os.path.join(H,'tmp')}
 for k in ('DISPATCH_NATIVE_HOME','DISPATCH_HOME','DISPATCH_AGENT','ELECTRON_RUN_AS_NODE'): env.pop(k,None)
-env['DISPATCH_NATIVE_QUIET']='1'; p=subprocess.Popen([os.path.abspath(exe),*sys.argv[2:]],env=env); time.sleep(float((sys.argv+['8'])[1]))
+env.update(DISPATCH_NATIVE_QUIET='1',AGY_CLI_DISABLE_AUTO_UPDATE='true'); p=subprocess.Popen([os.path.abspath(exe),*sys.argv[2:]],env=env); time.sleep(float((sys.argv+['8'])[1]))
 w=None
 for _ in range(60):
     w=drive.window_of(p.pid)

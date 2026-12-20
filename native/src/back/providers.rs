@@ -52,7 +52,7 @@ pub fn resolve_command(cmd: &str) -> Result<Spec> {
 pub struct Ran { pub ok: bool, pub code: Value, pub out: String, pub log: Option<String> }
 /// The CLI with its own output (both streams, colours taken out); a timeout or a missing program is a failure, not an error.
 pub fn run(spec: &Spec, args: &[String], ms: u64, extra: &Map<String, Value>) -> Ran {
-    let mut c = Command::new(&spec.file); c.args(&spec.args).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000); for (k, v) in extra { c.env(k, lit(Some(v))); } c.env("NO_COLOR", "1").env("CI", "1");
+    let mut c = Command::new(&spec.file); c.args(&spec.args).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000); for (k, v) in extra { c.env(k, lit(Some(v))); } c.env("NO_COLOR", "1").env("CI", "1").env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); // else a mere question makes Antigravity update itself, with a console window on the screen
     let Ok(mut p) = c.spawn() else { return Ran { ok: false, code: "ENOENT".into(), out: String::new(), log: None } };
     let (mut o, mut e) = (p.stdout.take().unwrap(), p.stderr.take().unwrap()); let ro = std::thread::spawn(move || { let mut b = vec![]; let _ = o.read_to_end(&mut b); b }); let re = std::thread::spawn(move || { let mut b = vec![]; let _ = e.read_to_end(&mut b); b });
     let end = Instant::now() + Duration::from_millis(ms); let status = loop { match p.try_wait() { Ok(Some(s)) => break Some(s), Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)), _ => { let _ = p.kill(); let _ = p.wait(); break None } } };

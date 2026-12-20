@@ -743,7 +743,7 @@ impl Engine {
             let quiet = name == "boss" && no_reply;
             let (direct, last_from, last_text, told) = { let a = self.agent(name).unwrap(); (a.direct, a.last_from.clone(), a.last_text.clone(), a.told_you) };
             let for_you = !quiet && (name == "boss" || last_from == "you" || last_from == "user");
-            if name == "boss" && !quiet && !js::truthy(&e["interrupted"]) && self.ui().get("notifyBossDone") != Some(&json!(false)) { self.host.boss_done(if fin.is_empty() { &last_text } else { &fin }); }
+            if name == "boss" && !quiet && !js::truthy(&e["interrupted"]) && self.ui().get("notifyBossDone") != Some(&json!(false)) { self.host.boss_done(super::telegram::asked_long(if fin.is_empty() { &last_text } else { &fin }).1); }
             if direct && !fin.is_empty() && for_you && !told { drop_last = last_text == fin; self.emit_message(name, "you", &fin, "send"); }
             let shown = direct && !fin.is_empty() && for_you;
             if no_reply { let owes = self.agent_mut(name).and_then(|a| a.owes.take()); if let Some((to, _)) = owes && to != "you" && to != "user" { self.emit_message(name, &to, &format!("(Dispatch: {name} ended its turn without sending a report.)"), "quiet"); } }
@@ -1007,6 +1007,7 @@ impl Engine {
         if to == "orchestrator" && kind == "telegram" { let _ = fs::remove_file(file); self.handle_telegram(msg); return Ok(()) }
         if to == "orchestrator" && ["kill", "stop", "restart"].contains(&kind.as_str()) { self.agent_action(&s(&msg["text"]), if kind == "kill" { "dismiss" } else { &kind })?; let _ = fs::remove_file(file); return Ok(()) }
         let mut msg = msg.clone();
+        if to == "you" || to == "user" { let t = s(&msg["text"]); if let (true, rest) = super::telegram::asked_long(&t) { msg["text"] = rest.into(); msg["long"] = true.into(); } }
         if (to == "you" || to == "user") && self.tg_will_forward(&from) { self.mark_telegram(&mut msg); }
         let rec = self.record_message(&msg); self.notify("message", rec);
         if kind == "ask-wait" { self.pending_asks.insert(s(&msg["id"])); }

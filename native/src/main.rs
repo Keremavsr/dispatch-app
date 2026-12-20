@@ -25,10 +25,10 @@ fn main() {
         cx.on_action(|_: &ui::Quit, cx| cx.quit()); cx.on_app_quit(|_| { desk::close(); async {} }).detach(); cx.on_window_closed(|cx, _| if cx.windows().is_empty() { cx.quit() }).detach();
         // Tests open the window off screen and leave the keyboard with whatever the user is doing.
         let quiet = std::env::var_os("DISPATCH_NATIVE_QUIET").is_some();
-        let options = WindowOptions { focus: !quiet, window_bounds: if quiet { Some(WindowBounds::Windowed(Bounds::new(point(px(-4000.), px(100.)), size(px(1440.), px(900.))))) } else { Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)) }, window_min_size: Some(size(px(900.), px(600.))), titlebar: Some(TitlebarOptions { title: Some("Dispatch".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(21.)))}), ..Default::default() };
+        let options = WindowOptions { focus: !quiet, show: !(quiet && cfg!(windows)), window_bounds: if quiet { Some(WindowBounds::Windowed(Bounds::new(point(px(-4000.), px(100.)), size(px(1440.), px(900.))))) } else { Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)) }, window_min_size: Some(size(px(900.), px(600.))), titlebar: Some(TitlebarOptions { title: Some("Dispatch".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(21.)))}), ..Default::default() };
         gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(move |_, _| { let ms = start.elapsed().as_millis(); let _ = std::fs::write(core::own_files().join("first-frame-ms"), ms.to_string()); });
-            let ui: serde_json::Value = std::fs::read(core::home().join(".dispatch/ui.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); shell::begin(window, cx); zoom::begin(window, zoom::known(ui["zoom"].as_f64().unwrap_or(1.)));
+            let ui: serde_json::Value = std::fs::read(core::home().join(".dispatch/ui.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); shell::begin(window, cx); #[cfg(windows)] if quiet { shell::aside(window); } zoom::begin(window, zoom::known(ui["zoom"].as_f64().unwrap_or(1.)));
             cx.new(|cx| ui::Shell::new(window, cx))
         }).detach_and_log_err(cx);
     });
