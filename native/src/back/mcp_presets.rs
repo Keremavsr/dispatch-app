@@ -16,6 +16,7 @@ const PRESETS: [(&str, &str, Kind, bool, bool); 9] = [("bellyflop", "Bellyflop",
 /// What the engine passes along: the running program (it serves the built-in lists), the bellyflop program, where Unreal listens,
 /// the extra environment of a preset, and the connected apps.
 #[derive(Default)] pub struct Opts<'a> {
+    pub local_desktop: Option<Value>,
     pub memory: bool, pub servers: bool, pub connectors: Vec<Value>, pub catalog: Vec<Value>, pub apps_dir: Option<String>, pub agent: Option<String>,
     pub exe: String, pub bellyflop: Option<String>, pub remote_url: Option<&'a dyn Fn(&str) -> String>, pub builtin_env: Option<&'a dyn Fn(&str) -> Value>,
 }
@@ -37,7 +38,15 @@ pub fn configure(provider: &str, template: &Value, resolve: &dyn Fn(&str) -> Res
     if o.memory && ok { ids.push("memory".into()); } if o.servers && ok { ids.push("servers".into()); }
     if !ids.is_empty() && !ok { bail!("Dispatch MCP is not yet supported for {provider}.") }
     let env_of = |id: &str| o.builtin_env.map_or(json!({}), |f| f(id)); let mut servers = Map::new();
+    // Separate from the pilot preset. A Codex Boss can act directly without invoking
+    // the configured helper provider. Both CLI flags and App Server use this map.
+    if provider == "codex" && o.agent.as_deref() == Some("boss") {
+        if let Some(server) = &o.local_desktop {
+            servers.insert("bellyflop_local".into(), server.clone());
+        }
+    }
     for id in &ids {
+        if id == "bellyflop" && servers.contains_key("bellyflop_local") { continue; }
         let p = PRESETS.iter().find(|p| p.0 == id).unwrap(); let key = format!("dispatch_{id}");
         match &p.2 {
             Kind::Remote => { servers.insert(key, json!({ "url": o.remote_url.map_or_else(|| if id == "unreal" { "http://127.0.0.1:8000/mcp".into() } else { String::new() }, |f| f(id)) })); }

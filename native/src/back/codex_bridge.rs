@@ -6,9 +6,12 @@ use std::time::Duration;
 const BOSS: &str = "boss";
 
 pub(super) fn enabled(name: &str, t: &Value, switch: Option<&Value>) -> bool {
+    switch == Some(&Value::Bool(true)) && full_access_boss(name, t)
+}
+
+pub(super) fn full_access_boss(name: &str, t: &Value) -> bool {
     name == BOSS
         && t["provider"] == "codex"
-        && switch == Some(&Value::Bool(true))
         && (auto_approve(t) || t["permission"] == "bypass")
         && matches!(t["permission"].as_str().unwrap_or(""), "" | "bypass")
 }
