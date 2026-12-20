@@ -26,7 +26,7 @@ import (
 func usage() {
 	fmt.Println(`dispatch - agent orchestration terminal
 
-Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | kill | template | schedule | telegram | tool | outputs | beyin
+Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | capabilities | kill | template | schedule | telegram | tool | outputs | beyin
 Run dispatch COMMAND --help for command flags.`)
 }
 func fatal(e error) {
@@ -35,6 +35,7 @@ func fatal(e error) {
 		os.Exit(1)
 	}
 }
+
 var agentName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]*$`)
 
 // readText reads a message from a file, or from standard input when the path is "-".
@@ -87,6 +88,11 @@ func main() {
 	b := bus.New(project)
 	if h := envName("DISPATCH_HOME", "MYARMY_HOME"); h != "" {
 		b.Root = h
+	}
+	if len(args) > 0 && args[0] == "capabilities" {
+		home, err := os.UserHomeDir()
+		fatal(err)
+		os.Exit(capabilitiesMain(args[1:], capabilityPlaces(b.Root, project, home, os.Getenv), os.Stdout, os.Stderr))
 	}
 	if len(args) == 0 || args[0] == "--demo" || args[0] == "--new" || args[0] == "-c" || args[0] == "--continue" || args[0] == "--resume" {
 		if len(args) == 0 || args[0] != "--demo" {
@@ -282,18 +288,24 @@ func main() {
 		}
 	case "spawn":
 		f := flag.NewFlagSet("spawn", flag.ExitOnError)
-		name := f.String("name", "", "agent name")
-		tpl := f.String("template", "coder", "template")
+		var o spawnOptions
+		f.StringVar(&o.Name, "name", "", "agent name")
+		f.StringVar(&o.Template, "template", "coder", "saved template (not with --prompt)")
 		task := f.String("task", "", "task")
-		prompt := f.String("prompt", "", "role prompt for a temporary agent (no template is saved)")
-		provider := f.String("provider", "", "provider for a temporary agent (default: same as the caller)")
-		model := f.String("model", "", "model for a temporary agent")
-		effort := f.String("effort", "", "reasoning effort, e.g. low, medium, high (works with --template too)")
-		toolsList := f.String("tools", "", "comma-separated Dispatch tools for a temporary agent, e.g. comfyui,unreal")
+		f.StringVar(&o.Prompt, "prompt", "", "role prompt for a temporary agent (no template is saved; not with --template)")
+		f.StringVar(&o.Provider, "provider", "", "provider (temporary agent default: same as the caller; with --template it replaces the template's)")
+		f.StringVar(&o.Model, "model", "", "model (with --template it replaces the template's)")
+		f.StringVar(&o.Effort, "effort", "", "reasoning effort, e.g. low, medium, high (works with --template too)")
+		f.StringVar(&o.Tools, "tools", "", "comma-separated Dispatch tools, e.g. comfyui,unreal (works with --template too)")
 		taskFile := f.String("task-file", "", "read the task from this file (keeps line breaks and quotes)")
-		autoApprove := f.Bool("auto-approve", false, "run without stopping for command approvals (works with --template too)")
-		apps := f.String("apps", "", "connected apps (MCP) the agent gets: none, or comma-separated names; default all (works with --template too)")
+		f.BoolVar(&o.AutoApprove, "auto-approve", false, "run without stopping for command approvals (works with --template too)")
+		f.StringVar(&o.Apps, "apps", "", "connected apps (MCP) the agent gets: none, or comma-separated names; default all (works with --template too)")
 		_ = f.Parse(args[1:])
+		o.Set = map[string]bool{}
+		f.Visit(func(fl *flag.Flag) { o.Set[fl.Name] = true })
+		if o.Set["task"] && o.Set["task-file"] {
+			fatal(fmt.Errorf("--task and --task-file do not go together; give the task one way"))
+		}
 		// A quote inside the task ends the shell argument early; the rest used to be dropped without a word.
 		if f.NArg() > 0 {
 			fatal(fmt.Errorf("unexpected text after the flags: %q. The task was cut by a quote in it; write the task to a file and pass --task-file <path>", strings.Join(f.Args(), " ")))
@@ -303,31 +315,17 @@ func main() {
 		} else if *task == "-" {
 			*task = readText("-")
 		}
-		if !agentName.MatchString(*name) {
+		if !agentName.MatchString(o.Name) {
 			fatal(fmt.Errorf("--name is required: letters, digits, - and _ only"))
 		}
 		from := envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		if from == "" {
 			from = "user"
 		}
-		ref := *tpl
-		if *prompt != "" {
-			inline, err := json.Marshal(map[string]any{"name": *name, "provider": *provider, "model": *model, "effort": *effort, "body": *prompt, "tools": *toolsList, "temporary": true, "autoApprove": *autoApprove, "apps": *apps})
-			fatal(err)
-			ref = string(inline)
-		} else {
-			// Saved template with per-agent overrides: the app reads the "+auto-approve" and "+apps=..." suffixes.
-			if *autoApprove {
-				ref += "+auto-approve"
-			}
-			if *apps != "" {
-				ref += "+apps=" + strings.ReplaceAll(*apps, "+", "")
-			}
-			if *effort != "" {
-				ref += "+effort=" + strings.ReplaceAll(*effort, "+", "")
-			}
-		}
-		fatal(b.Send(bus.Message{From: from, To: "orchestrator", Kind: "spawn", Text: *name + "\n" + ref + "\n" + *task}))
+		// A temporary agent carries its settings as JSON; a saved template carries overrides as "+key=value" suffixes.
+		ref, err := spawnRef(o)
+		fatal(err)
+		fatal(b.Send(bus.Message{From: from, To: "orchestrator", Kind: "spawn", Text: o.Name + "\n" + ref + "\n" + *task}))
 	case "kill", "stop", "restart":
 		if len(args) < 2 || args[1] == "--help" || args[1] == "-h" || args[1] == "help" {
 			fmt.Printf("Usage: dispatch %s <agent name>\n", args[0])
@@ -442,7 +440,9 @@ func main() {
 			fatal(fmt.Errorf("usage: dispatch bellyflop \"<what to do on this computer>\""))
 		}
 		job := strings.TrimSpace(strings.Join(args[1:], " "))
-		var bridge struct{ URL string `json:"url"` }
+		var bridge struct {
+			URL string `json:"url"`
+		}
 		var raw []byte
 		if home, e := os.UserHomeDir(); e == nil {
 			raw, _ = os.ReadFile(filepath.Join(home, ".dispatch", "bellyflop-bridge.json"))
@@ -621,7 +621,24 @@ func main() {
 		}
 	case "tasks":
 		// The task board of the current operation (kept by the app in tasks.json): open cards, one per line.
-		fatal(printTasks(filepath.Join(b.Root, "tasks.json"), len(args) > 1 && args[1] == "--all", time.Now(), os.Stdout))
+		// --results adds what each worker reported back to the caller, read from the message log as soon as it is sent.
+		f := flag.NewFlagSet("tasks", flag.ExitOnError)
+		var opt taskOptions
+		f.BoolVar(&opt.All, "all", false, "also list the last 10 done or stopped tasks")
+		f.BoolVar(&opt.Results, "results", false, "show the reports the workers sent back to you on the tasks you handed out")
+		f.StringVar(&opt.ID, "id", "", "only this task (its id, or a unique prefix of at least 4 characters)")
+		f.StringVar(&opt.Agent, "agent", "", "only the tasks of this agent")
+		_ = f.Parse(args[1:])
+		if f.NArg() > 0 {
+			fatal(fmt.Errorf("unexpected argument %q. Usage: dispatch tasks [--all] [--results] [--id ID] [--agent NAME]", f.Arg(0)))
+		}
+		opt.Caller = envName("DISPATCH_AGENT", "MYARMY_AGENT")
+		board := filepath.Join(b.Root, "tasks.json")
+		if opt.Results {
+			fatal(printResults(board, filepath.Join(b.Root, "log.jsonl"), opt, time.Now(), os.Stdout))
+		} else {
+			fatal(printTasks(board, opt, time.Now(), os.Stdout))
+		}
 	case "template":
 		fatal(template.Defaults(template.Dir()))
 		if len(args) < 2 {

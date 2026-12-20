@@ -1,3 +1,4 @@
-0.2.13
-- **Yard stays as you left it.** Go to the chat and come back: the open app, half-written YAML and a shell are still there, until Dispatch closes. Yard updates itself for it.
-- **Any tool can ask for this.** Its page sends one message when it loads; the README in desktop/ says how.
+0.2.14
+- **Codex Boss can receive messages during a turn.** Enable Codex App Server in Settings for an auto-approved Boss signed in with ChatGPT. This experimental chat mode keeps the terminal option available.
+- **Read agent reports as they arrive.** Use dispatch tasks --results. Select a template by scope and name and set the provider, model or tools for one run.
+- **Find local tools and skills.** Use dispatch capabilities to check availability without starting services.

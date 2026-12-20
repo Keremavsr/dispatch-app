@@ -208,7 +208,11 @@ impl Render for Settings {
         let menu = if g(&ui, "navIcons").is_empty() { "mono".to_string() } else { g(&ui, "navIcons") };
         let menu_c = select("set-menu-icons", "Menu icons", menu.clone(), pairs(&[("mono", "Monochrome"), ("color", "Colored (Fluent)"), ("art", "Woodblock (Courier)")]), Some(300.), |s: &mut Self, v, _, cx| s.set(json!({ "navIcons": v }), cx), cx);
         let mut flip = |id: &'static str, name: &'static str, key: &'static str, cx: &mut Context<Self>| { let on = if key == "ideEditorOnFile" { ui[key] != json!(false) } else { ui[key] == json!(true) }; switch(id, name, on, cx).on_click(cx.listener(move |s, _, _, cx| s.set(json!({ key: !on }), cx))).into_any_element() };
+        let rpc_c = flip("set-codex-rpc", "Codex App Server", "codexAppServer", cx);
         let first_c = flip("set-first-file", "Open the editor with the first file", "ideEditorOnFile", cx); let tree_c = flip("set-tree-button", "Button to hide the file tree", "ideTreeToggle", cx);
+        groups.push(("Agents", vec![
+            self.line("Codex App Server", "Experimental. Receive updates during a turn in ChatGPT chat mode. Applies on restart to auto-approved Codex bosses. Use terminal mode for interactive commands.", rpc_c, cx),
+        ]));
         groups.push(("Appearance", vec![
             self.line("Theme", "Colors, fonts and icons of the whole app.", theme, cx),
             self.line("Zoom", "Size of everything in the window: chat, menus, editor and terminals. Ctrl + and Ctrl - anywhere, Ctrl 0 for 100%.", zoom_c, cx),
