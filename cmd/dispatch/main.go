@@ -547,9 +547,13 @@ func main() {
 		}
 		fatal(fmt.Errorf("Dispatch did not answer; Telegram needs the Dispatch app to be running"))
 	case "browser":
+		if len(args) == 2 && args[1] == "status" {
+			browserStatus(os.Stdout)
+			return
+		}
 		// Starts Dispatch's own Chrome (persistent sign-ins) that agent-browser connects to; waits until it is up.
 		if len(args) < 2 || args[1] != "start" {
-			fatal(fmt.Errorf("usage: dispatch browser start"))
+			fatal(fmt.Errorf("usage: dispatch browser start|status"))
 		}
 		from := envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		if from == "" {
