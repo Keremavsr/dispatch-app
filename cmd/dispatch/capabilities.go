@@ -22,7 +22,8 @@ never shows a tool's command, environment or settings.
   agents [QUERY]      configured providers, models, tools and app selection for this operation
   tools [QUERY]       custom tools, filtered by every word of QUERY   [--no-health]
   tool ID             one tool: note, page, folder, log file, health [--no-health]
-  health [ID...]      ask each tool's local address whether it answers
+  health [ID...]      check local endpoints [--changes [--fresh]]
+  --changes           only state changes, reuse checks for 5s unless --fresh
   skills [QUERY]      skills (SKILL.md) in every folder, filtered      [--limit N]
   skill NAME          one skill: where its SKILL.md is, what it is for, who loads it
   roots               the skill folders and who loads them
@@ -31,10 +32,11 @@ Flags: --json prints JSON; --limit N caps a list (default 60, 0 = all).`
 
 // capabilityOpts are the flags; everything else is a word of the command.
 type capabilityOpts struct {
-	json     bool
-	noHealth bool
-	limit    int
-	words    []string
+	changes, fresh bool
+	json           bool
+	noHealth       bool
+	limit          int
+	words          []string
 }
 
 func parseCapabilityArgs(args []string) (capabilityOpts, error) {
@@ -44,6 +46,10 @@ func parseCapabilityArgs(args []string) (capabilityOpts, error) {
 		switch {
 		case a == "--json" || a == "-json":
 			o.json = true
+		case a == "--changes":
+			o.changes = true
+		case a == "--fresh":
+			o.fresh = true
 		case a == "--no-health":
 			o.noHealth = true
 		case a == "--limit" || a == "-limit":
@@ -114,6 +120,9 @@ func capabilitiesMain(args []string, p capabilities.Places, stdout, stderr io.Wr
 	}
 	query := strings.Join(rest, " ")
 	fail := func(e error) int { fmt.Fprintln(stderr, e); return 1 }
+	if (o.changes && (cmd != "health" || o.noHealth)) || (o.fresh && !o.changes) {
+		return fail(fmt.Errorf("use health --changes [--fresh]"))
+	}
 	tools := func() ([]capabilities.Tool, bool) {
 		t, e := capabilities.LoadTools(p.Global, false)
 		if e != nil {
@@ -197,7 +206,14 @@ func capabilitiesMain(args []string, p capabilities.Places, stdout, stderr io.Wr
 			}
 			t = picked
 		}
-		capabilities.CheckAll(t, healthWait)
+		if o.changes {
+			t, err = changedHealth(p.Project, t, len(rest) == 0, o.fresh, time.Now())
+			if err != nil {
+				return fail(err)
+			}
+		} else {
+			capabilities.CheckAll(t, healthWait)
+		}
 		if o.json {
 			out := make([]map[string]any, len(t))
 			for i, x := range t {
