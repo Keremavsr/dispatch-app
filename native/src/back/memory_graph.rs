@@ -8,14 +8,20 @@ use serde_json::{Map, Value, json};
 use std::{collections::HashSet, fs, io::{self, Write as _}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant, SystemTime}};
 
 /// The name of this computer as the lock file writes it.
+#[cfg(windows)]
 pub fn computer() -> String {
     use windows::{Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW}, core::PWSTR};
     let mut b = [0u16; 256]; let mut n = b.len() as u32; if unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, Some(PWSTR(b.as_mut_ptr())), &mut n) }.is_err() { return String::new() } String::from_utf16_lossy(&b[..n as usize])
 }
+#[cfg(windows)]
 pub fn alive(pid: u32) -> bool {
     use windows::Win32::{Foundation::{CloseHandle, ERROR_INVALID_PARAMETER}, System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION}};
     unsafe { match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) { Ok(h) => { let mut c = 0; let ok = GetExitCodeProcess(h, &mut c).is_ok(); let _ = CloseHandle(h); !ok || c == 259 } Err(e) => e.code() != ERROR_INVALID_PARAMETER.to_hresult() } }
 }
+#[cfg(not(windows))]
+pub fn computer() -> String { let mut b = [0u8; 256]; if unsafe { libc::gethostname(b.as_mut_ptr().cast(), b.len()) } != 0 { return String::new() } String::from_utf8_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]).into_owned() }
+#[cfg(not(windows))]
+pub fn alive(pid: u32) -> bool { unsafe { libc::kill(pid as i32, 0) == 0 || *libc::__error() == libc::EPERM } }
 fn age(m: &fs::Metadata) -> Duration { m.modified().ok().and_then(|t| SystemTime::now().duration_since(t).ok()).unwrap_or_default() }
 fn stale(lock: &Path, old: Duration) -> bool {
     let Ok(m) = fs::metadata(lock) else { return false }; if age(&m) > old { return true }

@@ -5,7 +5,8 @@ use super::{js, mcp::{Server, Tool, Work, text}};
 use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
 use serde_json::{Value, json};
-use std::{io::{Read as _, Write as _}, net::{SocketAddr, TcpStream}, os::windows::process::CommandExt as _, sync::Mutex, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{io::{Read as _, Write as _}, net::{SocketAddr, TcpStream}, sync::Mutex, time::{Duration, Instant}};
 
 pub static SERVER: Server = Server { id: "blender", name: "dispatch-blender", version: "1.0.0", work: Work::Here(call), tools: &[
     Tool { name: "blender_scene_info", about: "Objects, materials and settings of the open Blender scene. Call this first.", takes: r#"{"type":"object","properties":{}}"# },

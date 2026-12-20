@@ -5,14 +5,27 @@ use anyhow::{Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use serde_json::{Value, json};
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
-use windows::Win32::{Foundation::{HLOCAL, LocalFree}, Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData}};
+#[cfg(windows)] use windows::Win32::{Foundation::{HLOCAL, LocalFree}, Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData}};
 
+#[cfg(windows)]
 fn dpapi(bytes: &[u8], open: bool) -> Result<Vec<u8>> {
     let from = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 }; let mut to = CRYPT_INTEGER_BLOB::default();
     unsafe {
         if open { CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)?; } else { CryptProtectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)?; }
         let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec(); let _ = LocalFree(Some(HLOCAL(to.pbData.cast()))); Ok(out)
     }
+}
+/// On the mac the key of Local State is sealed with a key the login Keychain keeps for this user ("Dispatch Safe Storage").
+#[cfg(target_os = "macos")]
+fn dpapi(bytes: &[u8], open: bool) -> Result<Vec<u8>> {
+    let find = || std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", "Dispatch Safe Storage", "-a", "Dispatch", "-w"]).output().ok().filter(|o| o.status.success()).and_then(|o| B64.decode(String::from_utf8_lossy(&o.stdout).trim()).ok()).filter(|k| k.len() == 32);
+    let wrap = match find() { Some(k) => k, None if !open => {
+        let k = super::js::random(32); let ok = std::process::Command::new("/usr/bin/security").args(["add-generic-password", "-U", "-s", "Dispatch Safe Storage", "-a", "Dispatch", "-w", &B64.encode(&k)]).status().map(|s| s.success()).unwrap_or(false);
+        if !ok { bail!("The Keychain did not keep the key") } k }
+        None => bail!("The key is not in the Keychain") };
+    let c = Aes256Gcm::new_from_slice(&wrap).map_err(|_| anyhow!("Bad key"))?;
+    if open { if bytes.len() < 12 { bail!("Bad sealed key") } c.decrypt(bytes[..12].into(), &bytes[12..]).map_err(|_| anyhow!("The key could not be opened")) }
+    else { let n: [u8; 12] = super::js::random(12).try_into().unwrap_or_default(); let mut out = n.to_vec(); out.extend(c.encrypt(&n.into(), bytes).map_err(|_| anyhow!("The key could not be sealed"))?); Ok(out) }
 }
 pub struct Seal { dir: PathBuf, key: Mutex<Option<[u8; 32]>> }
 impl Seal {

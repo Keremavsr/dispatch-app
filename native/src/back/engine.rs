@@ -178,7 +178,7 @@ impl Engine {
     pub fn user_home(&self) -> PathBuf { self.opts.test_home.clone().or_else(|| std::env::var_os("DISPATCH_TEST_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)).unwrap_or_else(js::home) }
     pub fn bin(&self) -> PathBuf {
         if let Some(b) = &self.opts.bin { return b.clone() }
-        let local = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("resources").join("bin").join("dispatch.exe")));
+        let local = super::js::resources().map(|r| r.join("bin").join(super::js::exe("dispatch")));
         local.filter(|p| p.exists()).unwrap_or_else(|| "dispatch".into())
     }
 

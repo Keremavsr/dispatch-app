@@ -64,6 +64,8 @@ impl TerminalView {
     }
     fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        // The mac way too: Cmd+C copies, Cmd+V pastes; Ctrl stays the terminal's own.
+        if cfg!(target_os = "macos") && k.modifiers.platform && !k.modifiers.alt { match k.key.as_str() { "v" => { self.paste_clipboard(cx); cx.stop_propagation(); return } "c" => { self.copy(cx); cx.stop_propagation(); return } _ => return } }
         // Like Windows Terminal: Ctrl+C copies when text is selected and interrupts otherwise; Ctrl+Shift+C always copies.
         if k.modifiers.control && !k.modifiers.alt { match k.key.as_str() { "v" => { self.paste_clipboard(cx); cx.stop_propagation(); return } "c" if k.modifiers.shift || self.selected().is_some() => { self.copy(cx); cx.stop_propagation(); return } _ => {} } }
         if let Some(d) = bytes_for(&k.key, k.key_char.as_deref(), k.modifiers.control, k.modifiers.alt, k.modifiers.shift, self.term.mode().contains(TermMode::APP_CURSOR)) { self.write(d, cx); cx.stop_propagation(); }

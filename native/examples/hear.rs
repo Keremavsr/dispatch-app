@@ -1,7 +1,7 @@
 //! What Windows plays now, in numbers: cargo run --example hear
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as M;
-fn main() -> windows::core::Result<()> {
+#[cfg(windows)] use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(windows)] use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as M;
+#[cfg(windows)] fn main() -> windows::core::Result<()> {
     let h = cpal::default_host(); let d = h.default_output_device().unwrap(); println!("out: {:?} {:?}", d.description().map(|x| x.name().to_string()), d.default_output_config());
     for o in h.output_devices().unwrap() { println!("  {:?} {:?}", o.description().map(|x| x.name().to_string()), o.default_output_config().map(|c| (c.channels(), c.sample_rate(), c.sample_format()))); }
     let m = M::RequestAsync()?.join()?; for s in m.GetSessions()? { let t = s.GetTimelineProperties()?; println!("{} {:?} start {} end {} pos {} max {} upd {}", s.SourceAppUserModelId()?, s.GetPlaybackInfo()?.PlaybackStatus()?, t.StartTime()?.Duration, t.EndTime()?.Duration, t.Position()?.Duration, t.MaxSeekTime()?.Duration, t.LastUpdatedTime()?.UniversalTime); }
@@ -12,3 +12,5 @@ fn main() -> windows::core::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(not(windows))] fn main() { eprintln!("Windows only."); }

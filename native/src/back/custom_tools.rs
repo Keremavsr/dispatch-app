@@ -109,7 +109,8 @@ impl Tools {
         let mut running = self.running.lock().unwrap(); if running.get(id).is_some_and(|l| l.lock().unwrap().exit.is_none()) { return Ok(term_name(id)) }
         // Through the shell as typed, quotes untouched, so "start-api.bat", "npm start" and "python server.py --port 8000" all work.
         let now = js::iso(js::now()); let slot: Arc<Mutex<Option<Arc<Mutex<Live>>>>> = Default::default(); let (me, mine, name) = (self.me.clone(), slot.clone(), term_name(id)); let file = self.log_file(id); let held = slot.lock().unwrap();
-        let term = pty::spawn(&Start { file: std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into()), line: Some(format!("/d /s /c \"{command}\"")), cwd: self.folder_for(&t), cols: 110, rows: 30, ..Default::default() }, move |s| {
+        let (shell_file, line) = if cfg!(windows) { (std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into()), format!("/d /s /c \"{command}\"")) } else { ("/bin/zsh".into(), format!("exec {command}")) };
+        let term = pty::spawn(&Start { file: shell_file, line: Some(line), cwd: self.folder_for(&t), cols: 110, rows: 30, ..Default::default() }, move |s| {
             let Some(live) = mine.lock().unwrap().clone() else { return }; let mut l = live.lock().unwrap(); let trimmed = |t: &mut String| if js::len(t) > LOG_MAX * 3 / 2 { *t = js::last(t, LOG_MAX).into(); };
             match s {
                 // Chatty programs send many pieces a second: text goes to the window every 50 ms and to the log file every half second.
@@ -127,7 +128,7 @@ impl Tools {
     /// With everything it started: a .bat that starts node that starts Chrome leaves nothing behind.
     fn end(&self, id: &str, keep: bool) -> bool {
         self.next_look(id); if keep { self.remember(id, true); } let Some(l) = self.running.lock().unwrap().remove(id) else { return false }; let (term, on) = { let l = l.lock().unwrap(); (l.term.clone(), l.exit.is_none()) };
-        if on { use std::os::windows::process::CommandExt as _; let _ = std::process::Command::new("taskkill").args(["/PID", &term.pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).output(); let _ = term.kill().join(); } (self.tell)("custom-tools-changed", Value::Null); true
+        if on { crate::back::js::kill_tree(term.pid); let _ = term.kill().join(); } (self.tell)("custom-tools-changed", Value::Null); true
     }
     pub fn stop(&self, id: &str) -> bool { self.end(id, true) }
     /// Stopped without counting as the user turning it off (a restart, an update).

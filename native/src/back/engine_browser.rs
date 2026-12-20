@@ -5,7 +5,8 @@ use anyhow::{Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, os::windows::process::CommandExt as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, LazyLock, Mutex, Once}, time::Duration};
+use crate::back::js::Quiet as _;
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, LazyLock, Mutex, Once}, time::Duration};
 
 const DAEMON_CONFIG: &str = r#"{"action_policy":null,"confirm_actions":null,"debug":false,"default_timeout":null,"idle_timeout":null,"no_auto_dialog":false}"#;
 pub const DISPATCH_CHROME_PORT: u16 = 9555;
@@ -27,6 +28,7 @@ fn provider_color_svg(provider: &str) -> String {
     clean_svg(t)
 }
 pub fn chrome_exe() -> String {
+    if cfg!(target_os = "macos") { let h = js::home(); return [PathBuf::from("/Applications"), h.join("Applications")].iter().map(|d| d.join("Google Chrome.app/Contents/MacOS/Google Chrome")).find(|f| f.exists()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default() }
     ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var(k).ok()).map(|d| Path::new(&d).join("Google").join("Chrome").join("Application").join("chrome.exe")).find(|f| f.exists()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
 }
 fn chrome_up() -> bool { super::net::get(&format!("http://127.0.0.1:{DISPATCH_CHROME_PORT}/json/version"), &[], Duration::from_millis(800)).is_ok_and(|a| a.status == 200) }

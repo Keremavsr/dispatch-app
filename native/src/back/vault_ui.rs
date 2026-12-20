@@ -291,7 +291,7 @@ impl Ui<'_> {
         v.locked(|| {
             let (ka, kb) = (real_or(&v.note_path(&keep)?), real_or(&v.note_path(&drop)?)); let (Some(ka), Some(kb)) = (ka, kb) else { bail!("One of the notes is not in the vault any more.") };
             let ci = vault::case_insensitive(&js::dirname(&ka)); let mut same = if ci { ka.to_lowercase() == kb.to_lowercase() } else { ka == kb };
-            if !same && let (Ok(x), Ok(y)) = (fs::metadata(&ka), fs::metadata(&kb)) { use std::os::windows::fs::MetadataExt as _; same = x.file_size() == y.file_size() && x.last_write_time() == y.last_write_time() && x.creation_time() == y.creation_time(); }
+            if !same && let (Ok(x), Ok(y)) = (fs::metadata(&ka), fs::metadata(&kb)) { #[cfg(windows)] { use std::os::windows::fs::MetadataExt as _; same = x.file_size() == y.file_size() && x.last_write_time() == y.last_write_time() && x.creation_time() == y.creation_time(); } #[cfg(not(windows))] { use std::os::unix::fs::MetadataExt as _; same = x.len() == y.len() && (x.mtime(), x.mtime_nsec()) == (y.mtime(), y.mtime_nsec()) && x.ino() == y.ino() && x.dev() == y.dev(); } }
             if same { bail!("These are the same note; choose two different notes to merge.") }
             let (ra, rb) = (v.read(&keep)?, v.read(&drop)?); let (Some(ac), Some(bc)) = (ra.content.clone(), rb.content.clone()) else { bail!("One of the notes is not in the vault any more.") };
             let (ash, bsh) = (ra.sha256.clone().unwrap_or_default(), rb.sha256.clone().unwrap_or_default());

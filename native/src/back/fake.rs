@@ -7,7 +7,7 @@ fn line(t: &str) { out(&format!("{t}\n")); }
 fn prompt() { out("> "); }
 fn run(bin: &str, args: &[&str]) {
     let mut c = Command::new(bin); c.args(args);
-    { use std::os::windows::process::CommandExt as _; c.creation_flags(0x0800_0000); }
+    { use crate::back::js::Quiet as _; c.creation_flags(0x0800_0000); }
     match c.output() {
         Ok(o) => { if !o.status.success() { let e = String::from_utf8_lossy(&o.stderr); line(&format!("[tool error] {}", if e.is_empty() { format!("Command failed: {bin} {}", args.join(" ")) } else { e.into_owned() })); } let so = String::from_utf8_lossy(&o.stdout); if !so.is_empty() { line(so.trim()); } }
         Err(e) => line(&format!("[tool error] {e}")),

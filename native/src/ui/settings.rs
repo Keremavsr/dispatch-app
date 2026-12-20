@@ -29,7 +29,7 @@ pub fn accelerator(k: &Keystroke) -> Option<String> {
     Some(with(k, key))
 }
 fn with(k: &Keystroke, key: &str) -> String { let m = k.modifiers; [(m.control, "Control+"), (m.alt, "Alt+"), (m.shift, "Shift+"), (m.platform, "Super+")].iter().filter(|x| x.0).map(|x| x.1).collect::<String>() + key }
-fn pretty(k: &str) -> String { k.replace("Control", "Ctrl").replace("Super", "Win").replace("Return", "Enter").split('+').collect::<Vec<_>>().join(" + ") }
+fn pretty(k: &str) -> String { k.replace("Control", "Ctrl").replace("Super", if cfg!(target_os = "macos") { "Cmd" } else { "Win" }).replace("Alt", if cfg!(target_os = "macos") { "Option" } else { "Alt" }).replace("Return", "Enter").split('+').collect::<Vec<_>>().join(" + ") }
 
 /// Why a folder is skipped, in words.
 pub fn reason(r: &str) -> String {
@@ -259,7 +259,7 @@ impl Render for Settings {
         let cwd = self.text(&self.cwd, 300., cx); term.push(self.line("Start in", format!("Empty starts in the project folder ({project})."), cwd, cx));
         groups.push(("Terminal", term));
 
-        groups.push(("Keyboard shortcuts", KEYS.iter().map(|(a, k)| row().py(px(8.)).border_b_1().border_color(th.line).text_size(px(13.5)).text_color(th.text_2).child(div().flex_1().child(*a)).child(mono(*k, 11.5, cx).px(px(8.)).py(px(3.)).rounded(px(7.)).bg(th.raised).text_color(th.text_2)).into_any_element()).collect()));
+        groups.push(("Keyboard shortcuts", KEYS.iter().map(|(a, k)| row().py(px(8.)).border_b_1().border_color(th.line).text_size(px(13.5)).text_color(th.text_2).child(div().flex_1().child(*a)).child(mono(super::kit::keys(k), 11.5, cx).px(px(8.)).py(px(3.)).rounded(px(7.)).bg(th.raised).text_color(th.text_2)).into_any_element()).collect()));
 
         let groups = groups.into_iter().enumerate().map(|(i, (name, rows))| motion::rise(
             section(SharedString::from(format!("set-{name}")), name, rows, &self.scroll, cx),

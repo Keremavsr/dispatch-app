@@ -13,7 +13,12 @@ pub struct Source { pub part: String, pub size: u64, pub sha256: String, pub fil
 pub fn sources() -> Vec<Source> {
     let l = |a: &[&str]| a.iter().map(|s| s.to_string()).collect();
     vec![Source { part: "model.part".into(), size: 114086593, sha256: "77ccaa723f83b8b5376ffc65567b7765f397117108ec7a82cb29041d4823653e".into(), files: l(&["goggles-r6.onnx"]), zip: vec![], url: "https://huggingface.co/fatihacan1/goggles/resolve/b6c80499e4aadfb8435eaebe37ade46cc0d7bb83/goggles-r6.onnx".into() },
-        // A Python wheel is a plain zip that holds exactly the two DLLs needed.
+        // A Python wheel is a plain zip that holds exactly the runtime needed: on the mac its one library, which runs
+        // the model through CoreML (the Neural Engine and the graphics chip); on Windows the two DLLs of DirectML.
+        #[cfg(target_os = "macos")]
+        Source { part: "runtime.part".into(), size: 17341922, sha256: "e99a48078baaefa2b50fe5836c319499f71f13f76ed32d0211f39109147a49e0".into(), files: l(&["libonnxruntime.dylib"]), zip: l(&["onnxruntime/capi/libonnxruntime.1.24.4.dylib", "onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"]),
+            url: "https://files.pythonhosted.org/packages/e9/f0/8a21ec0a97e40abb7d8da1e8b20fb9e1af509cc6d191f6faa75f73622fb2/onnxruntime-1.24.4-cp313-cp313-macosx_14_0_arm64.whl".into() },
+        #[cfg(windows)]
         Source { part: "runtime.part".into(), size: 25112253, sha256: "2f1031cb2281e5b27cca9efe0b9399317c7286e4d226f7a79d4ab79bbd94d19e".into(), files: l(&["DirectML.dll", "onnxruntime.dll"]), zip: l(&["onnxruntime/capi/DirectML.dll", "onnxruntime/capi/onnxruntime.dll", "onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"]),
             url: "https://files.pythonhosted.org/packages/60/53/2bd2696fac19cf8ca55496a0bcfe431f3aff9579eabbb0e231dc238acf6f/onnxruntime_directml-1.24.4-cp313-cp313-win_amd64.whl".into() }]
 }
@@ -30,11 +35,12 @@ fn fetch(s: &Source) -> Result<PathBuf> {
 }
 fn unpack(file: &Path, names: &[String]) -> Result<()> {
     // The tar that comes with Windows reads zip files; named in full so a tar from Git is not picked up.
-    use std::os::windows::process::CommandExt as _; let tmp = dir().join(format!("unpack-{}", js::hex(4))); fs::create_dir_all(&tmp)?; let tar = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("tar.exe");
+    use super::js::Quiet as _; let tmp = dir().join(format!("unpack-{}", js::hex(4))); fs::create_dir_all(&tmp)?; let tar = if cfg!(windows) { PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("tar.exe") } else { PathBuf::from("/usr/bin/tar") };
     let work = || -> Result<()> {
         let o = std::process::Command::new(&tar).arg("-xf").arg(file).arg("-C").arg(&tmp).args(names).creation_flags(0x0800_0000).output()?; if !o.status.success() { bail!("Could not unpack the runtime: {}", String::from_utf8_lossy(&o.stderr)) }
         // One that is there may be in use.
-        for n in names { let to = dir().join(n.rsplit('/').next().unwrap_or(n)); if !to.exists() { fs::rename(tmp.join(n), to)?; } } Ok(())
+        // the mac library carries its version in its name; Bellyflop loads it as libonnxruntime.dylib
+        for n in names { let base = n.rsplit('/').next().unwrap_or(n); let base = if base.starts_with("libonnxruntime.") && base.ends_with(".dylib") { "libonnxruntime.dylib" } else { base }; let to = dir().join(base); if !to.exists() { fs::rename(tmp.join(n), to)?; } } Ok(())
     }; let r = work(); let _ = fs::remove_dir_all(&tmp); r
 }
 /// Downloads what is missing. One download at a time; asking again while it runs waits for the same one.

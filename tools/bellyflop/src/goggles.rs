@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use ort::ep::ExecutionProvider;
 use ort::session::Session;
 use ort::value::TensorRef;
-use windows::Win32::Foundation::RECT;
+use crate::plat::RECT;
 
 use crate::ocr;
 use crate::settings::Goggles as Mode;
@@ -95,12 +95,11 @@ impl Finder {
     pub fn rest(&mut self) { self.session = None; self.tried = None; self.seen.clear(); }
 
     fn start(&mut self, dir: &Path, mode: Mode) -> Result<(Session, bool), String> {
-        let (model, dll) = (dir.join("goggles-r6.onnx"), dir.join("onnxruntime.dll"));
+        let (model, dll) = (dir.join("goggles-r6.onnx"), dir.join(if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.dylib" }));
         if !model.exists() || !dll.exists() { return Err(MISSING.into()); }
         if self.env.is_none() {
             // onnxruntime.dll looks for DirectML.dll by name: load ours first, or an old one from Windows is taken
-            let dml = windows::core::HSTRING::from(dir.join("DirectML.dll").as_os_str());
-            let _ = unsafe { windows::Win32::System::LibraryLoader::LoadLibraryW(&dml) };
+            #[cfg(windows)] { let dml = windows::core::HSTRING::from(dir.join("DirectML.dll").as_os_str()); let _ = unsafe { windows::Win32::System::LibraryLoader::LoadLibraryW(&dml) }; }
             self.env = Some(ort::init_from(&dll).map_err(|e| format!("its runtime does not load: {e}"))?.with_telemetry(false).build().map_err(|e| e.to_string())?);
         }
         let env = self.env.as_ref().unwrap();
@@ -120,9 +119,11 @@ fn open(env: &ort::environment::Environment, model: &Path, gpu: bool) -> Result<
     let mut b = Session::builder(env).map_err(|x| e(&x))?;
     if gpu {
         // DirectML needs memory patterns off
-        b = b.with_memory_pattern(false).map_err(|x| e(&x))?;
+        #[cfg(windows)] { b = b.with_memory_pattern(false).map_err(|x| e(&x))?;
         let dml = ort::ep::DirectML::default().with_performance_preference(ort::ep::directml::PerformancePreference::HighPerformance);
-        dml.register(&mut b).map_err(|x| e(&x))?;
+        dml.register(&mut b).map_err(|x| e(&x))?; }
+        // the mac: Core ML (the GPU and the Neural Engine)
+        #[cfg(target_os = "macos")] { ort::ep::CoreML::default().register(&mut b).map_err(|x| e(&x))?; }
     }
     let mut s = b.commit_from_file(model).map_err(|x| e(&x))?;
     // a first run on a blank picture: a driver that cannot run the model says so here, not in the middle of a job

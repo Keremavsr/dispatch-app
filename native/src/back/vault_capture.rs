@@ -82,10 +82,10 @@ pub fn summarize(client: &str, file: &str) -> Summary {
     } o.files = files; o
 }
 fn rel_to(cwd: &str, f: &str) -> String { let r = if !cwd.is_empty() && js::is_absolute(f) { relative(cwd, f) } else { f.into() }; (if r.is_empty() || r.starts_with("..") || js::is_absolute(&r) { f.to_string() } else { r }).replace('\\', "/") }
-/// path.relative on Windows.
+/// path.relative.
 pub fn relative(from: &str, to: &str) -> String {
-    let (a, b) = (js::full(from), js::full(to)); let (pa, pb): (Vec<&str>, Vec<&str>) = (a.split('\\').filter(|x| !x.is_empty()).collect(), b.split('\\').filter(|x| !x.is_empty()).collect()); if pa.first().map(|x| x.to_lowercase()) != pb.first().map(|x| x.to_lowercase()) { return b }
-    let n = pa.iter().zip(&pb).take_while(|(x, y)| x.to_lowercase() == y.to_lowercase()).count(); let mut out: Vec<&str> = vec![".."; pa.len() - n]; out.extend(&pb[n..]); out.join("\\")
+    let (a, b) = (js::full(from), js::full(to)); let (pa, pb): (Vec<&str>, Vec<&str>) = (a.split(js::SEP).filter(|x| !x.is_empty()).collect(), b.split(js::SEP).filter(|x| !x.is_empty()).collect()); if pa.first().map(|x| x.to_lowercase()) != pb.first().map(|x| x.to_lowercase()) { return b }
+    let n = pa.iter().zip(&pb).take_while(|(x, y)| x.to_lowercase() == y.to_lowercase()).count(); let mut out: Vec<&str> = vec![".."; pa.len() - n]; out.extend(&pb[n..]); out.join(&js::SEP.to_string())
 }
 /// Writes (or rewrites in place) the trace of one session in the day file where it started; each session has its own marker.
 pub fn trace(v: &Vault, client: &str, session: &str, transcript: &str, cwd: &str, project: &str, at: &Value) -> Result<Value> {

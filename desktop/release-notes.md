@@ -1,3 +1,3 @@
-0.2.7
-- **The update check no longer fails right after a release.** It asks again by itself, and downloads exactly the version it found.
-- **More is tested before every release**: unsent messages per project, switching projects, "Remember this?", approval questions, videos and the update check.
+0.2.8
+- **Dispatch opens again on the Mac.** 0.2.7 could close itself as soon as a project's files were read, and then every time it was opened.
+- **Paths on the Mac are right** in file changes, language help for code, the diff view and the memory vault.

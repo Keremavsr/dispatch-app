@@ -8,12 +8,15 @@ use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
 pub struct Event { pub channel: String, pub value: Value }
 
 /// The folder of the installed app: this program lies there as Dispatch.exe, next to resources\bin.
-pub fn installed() -> Option<PathBuf> { let dir = std::env::current_exe().ok()?.parent()?.to_path_buf(); dir.join("resources").join("bin").join("dispatch.exe").is_file().then_some(dir) }
+pub fn installed() -> Option<PathBuf> { let dir = std::env::current_exe().ok()?.parent()?.to_path_buf(); shipped(&dir).join("bin").join(CLI).is_file().then_some(dir) }
+/// The files that come with the program in this folder: next to it, or in Contents/Resources of the mac bundle.
+fn shipped(dir: &Path) -> PathBuf { if cfg!(target_os = "macos") { dir.join("..").join("Resources") } else { dir.join("resources") } }
+const CLI: &str = if cfg!(windows) { "dispatch.exe" } else { "dispatch" };
 /// Works on the user's own settings and projects. Every test and the preview run in a home of their own.
 pub fn live() -> bool { static L: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("DISPATCH_NATIVE_HOME").is_none() && (installed().is_some() || std::env::var_os("DISPATCH_NATIVE_LIVE").is_some())); *L }
 /// The home folder that holds .dispatch.
 pub fn home() -> PathBuf {
-    if live() { return std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default() }
+    if live() { return std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default() }
     std::env::var_os("DISPATCH_NATIVE_HOME").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".preview-home"))
 }
 /// Where the interface keeps small things of its own.
@@ -32,7 +35,10 @@ pub fn ask(channel: &str, args: Value) -> Result<Value> { let c = HERE.lock().ok
 /// A file this computer can open: itself, or a copy when it lies on the other computer. Blocking.
 pub fn fetch(kind: &str, file: &Path) -> Result<PathBuf> { if !away() { return Ok(file.into()) } ask("core:fetch", json!([kind, file.to_string_lossy()]))?.as_str().map(PathBuf::from).ok_or_else(|| anyhow!("This file is not available")) }
 /// The Documents folder, also when it was moved (OneDrive).
+#[cfg(windows)]
 pub fn documents() -> Option<PathBuf> { use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath}}; unsafe { let p = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?; let s = p.to_string().ok(); CoTaskMemFree(Some(p.0 as _)); s.map(PathBuf::from) } }
+#[cfg(not(windows))]
+pub fn documents() -> Option<PathBuf> { std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents")) }
 /// Another Dispatch runs already, so this one only brought it to the front.
 pub const OTHER: &str = "Dispatch is already running";
 
@@ -41,9 +47,12 @@ pub struct Core { inner: Arc<Inner> }
 struct Inner { app: Mutex<Option<Arc<crate::back::app::App>>>, tx: Mutex<Option<UnboundedSender<Event>>>, early: Mutex<Vec<Event>>, gone: std::sync::atomic::AtomicBool }
 
 /// The pipe a second start hands its arguments over.
+#[cfg(windows)]
 const PIPE: &str = r"\\.\pipe\dispatch-window";
 /// Another Dispatch window is there: it gets this start's arguments and comes to the front.
+#[cfg(windows)]
 pub fn hand_over() { use std::io::Write as _; if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(PIPE) { let _ = f.write_all(serde_json::to_string(&std::env::args().skip(1).collect::<Vec<_>>()).unwrap_or_default().as_bytes()); } }
+#[cfg(windows)]
 fn listen_pipe(app: std::sync::Weak<crate::back::app::App>) {
     use windows::{Win32::{Storage::FileSystem::*, System::Pipes::*, Foundation::*}, core::HSTRING};
     std::thread::spawn(move || loop {
@@ -52,6 +61,22 @@ fn listen_pipe(app: std::sync::Weak<crate::back::app::App>) {
         let _ = unsafe { ConnectNamedPipe(h, None) }; let mut all = vec![]; let mut buf = [0u8; 4096];
         loop { let mut n = 0u32; if unsafe { ReadFile(h, Some(&mut buf), Some(&mut n), None) }.is_err() || n == 0 { break } all.extend_from_slice(&buf[..n as usize]); }
         unsafe { let _ = DisconnectNamedPipe(h); let _ = CloseHandle(h); }
+        let argv: Vec<String> = serde_json::from_slice(&all).unwrap_or_default(); let Some(a) = app.upgrade() else { return }; let mut full = vec![String::new()]; full.extend(argv); a.second(&full);
+    });
+}
+
+/// On the mac the way in is a socket next to the settings.
+#[cfg(not(windows))]
+fn socket() -> PathBuf { own_files().join("window.sock") }
+#[cfg(not(windows))]
+pub fn hand_over() { use std::io::Write as _; if let Ok(mut f) = std::os::unix::net::UnixStream::connect(socket()) { let _ = f.write_all(serde_json::to_string(&std::env::args().skip(1).collect::<Vec<_>>()).unwrap_or_default().as_bytes()); } }
+#[cfg(not(windows))]
+fn listen_pipe(app: std::sync::Weak<crate::back::app::App>) {
+    use std::io::Read as _;
+    // Only the first Dispatch gets here, so a socket that is still there was left by one that ended.
+    let _ = std::fs::remove_file(socket()); let Ok(l) = std::os::unix::net::UnixListener::bind(socket()) else { return };
+    std::thread::spawn(move || for c in l.incoming() {
+        let Ok(mut c) = c else { continue }; let mut all = vec![]; let _ = c.read_to_end(&mut all);
         let argv: Vec<String> = serde_json::from_slice(&all).unwrap_or_default(); let Some(a) = app.upgrade() else { return }; let mut full = vec![String::new()]; full.extend(argv); a.second(&full);
     });
 }
@@ -73,8 +98,8 @@ impl Core {
             // Real agents with the accounts of this computer, but settings and projects of the preview home (for our own tests).
             if std::env::var_os("DISPATCH_NATIVE_REAL").is_none() { demo = true; unsafe { std::env::set_var("HOME", home); std::env::set_var("USERPROFILE", home); std::env::set_var("DISPATCH_TEST_HOME", home); } }
         }
-        let bin_dir = match installed() { Some(d) => d.join("resources").join("bin"), None => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("desktop").join("resources").join("bin") };
-        let opts = crate::back::engine::Opts { demo, bin: Some(bin_dir.join("dispatch.exe")).filter(|b| b.exists()), packaged: installed().is_some(), test_home: std::env::var_os("DISPATCH_TEST_HOME").map(PathBuf::from), demo_script: std::env::var_os("DISPATCH_DEMO_SCRIPT").map(PathBuf::from) };
+        let bin_dir = match installed() { Some(d) => shipped(&d).join("bin"), None => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("desktop").join("resources").join("bin") };
+        let opts = crate::back::engine::Opts { demo, bin: Some(bin_dir.join(CLI)).filter(|b| b.exists()), packaged: installed().is_some(), test_home: std::env::var_os("DISPATCH_TEST_HOME").map(PathBuf::from), demo_script: std::env::var_os("DISPATCH_DEMO_SCRIPT").map(PathBuf::from) };
         let inner = Arc::new(Inner { app: Mutex::new(None), tx: Mutex::new(None), early: Mutex::new(vec![]), gone: Default::default() });
         let weak = Arc::downgrade(&inner);
         let emit: Box<crate::back::app::Emit> = Box::new(move |channel, value| { let Some(i) = weak.upgrade() else { return }; if channel == "core:quit" { let i2 = i.clone(); std::thread::spawn(move || Core { inner: i2 }.quit()); return } Core { inner: i }.tell(channel, value); });

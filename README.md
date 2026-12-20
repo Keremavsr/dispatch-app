@@ -47,7 +47,7 @@ Download the installer from [Releases](https://github.com/fatihacan1/dispatch-ap
 
 You also need at least one agent CLI, for example [Claude Code](https://code.claude.com/docs/en/overview) or [Codex](https://github.com/openai/codex). The Providers page shows what is installed and can install, update and sign in to them for you.
 
-Dispatch runs on Windows.
+Dispatch runs on Windows and on Macs with Apple Silicon (macOS 13 or later; the Mac app is not signed with an Apple developer ID).
 
 ## Build from source
 
@@ -63,7 +63,7 @@ cd ../native
 cargo run
 ```
 
-Dispatch is a Windows program written in Rust, in [native/](native) (it needs [Rust](https://rustup.rs) and Go). `npm run dist:native`
+Dispatch is a Windows program written in Rust, in [native/](native) (it needs [Rust](https://rustup.rs) and Go). `npm run dist:native` (on a Mac: `npm run dist:mac`, which also needs CMake)
 in `desktop/` builds the installer. More in [desktop/README.md](desktop/README.md) and [native/](native).
 
 ## How agents talk

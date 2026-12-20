@@ -5,7 +5,7 @@ use super::{httpd, js, local_ai::{self, LocalAi}};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, io::{Read, Write}, path::PathBuf, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock}, time::{Duration, Instant}};
-use std::os::windows::process::CommandExt;
+use super::js::Quiet as _;
 
 const CLI: [&str; 2] = ["claude", "codex"];
 pub fn defaults() -> Value { json!({ "pointer": "own", "speed": "normal", "typing": "normal", "vision": "", "visionProvider": "", "pictures": "vision", "driver": "self", "helper": "claude-haiku-5-5", "helperProvider": "claude", "live": "off", "mic": "always", "talkKey": "0xA3", "speak": "off", "touch": "pause", "goggles": "off" }) }
@@ -81,7 +81,7 @@ impl Bellyflop {
         let out = String::from_utf8_lossy(&ho.join().unwrap_or_default()).into_owned(); let err = String::from_utf8_lossy(&he.join().unwrap_or_default()).into_owned();
         Ok((out, js::cut_end(&err, 10000), code))
     }
-    pub fn stop_task(&self) { for pid in self.running.lock().unwrap().iter() { let _ = Command::new("taskkill").args(["/pid", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).spawn(); } }
+    pub fn stop_task(&self) { for pid in self.running.lock().unwrap().iter().copied() { std::thread::spawn(move || js::kill_tree(pid)); } }
     fn see_cli(&self, body: &Value, provider: &str, model: &str) -> Result<Value> {
         let png = temp_file("screen.png"); use base64::Engine as _; fs::write(&png, base64::engine::general_purpose::STANDARD.decode(js::text(&body["image"])).unwrap_or_default())?;
         let wh = |k: &str| if js::truthy(&body[k]) { js::lit(body.get(k)) } else { "?".into() };

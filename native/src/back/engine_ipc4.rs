@@ -78,7 +78,8 @@ impl Engine {
     }
     /// An install (or uninstall) console: PowerShell in a terminal the Tools page shows.
     fn console(&mut self, name: &str, script: String, done: impl FnOnce(&mut Engine, i64) + Send + 'static) -> Result<()> {
-        self.side_terminal(name, "powershell.exe", vec!["-NoProfile".into(), "-Command".into(), script], &js::home().to_string_lossy(), vec![], false, "", None, done, None)
+        let (shell, args) = if cfg!(windows) { ("powershell.exe", vec!["-NoProfile".into(), "-Command".into(), script]) } else { ("/bin/zsh", vec!["-lc".into(), script]) };
+        self.side_terminal(name, shell, args, &js::home().to_string_lossy(), vec![], false, "", None, done, None)
     }
     fn custom_list(&self) -> Vec<Value> { self.host.custom_tools().map(|c| c.list()).unwrap_or_default() }
 
@@ -94,8 +95,8 @@ impl Engine {
             "tools:unreal-disable" => tools::unreal_disable()?.into(),
             "tools:unreal-open" => tools::unreal_open()?.into(),
             "tools:can-uninstall" => ["comfyui", "voicestudio", "rustxng", "ddgs", "whisper", "whisper-fp", "qwen-asr", "blender"].iter().map(|id| (id.to_string(), Value::Bool(tools::can_uninstall(id)))).collect::<serde_json::Map<_, _>>().into(),
-            "tools:voice-choose" => match self.host.choose_file("VoiceStudio.exe", &[("VoiceStudio", &["exe"])], None) { Some(f) => { tools::set_voice_exe(&f)?; f.into() } None => Value::Null },
-            "tools:blender-choose" => match self.host.choose_file("blender.exe", &[("Blender", &["exe"])], None) { Some(f) => { tools::set_blender_exe(&f)?; f.into() } None => Value::Null },
+            "tools:voice-choose" => match self.host.choose_file(if cfg!(windows) { "VoiceStudio.exe" } else { "VoiceStudio.app" }, &[("VoiceStudio", &[if cfg!(windows) { "exe" } else { "app" }])], None) { Some(f) => { tools::set_voice_exe(&f)?; f.into() } None => Value::Null },
+            "tools:blender-choose" => match self.host.choose_file(if cfg!(windows) { "blender.exe" } else { "Blender.app" }, &[("Blender", &[if cfg!(windows) { "exe" } else { "app" }])], None) { Some(f) => { tools::set_blender_exe(&f)?; f.into() } None => Value::Null },
             "tools:unreal-choose" => match self.host.choose_file("Unreal project", &[("Unreal project", &["uproject"])], None) { Some(f) => { tools::set_unreal_project(&f)?; f.into() } None => Value::Null },
             "tools:choose-path" => match self.host.choose_folder() { Some(f) => { tools::set_comfy_path(&f)?; self.watch_tools(); f.into() } None => Value::Null },
             "tools:install" => {

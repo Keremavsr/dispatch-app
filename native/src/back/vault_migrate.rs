@@ -6,7 +6,8 @@ use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde::Serialize as _;
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, fs, io::Write as _, path::{Path, PathBuf}, process::{Command, Stdio}, os::windows::process::CommandExt as _, sync::LazyLock};
+use crate::back::js::Quiet as _;
+use std::{collections::HashSet, fs, io::Write as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::LazyLock};
 
 const FORMAT: &str = "dispatch-vault-journal"; pub const VERSION: i64 = 3;
 macro_rules! re { ($r:expr) => {{ static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($r).unwrap()); &*R }} }
@@ -157,10 +158,10 @@ fn preflight(p: &Value, backup: &str) -> Result<()> {
 }
 
 // ── apply ──
-fn link_dir(p: &Path, target: &Path) -> Result<()> { junction::create(target, p).map_err(|e| anyhow!("{e}"))?; Ok(()) }
+fn link_dir(p: &Path, target: &Path) -> Result<()> { super::js::link_dir(target, p).map_err(|e| anyhow!("{e}"))?; Ok(()) }
 /// A copy of a file or a folder tree; links inside a folder become junctions to the same place.
 fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
-    let m = fs::symlink_metadata(src)?; if m.file_type().is_symlink() { let to = fs::read_link(src).or_else(|_| junction::get_target(src))?; if let Some(d) = dest.parent() { fs::create_dir_all(d)?; } return link_dir(dest, &to) }
+    let m = fs::symlink_metadata(src)?; if m.file_type().is_symlink() { let to = super::js::link_target(src)?; if let Some(d) = dest.parent() { fs::create_dir_all(d)?; } return link_dir(dest, &to) }
     if m.is_dir() { fs::create_dir_all(dest)?; for e in fs::read_dir(src)? { let e = e?; copy_tree(&e.path(), &dest.join(e.file_name()))?; } return Ok(()) }
     if let Some(d) = dest.parent() { fs::create_dir_all(d)?; } fs::copy(src, dest)?; Ok(())
 }

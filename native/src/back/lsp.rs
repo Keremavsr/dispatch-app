@@ -4,7 +4,8 @@ use super::{js::{self, text}, lsp_servers as catalog};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{collections::HashMap, io::{Read as _, Write as _}, os::windows::process::CommandExt as _, process::{Child, ChildStdin, Command, Stdio}, sync::{Arc, Condvar, LazyLock, Mutex, atomic::{AtomicU64, Ordering}, mpsc}, time::Duration};
+use crate::back::js::Quiet as _;
+use std::{collections::HashMap, io::{Read as _, Write as _}, process::{Child, ChildStdin, Command, Stdio}, sync::{Arc, Condvar, LazyLock, Mutex, atomic::{AtomicU64, Ordering}, mpsc}, time::Duration};
 
 pub type Tell = Arc<dyn Fn(Value) + Send + Sync>;
 const LANGS: [&str; 5] = ["go", "rust", "cpp", "typescript", "csharp"];

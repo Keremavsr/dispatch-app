@@ -156,10 +156,10 @@ impl Engine {
     }
 }
 static MEDIA: std::sync::LazyLock<media::Media> = std::sync::LazyLock::new(media::Media::new);
-/// path.relative for two absolute Windows paths.
+/// path.relative for two absolute paths.
 pub fn pathdiff(from: &str, to: &str) -> String {
-    let (f, t) = (js::full(from), js::full(to)); let fa: Vec<&str> = f.split('\\').filter(|x| !x.is_empty()).collect(); let ta: Vec<&str> = t.split('\\').filter(|x| !x.is_empty()).collect();
+    let (f, t) = (js::full(from), js::full(to)); let fa: Vec<&str> = f.split(js::SEP).filter(|x| !x.is_empty()).collect(); let ta: Vec<&str> = t.split(js::SEP).filter(|x| !x.is_empty()).collect();
     if fa.first().map(|x| x.to_lowercase()) != ta.first().map(|x| x.to_lowercase()) { return t }
     let mut i = 0; while i < fa.len() && i < ta.len() && fa[i].eq_ignore_ascii_case(ta[i]) { i += 1; }
-    let mut out: Vec<&str> = vec![".."; fa.len() - i]; out.extend(&ta[i..]); out.join("\\")
+    let mut out: Vec<&str> = vec![".."; fa.len() - i]; out.extend(&ta[i..]); out.join(&js::SEP.to_string())
 }

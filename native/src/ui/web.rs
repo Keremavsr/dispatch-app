@@ -8,7 +8,8 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use gpui_webview::WebView;
 use serde_json::{Value, json};
 use std::{io::{Read as _, Seek as _}, path::{Path, PathBuf}, rc::Rc, sync::Arc, time::Duration};
-use wry::{WebViewBuilderExtWindows as _, http::{Request, Response}};
+use wry::http::{Request, Response};
+#[cfg(windows)] use wry::WebViewBuilderExtWindows as _;
 
 const SCENES: [(&str, &str); 4] = [("office", "Office"), ("studio", "Studio"), ("pixel", "Pixel"), ("music", "Music")];
 /// A scene that costs memory and work: it waits for a click.
@@ -17,6 +18,7 @@ type Reply = Response<std::borrow::Cow<'static, [u8]>>;
 fn reply(code: u16, kind: &str, body: Vec<u8>) -> Reply { Response::builder().status(code).header("content-type", kind).body(body.into()).unwrap_or_default() }
 
 /// The picture of a page, for the moments something of ours lies over it.
+#[cfg(windows)]
 pub fn snap(web: &wry::WebView, done: impl Fn(Vec<u8>) + 'static) {
     use webview2_com::{CapturePreviewCompletedHandler, Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG}; use windows::Win32::{System::Com::{STATFLAG_NONAME, STREAM_SEEK_SET}, UI::Shell::SHCreateMemStream}; use wry::WebViewExtWindows as _;
     unsafe {
@@ -38,29 +40,60 @@ pub fn seat(view: Entity<WebView>) -> impl IntoElement {
     }, move |b, hit, window, _| if hit.is_some() { window.on_mouse_event(move |e: &MouseDownEvent, _, _, cx| if !b.contains(&e.position) { let _ = v2.read(cx).raw().focus_parent(); }); }).absolute().inset_0()
 }
 /// Round corners for the browser; `flat` leaves the lower ones square.
+#[cfg(windows)]
 pub fn round_off(web: &wry::WebView, b: Bounds<Pixels>, scale: f32, radius: f32, flat: bool, shown: f32) {
     use windows::Win32::{Foundation::HWND, Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn}}; use wry::WebViewExtWindows as _;
     let (w, h, r) = ((f32::from(b.size.width) * scale).round() as i32, (f32::from(b.size.height).min(shown) * scale).round() as i32, (radius * 2. * scale) as i32);
     unsafe { let mut box_: HWND = HWND::default(); if web.controller().ParentWindow(&mut box_).is_ok() { let _ = SetWindowRgn(box_, Some(CreateRoundRectRgn(0, 0, w + 1, h + 1 + if flat { r } else { 0 }, r, r)), true); } }
 }
+/// The picture of a page (WKWebView's snapshot, as PNG).
+#[cfg(target_os = "macos")]
+pub fn snap(web: &wry::WebView, done: impl Fn(Vec<u8>) + 'static) {
+    use objc2::{msg_send, runtime::AnyObject, class}; use wry::WebViewExtMacOS as _;
+    let wk = web.webview(); let done = std::cell::RefCell::new(Some(done));
+    let end = block2::RcBlock::new(move |img: *mut AnyObject, _err: *mut AnyObject| unsafe {
+        if img.is_null() { return } let tiff: *mut AnyObject = msg_send![img, TIFFRepresentation]; if tiff.is_null() { return }
+        let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff]; if rep.is_null() { return }
+        let props: *mut AnyObject = msg_send![class!(NSDictionary), dictionary]; let png: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: props]; if png.is_null() { return }
+        let n: usize = msg_send![png, length]; let b: *const u8 = msg_send![png, bytes]; let bytes = std::slice::from_raw_parts(b, n).to_vec();
+        if let Some(f) = done.borrow_mut().take() { f(bytes); }
+    });
+    unsafe { let _: () = msg_send![&*wk, takeSnapshotWithConfiguration: std::ptr::null_mut::<AnyObject>(), completionHandler: &*end]; }
+}
+/// Round corners for the browser; `flat` leaves the lower ones square.
+#[cfg(target_os = "macos")]
+pub fn round_off(web: &wry::WebView, _b: Bounds<Pixels>, _scale: f32, radius: f32, flat: bool, _shown: f32) {
+    use objc2::{msg_send, runtime::AnyObject}; use wry::WebViewExtMacOS as _;
+    let wk = web.webview(); unsafe {
+        let _: () = msg_send![&*wk, setWantsLayer: true]; let layer: *mut AnyObject = msg_send![&*wk, layer]; if layer.is_null() { return }
+        let _: () = msg_send![layer, setCornerRadius: radius as f64]; let _: () = msg_send![layer, setMasksToBounds: true];
+        // The web view counts from the top: MinY are the upper corners.
+        let _: () = msg_send![layer, setMaskedCorners: if flat { 1usize | 2 } else { 15usize }];
+    }
+}
+/// Pages follow the dark look of the app.
+pub fn dark<'a>(b: wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> { #[cfg(windows)] { b.with_theme(wry::Theme::Dark) } #[cfg(not(windows))] { b } }
 /// The window a page is put into, held by its number so nothing of the app is in use meanwhile.
 struct Into(std::num::NonZeroIsize);
-impl raw_window_handle::HasWindowHandle for Into { fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> { Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::Win32WindowHandle::new(self.0).into()) }) } }
+impl raw_window_handle::HasWindowHandle for Into { fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+    #[cfg(windows)] let h = raw_window_handle::Win32WindowHandle::new(self.0).into();
+    #[cfg(target_os = "macos")] let h = raw_window_handle::AppKitWindowHandle::new(std::ptr::NonNull::new(self.0.get() as *mut std::ffi::c_void).unwrap()).into();
+    Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(h) }) } }
 /// Makes a browser. While Windows starts one, it lets this program handle other messages and tasks; when those wanted the
 /// app while it was already in use, the whole program ended. So this must run in a task of its own, outside every update.
 pub async fn make(window: isize, builder: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>) -> anyhow::Result<wry::WebView> {
     let into = Into(std::num::NonZeroIsize::new(window).ok_or_else(|| anyhow::anyhow!("no window"))?); let mut web = wry::WebContext::new(Some(crate::core::own_files().join("web")));
     builder(wry::WebViewBuilder::new_with_web_context(&mut web)).build_as_child(&into).map_err(|e| anyhow::anyhow!("{e}"))
 }
-pub fn number(window: &Window) -> isize { use raw_window_handle::{HasWindowHandle, RawWindowHandle}; match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), _ => 0 } }
+pub fn number(window: &Window) -> isize { use raw_window_handle::{HasWindowHandle, RawWindowHandle}; match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), Ok(RawWindowHandle::AppKit(h)) => h.ns_view.as_ptr() as isize, _ => 0 } }
 async fn build(scheme: &'static str, start: String, serve: impl Fn(Request<Vec<u8>>) -> Reply + Send + Sync + 'static, heard: impl Fn(Value) + 'static, window: isize) -> anyhow::Result<wry::WebView> {
-    make(window, move |b| b.with_custom_protocol(scheme.into(), move |_, r| serve(r)).with_url(format!("{scheme}://localhost/{start}"))
-        .with_background_color((16, 16, 17, 255)).with_focused(false).with_theme(wry::Theme::Dark).with_permission_handler(|_| wry::PermissionResponse::Deny)
+    make(window, move |b| dark(b).with_custom_protocol(scheme.into(), move |_, r| serve(r)).with_url(format!("{scheme}://localhost/{start}"))
+        .with_background_color((16, 16, 17, 255)).with_focused(false).with_permission_handler(|_| wry::PermissionResponse::Deny)
         .with_ipc_handler(move |r| if let Ok(v) = serde_json::from_str(r.body()) { heard(v) }).with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)).await
 }
 
 /// The files of the office page: next to the program, or where the build leaves them.
-fn office_files() -> PathBuf { let own = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("resources").join("office"))); own.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../desktop/dist-office")) }
+fn office_files() -> PathBuf { let own = crate::back::js::resources().map(|r| r.join("office")); own.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../desktop/dist-office")) }
 fn mime(p: &Path) -> &'static str { match p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() { "html" => "text/html; charset=utf-8", "js" => "text/javascript", "css" => "text/css", "json" => "application/json", "woff2" => "font/woff2", "woff" => "font/woff", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "svg" => "image/svg+xml", "glb" => "model/gltf-binary",
     "mp4" | "m4v" => "video/mp4", "mov" => "video/mp4", "webm" => "video/webm", "mkv" => "video/x-matroska", "ogv" => "video/ogg", "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" | "oga" => "audio/ogg", "opus" => "audio/ogg", "flac" => "audio/flac", "m4a" => "audio/mp4", "aac" => "audio/aac", _ => "application/octet-stream" } }
 fn office_file(root: &Path, path: &str) -> Reply {

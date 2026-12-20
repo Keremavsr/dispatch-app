@@ -3,7 +3,8 @@
 //! Antigravity: `agy -p /usage`, which spends a model turn, so only an explicit refresh asks it.
 use super::{js::{self, lit, read_json, text, truthy}, net};
 use serde_json::{Map, Value, json};
-use std::{collections::HashMap, io::{BufRead as _, Read as _, Write as _}, os::windows::process::CommandExt as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{collections::HashMap, io::{BufRead as _, Read as _, Write as _}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 pub const AUTO: [&str; 2] = ["claude", "codex"]; pub const SUPPORTED: [&str; 3] = ["claude", "codex", "antigravity"];
 const TTL: Duration = Duration::from_secs(60); pub const CLAUDE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -67,8 +68,18 @@ pub fn parse_antigravity(j: &Value) -> Value {
     json!({ "provider": "antigravity", "windows": windows, "source": "agy /usage" })
 }
 
+/// Claude Code's sign-in for a config folder: its .credentials.json, or on the mac the Keychain item Claude Code keeps it in
+/// ("Claude Code-credentials", with the first 8 hex of the folder's SHA-256 for a folder other than ~/.claude).
+pub fn claude_credentials(dir: &str, default_dir: bool) -> Option<Value> {
+    if let Some(j) = read_json(&PathBuf::from(js::join(dir, ".credentials.json"))) { return Some(j) }
+    if !cfg!(target_os = "macos") { return None }
+    use sha2::Digest as _; let service = if default_dir { "Claude Code-credentials".to_string() } else { format!("Claude Code-credentials-{}", &sha2::Sha256::digest(dir.as_bytes()).iter().map(|x| format!("{x:02x}")).collect::<String>()[..8]) };
+    let o = Command::new("/usr/bin/security").args(["find-generic-password", "-s", &service, "-w"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    if !o.status.success() { return None } serde_json::from_slice(String::from_utf8_lossy(&o.stdout).trim().as_bytes()).ok()
+}
 fn claude_token(dir: Option<&str>, home: &str) -> Option<(String, Option<f64>, Value)> {
-    let d = dir.map(String::from).or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok().filter(|d| !d.is_empty())).unwrap_or_else(|| js::join(home, ".claude")); let j = read_json(&PathBuf::from(js::join(&d, ".credentials.json")))?;
+    let env = std::env::var("CLAUDE_CONFIG_DIR").ok().filter(|d| !d.is_empty()); let default = dir.is_none() && env.is_none();
+    let d = dir.map(String::from).or(env).unwrap_or_else(|| js::join(home, ".claude")); let j = claude_credentials(&d, default)?;
     let o = &j["claudeAiOauth"]; truthy(&o["accessToken"]).then(|| (text(&o["accessToken"]), num(&o["expiresAt"]), o["subscriptionType"].clone()))
 }
 fn newest_rollout(dir: Option<&str>, home: &str) -> Option<String> {
@@ -79,7 +90,7 @@ fn newest_rollout(dir: Option<&str>, home: &str) -> Option<String> {
     }
     walk(&root, 0, &mut best); best.map(|b| b.0)
 }
-fn kill_tree(pid: u32) { let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).stdout(Stdio::null()).stderr(Stdio::null()).status(); }
+fn kill_tree(pid: u32) { super::js::kill_tree(pid) }
 fn spawn_error(file: &str, e: &std::io::Error) -> String { if e.kind() == std::io::ErrorKind::NotFound { format!("spawn {file} ENOENT") } else { e.to_string() } }
 /// Asks Codex's app-server for the limits: initialize, then account/rateLimits/read.
 fn codex_app_server(spec: &Spec, secs: u64, env: &[(String, String)]) -> Result<Value, String> {

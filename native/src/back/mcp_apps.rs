@@ -6,7 +6,8 @@ use super::{js::{self, lit, read_json, text, trim, truthy}, mcp::{Server, Tool, 
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{collections::HashMap, io::{BufRead as _, Write as _}, os::windows::process::CommandExt as _, process::{Child, ChildStdin, Command, Stdio}, sync::{Arc, LazyLock, Mutex, OnceLock, mpsc}, time::Duration};
+use crate::back::js::Quiet as _;
+use std::{collections::HashMap, io::{BufRead as _, Write as _}, process::{Child, ChildStdin, Command, Stdio}, sync::{Arc, LazyLock, Mutex, OnceLock, mpsc}, time::Duration};
 
 const PROTOCOL: &str = "2025-06-18";
 pub static SERVER: Server = Server { id: "apps", name: "dispatch-apps", version: "1.0.0", work: Work::Gateway { instructions, call: run }, tools: &[
@@ -95,10 +96,14 @@ impl Client {
 }
 impl Drop for Client { fn drop(&mut self) { if let Self::Stdio { child, .. } = self { let _ = child.lock().unwrap().kill(); } } }
 /// The exit code of a process that is already closing its output (-1 when it cannot be found any more).
+#[cfg(windows)]
 fn wait_exit(pid: u32) -> i64 {
     use windows::Win32::{Foundation::CloseHandle, System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject}};
     unsafe { let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | windows::Win32::System::Threading::PROCESS_SYNCHRONIZE, false, pid) else { return -1 }; WaitForSingleObject(h, 3000); let mut c = 0u32; let ok = GetExitCodeProcess(h, &mut c).is_ok(); let _ = CloseHandle(h); if ok { c as i32 as i64 } else { -1 } }
 }
+/// Not a child of this process any more on the mac: its code cannot be read, only whether it ended.
+#[cfg(not(windows))]
+fn wait_exit(pid: u32) -> i64 { for _ in 0..60 { if unsafe { libc::kill(pid as i32, 0) } != 0 { return 0 } std::thread::sleep(std::time::Duration::from_millis(50)); } -1 }
 
 struct Entry { client: Client, tools: Mutex<Option<Vec<Value>>> }
 static CLIENTS: LazyLock<Mutex<HashMap<String, Arc<Mutex<Option<Arc<Entry>>>>>>> = LazyLock::new(Default::default);

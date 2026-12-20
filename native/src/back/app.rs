@@ -123,7 +123,7 @@ impl App {
                 log: Box::new(|t| println!("{t}")),
             });
             let m = me.clone(); let tools = Tools::new(&dir, custom_tools::Waits::default(), Box::new(move |c, v| { if let Some(a) = m.upgrade() { a.broadcast(c, v); } }));
-            let exe = super::bellyflop_update::pick(&bin_dir, "bellyflop.exe").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "bellyflop".into());
+            let exe = super::bellyflop_update::pick(&bin_dir, super::bellyflop_update::EXE).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "bellyflop".into());
             let bf = Bellyflop::new(local_ai::LocalAi::new(local_ai::Vault::default()), &exe);
             let live = Live::new(bf.clone(), Arc::new(AppStrip(me.clone())));
             let m = me.clone(); let updater = Updater::new(Box::new(move |c, v| { if let Some(a) = m.upgrade() { a.broadcast(c, v); } }), opts.packaged);
@@ -578,7 +578,7 @@ impl App {
     /// Once, on the first start after the old app: what its pages kept for themselves.
     fn move_in(&self) {
         let file = js::dispatch_home().join("interface.json"); let mine = js::read_json(&file).filter(Value::is_object).unwrap_or_else(|| json!({})); if js::truthy(&mine["from"]) { return }
-        let data = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("Dispatch").join("Local Storage").join("leveldb");
+        let data = if cfg!(target_os = "macos") { js::home().join("Library").join("Application Support") } else { std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default() }.join("Dispatch").join("Local Storage").join("leveldb");
         let kept = super::kept::read(&data); let mut next = mine.clone(); next["from"] = json!("electron");
         for (to, k) in [("lang", "dispatch.lang"), ("skills-view", "skills-view"), ("side-panes", "dispatch.sidePanes")] { if let Some(v) = kept.get(k) && !v.is_empty() && next.get(to).is_none() { next[to] = json!(v); } }
         let ui_file = js::dispatch_home().join("ui.json"); let ui = self.read_ui();
@@ -607,10 +607,29 @@ pub fn migrate(base: &Path) -> Result<PathBuf> {
 fn pack_from_args(argv: &[String]) -> Option<String> { argv.iter().skip(1).find(|a| a.to_lowercase().ends_with(&format!(".{}", super::pack::EXT)) && Path::new(a).exists()).cloned() }
 const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const LOGIN: &str = "com.dispatch.desktop";
-/// Windows starts what is listed here at sign-in. The name is the one the old app used, so its entry is found and replaced.
-pub fn login_item_on() -> bool { use std::os::windows::process::CommandExt as _; std::process::Command::new("reg.exe").args(["query", RUN]).creation_flags(0x0800_0000).output().ok().is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!(" {LOGIN} "))) }
+/// The mac starts the agents in ~/Library/LaunchAgents at sign-in: one for Dispatch, under the name the old app used.
+#[cfg(not(windows))]
+fn login_plist() -> PathBuf { js::home().join("Library").join("LaunchAgents").join(format!("{LOGIN}.plist")) }
+#[cfg(not(windows))]
+pub fn login_item_on() -> bool { login_plist().exists() }
+#[cfg(not(windows))]
 pub fn login_item(on: bool) {
-    use std::os::windows::process::CommandExt as _; let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let f = login_plist(); if !on { let _ = std::fs::remove_file(&f); return }
+    // the app itself, so an update that swaps the bundle keeps the item working
+    let me = std::env::current_exe().unwrap_or_default(); let app = me.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf);
+    let args = match &app { Some(a) => format!("<string>/usr/bin/open</string><string>-a</string><string>{}</string>", a.display()), None => format!("<string>{}</string>", me.display()) };
+    let plist = format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>{LOGIN}</string><key>ProgramArguments</key><array>{args}</array><key>RunAtLoad</key><true/></dict></plist>
+"#);
+    if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(&f, plist);
+}
+/// Windows starts what is listed here at sign-in. The name is the one the old app used, so its entry is found and replaced.
+#[cfg(windows)]
+pub fn login_item_on() -> bool { use crate::back::js::Quiet as _; std::process::Command::new("reg.exe").args(["query", RUN]).creation_flags(0x0800_0000).output().ok().is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!(" {LOGIN} "))) }
+#[cfg(windows)]
+pub fn login_item(on: bool) {
+    use crate::back::js::Quiet as _; let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let args: Vec<String> = if on { vec!["add".into(), RUN.into(), "/v".into(), LOGIN.into(), "/t".into(), "REG_SZ".into(), "/d".into(), format!("\"{me}\""), "/f".into()] } else { vec!["delete".into(), RUN.into(), "/v".into(), LOGIN.into(), "/f".into()] };
     let _ = std::process::Command::new("reg.exe").args(&args).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }

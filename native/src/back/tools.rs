@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Mutex, time::Duration};
-use std::os::windows::process::CommandExt;
+use crate::back::js::Quiet as _;
 
 const NO_WINDOW: u32 = 0x0800_0000; const DETACHED: u32 = 0x0000_0008;
 fn home() -> PathBuf { js::home() }
@@ -13,7 +13,7 @@ fn settings_file() -> PathBuf { js::dispatch_home().join("tools.json") }
 pub fn read_settings() -> Value { js::read_json(&settings_file()).filter(Value::is_object).unwrap_or(json!({})) }
 pub fn write_settings(s: &Value) { let f = settings_file(); if let Some(d) = f.parent() { let _ = fs::create_dir_all(d); } let _ = fs::write(f, serde_json::to_string_pretty(s).unwrap_or_default()); }
 fn set(section: &str, key: &str, v: Value) { let mut s = read_settings(); if !s[section].is_object() { s[section] = json!({}); } s[section][key] = v; write_settings(&s); }
-fn local_app_data() -> PathBuf { std::env::var("LOCALAPPDATA").ok().filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local").join("share")) }
+fn local_app_data() -> PathBuf { if cfg!(target_os = "macos") { return home().join("Library").join("Application Support") } std::env::var("LOCALAPPDATA").ok().filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local").join("share")) }
 fn q(s: &str) -> String { s.replace('\'', "''") }
 fn p(x: &Path) -> String { x.to_string_lossy().into_owned() }
 fn same(a: &str, b: &str) -> bool { js::full(a).to_lowercase() == js::full(b).to_lowercase() }
@@ -23,10 +23,17 @@ fn same(a: &str, b: &str) -> bool { js::full(a).to_lowercase() == js::full(b).to
 pub fn comfy_layout(root: &str) -> Option<Value> {
     if root.is_empty() { return None } let r = Path::new(root);
     if r.join("ComfyUI").join("main.py").exists() { let py = r.join("python_embeded").join("python.exe"); let portable = py.exists(); return Some(json!({ "root": root, "app": p(&r.join("ComfyUI")), "python": if portable { p(&py) } else { "python".into() }, "portable": portable })) }
-    if r.join("main.py").exists() && r.join("comfy").exists() { return Some(json!({ "root": root, "app": root, "python": "python", "portable": false })) }
+    if r.join("main.py").exists() && r.join("comfy").exists() { let venv = r.join(".venv").join("bin").join("python"); let py = if venv.exists() { p(&venv) } else if cfg!(windows) { "python".into() } else { "python3".into() }; return Some(json!({ "root": root, "app": root, "python": py, "portable": false })) }
     None
 }
 pub fn default_install() -> PathBuf { local_app_data().join("Dispatch").join("ComfyUI") }
+/// The mac: ComfyUI's own source with a Python environment of its own; PyTorch runs it on Apple graphics (MPS).
+#[cfg(not(windows))]
+pub fn install_script() -> String {
+    format!(r#"set -e; dst={}; py=$(command -v python3.12 || command -v python3.11 || command -v python3 || true); if [ -z "$py" ]; then echo "Python 3 is needed: install it from python.org or with Homebrew (brew install python@3.12)."; exit 1; fi; if [ ! -f "$dst/main.py" ]; then echo "Downloading ComfyUI..."; mkdir -p "$(dirname "$dst")"; git clone --depth 1 https://github.com/comfyanonymous/ComfyUI "$dst"; fi; cd "$dst"; echo "Creating its Python environment..."; "$py" -m venv .venv; ./.venv/bin/python -m pip install -U pip; ./.venv/bin/python -m pip install torch torchvision torchaudio; ./.venv/bin/python -m pip install -r requirements.txt; echo "ComfyUI installed to $dst""#, sh_q(&p(&default_install())))
+}
+/// A word for zsh: in single quotes.
+fn sh_q(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
 fn candidates() -> Vec<String> {
     let h = home(); let mut l = vec![js::text(&read_settings()["comfyui"]["path"]), p(&default_install())];
     for d in ["C:", "D:", "E:"] { for x in ["ComfyUI", "ComfyUI_windows_portable", "DevStation\\Apps\\ComfyUI", "AI\\ComfyUI"] { l.push(format!("{d}\\{x}")); } }
@@ -59,17 +66,20 @@ pub fn comfy_start(detached: bool) -> Result<bool> {
     let mut args = vec!["-s".to_string(), p(&Path::new(&app).join("main.py"))]; if l["portable"] == json!(true) { args.push("--windows-standalone-build".into()); }
     args.extend(["--port".into(), port]); args.extend(cfg["extraArgs"].as_array().into_iter().flatten().map(|x| js::lit(Some(x))));
     let mut c = Command::new(&python); c.args(&args).current_dir(&root).env("HF_HOME", cache.join("huggingface")).env("TORCH_HOME", cache.join("torch")).env("PYTHONNOUSERSITE", "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if !cfg!(windows) && l["portable"] != json!(true) { c.env("PYTORCH_ENABLE_MPS_FALLBACK", "1"); }
     if detached { c.creation_flags(NO_WINDOW | DETACHED).spawn()?; return Ok(true) }
     let ch = c.creation_flags(NO_WINDOW).spawn()?; *CHILD.lock().unwrap() = Some(ch); Ok(true)
 }
 pub fn comfy_stop() -> bool {
     if let Some(mut c) = CHILD.lock().unwrap().take() { let _ = c.kill(); return true }
     let cfg = comfy_config(); if cfg["layout"].is_null() { return false }
+    if !cfg!(windows) { let main = p(&Path::new(&js::text(&cfg["layout"]["app"])).join("main.py")); let _ = Command::new("/usr/bin/pkill").args(["-f", &main]).spawn(); return true }
     let py = q(&js::text(&cfg["layout"]["python"]));
     let _ = Command::new("powershell.exe").args(["-NoProfile", "-Command", &format!("Get-CimInstance Win32_Process -Filter \"Name = 'python.exe'\" | Where-Object {{ $_.ExecutablePath -eq '{py}' -and $_.CommandLine -like '*main.py*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId }}")]).creation_flags(NO_WINDOW).spawn(); true
 }
 pub fn set_comfy_path(path: &str) -> Result<()> { if comfy_layout(path).is_none() { bail!("This folder does not contain ComfyUI (main.py not found).") } set("comfyui", "path", path.into()); Ok(()) }
 /// One-click install: the official Windows portable build, downloaded and unpacked by Windows tar (bsdtar reads .7z).
+#[cfg(windows)]
 pub fn install_script() -> String {
     let target = p(&default_install());
     [format!("$ErrorActionPreference='Stop'; $dst='{}'; New-Item -ItemType Directory -Force $dst | Out-Null", q(&target)),
@@ -83,15 +93,15 @@ pub fn install_script() -> String {
      "Write-Host 'ComfyUI installed to' $dst".into()].join("; ")
 }
 fn tools_home() -> PathBuf { local_app_data().join("Dispatch") }
-pub fn bin_dirs() -> [PathBuf; 2] { [tools_home().join("bin"), tools_home().join("ddgs").join("Scripts")] }
+pub fn bin_dirs() -> [PathBuf; 2] { [tools_home().join("bin"), tools_home().join("ddgs").join(if cfg!(windows) { "Scripts" } else { "bin" })] }
 
 // ── VoiceStudio ──
 pub fn voice_url() -> String { let u = js::text(&read_settings()["voicestudio"]["url"]); (if u.is_empty() { "http://127.0.0.1:3900".into() } else { u }).trim_end_matches('/').to_string() }
-fn on_path(names: &[&str]) -> Option<String> { std::env::var("PATH").unwrap_or_default().split(';').filter(|d| !d.is_empty()).flat_map(|d| names.iter().map(move |n| Path::new(d).join(n))).find(|f| f.exists()).map(|f| p(&f)) }
+fn on_path(names: &[&str]) -> Option<String> { std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|d| !d.as_os_str().is_empty()).collect::<Vec<_>>().into_iter().flat_map(|d| names.iter().map(move |n| Path::new(&d).join(n))).find(|f| f.exists()).map(|f| p(&f)) }
 fn voice_app() -> Option<(Option<String>, Option<String>)> {
     let l = local_app_data(); let chosen = js::text(&read_settings()["voicestudio"]["exe"]);
-    let exe = [chosen, p(&l.join("Programs").join("VoiceStudio").join("VoiceStudio.exe")), p(&l.join("Programs").join("voicestudio").join("VoiceStudio.exe")), p(&l.join("VoiceStudio").join("VoiceStudio.exe"))].into_iter().find(|f| !f.is_empty() && Path::new(f).exists());
-    let cli = on_path(&["voicestudio.exe", "voicestudio.cmd", "voicestudio.bat"]);
+    let exe = [chosen, "/Applications/VoiceStudio.app".into(), p(&home().join("Applications").join("VoiceStudio.app")), p(&l.join("Programs").join("VoiceStudio").join("VoiceStudio.exe")), p(&l.join("Programs").join("voicestudio").join("VoiceStudio.exe")), p(&l.join("VoiceStudio").join("VoiceStudio.exe"))].into_iter().find(|f| !f.is_empty() && Path::new(f).exists());
+    let cli = on_path(&["voicestudio.exe", "voicestudio.cmd", "voicestudio.bat", "voicestudio"]);
     (exe.is_some() || cli.is_some()).then_some((exe, cli))
 }
 pub fn voice_status() -> Value {
@@ -100,10 +110,10 @@ pub fn voice_status() -> Value {
 }
 pub fn voice_start() -> Result<bool> {
     let Some((exe, cli)) = voice_app() else { bail!("VoiceStudio is not installed.") };
-    let cmd = exe.or(cli).unwrap(); let mut c = if Regex::new(r"(?i)\.(cmd|bat)$").unwrap().is_match(&cmd) { let mut c = Command::new("cmd.exe"); c.args(["/d", "/c", &cmd]); c } else { Command::new(&cmd) };
+    let cmd = exe.or(cli).unwrap(); if cmd.ends_with(".app") { Command::new("/usr/bin/open").arg(&cmd).spawn()?; return Ok(true) } let mut c = if Regex::new(r"(?i)\.(cmd|bat)$").unwrap().is_match(&cmd) { let mut c = Command::new("cmd.exe"); c.args(["/d", "/c", &cmd]); c } else { Command::new(&cmd) };
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(DETACHED).spawn()?; Ok(true)
 }
-pub fn set_voice_exe(file: &str) -> Result<()> { if !file.to_lowercase().ends_with(".exe") || !Path::new(file).exists() { bail!("Choose VoiceStudio.exe.") } set("voicestudio", "exe", file.into()); Ok(()) }
+pub fn set_voice_exe(file: &str) -> Result<()> { if !(file.to_lowercase().ends_with(".exe") || file.ends_with(".app"))  || !Path::new(file).exists() { bail!("Choose VoiceStudio.exe.") } set("voicestudio", "exe", file.into()); Ok(()) }
 fn voice_uninstaller() -> Option<String> { let (exe, _) = voice_app()?; let d = Path::new(&exe?).parent()?.to_path_buf(); let re = Regex::new(r"(?i)^(uninstall.*|unins\d*)\.exe$").unwrap(); fs::read_dir(&d).ok()?.flatten().find(|f| re.is_match(&f.file_name().to_string_lossy())).map(|f| p(&f.path())) }
 
 // ── Blender ──
@@ -114,21 +124,26 @@ fn steam_libraries() -> Vec<PathBuf> {
     libs.iter().map(|l| Path::new(l).join("steamapps").join("common").join("Blender").join("blender.exe")).collect()
 }
 fn foundation_installs() -> Vec<PathBuf> { let mut l: Vec<PathBuf> = ["C", "D"].iter().flat_map(|d| { let root = PathBuf::from(format!("{d}:\\Program Files\\Blender Foundation")); fs::read_dir(&root).map(|r| r.flatten().map(|n| root.join(n.file_name()).join("blender.exe")).collect::<Vec<_>>()).unwrap_or_default() }).collect(); l.sort(); l.reverse(); l }
-pub fn blender_exe() -> String { let chosen = js::text(&read_settings()["blender"]["exe"]); std::iter::once(PathBuf::from(&chosen)).filter(|_| !chosen.is_empty()).chain(steam_libraries()).chain(foundation_installs()).find(|f| f.exists()).map(|f| p(&f)).unwrap_or_default() }
+/// The mac: Blender.app in Applications, or Steam's copy.
+fn mac_blenders() -> Vec<PathBuf> { if !cfg!(target_os = "macos") { return vec![] } let h = home(); [PathBuf::from("/Applications/Blender.app"), h.join("Applications/Blender.app"), h.join("Library/Application Support/Steam/steamapps/common/Blender/Blender.app")].into_iter().map(|a| a.join("Contents/MacOS/Blender")).collect() }
+pub fn blender_exe() -> String { let chosen = js::text(&read_settings()["blender"]["exe"]); std::iter::once(PathBuf::from(&chosen)).filter(|_| !chosen.is_empty()).chain(mac_blenders()).chain(steam_libraries()).chain(foundation_installs()).find(|f| f.exists()).map(|f| p(&f)).unwrap_or_default() }
 fn blender_version(file: &str) -> String {
-    let Some(dir) = Path::new(file).parent() else { return String::new() }; let re = Regex::new(r"^\d+\.\d+$").unwrap();
+    let Some(dir) = Path::new(file).parent() else { return String::new() }; let dir = if cfg!(target_os = "macos") { dir.parent().map(|c| c.join("Resources")).unwrap_or_default() } else { dir.to_path_buf() }; let dir = dir.as_path(); let re = Regex::new(r"^\d+\.\d+$").unwrap();
     let mut l: Vec<String> = fs::read_dir(dir).map(|r| r.flatten().map(|n| n.file_name().to_string_lossy().into_owned()).filter(|n| re.is_match(n)).collect()).unwrap_or_default();
     l.sort_by(|a, b| { let k = |s: &str| s.split('.').map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>(); k(b).cmp(&k(a)) }); l.into_iter().next().unwrap_or_default()
 }
-fn addon_file(v: &str) -> PathBuf { PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Blender Foundation").join("Blender").join(v).join("scripts").join("addons").join(format!("{MODULE}.py")) }
+fn addon_file(v: &str) -> PathBuf { if cfg!(target_os = "macos") { return home().join("Library/Application Support/Blender").join(v).join("scripts").join("addons").join(format!("{MODULE}.py")) } PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Blender Foundation").join("Blender").join(v).join("scripts").join("addons").join(format!("{MODULE}.py")) }
 fn listening(port: u16) -> bool { std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(800)).is_ok() }
 pub fn blender_status() -> Value { let f = blender_exe(); let v = if f.is_empty() { String::new() } else { blender_version(&f) }; json!({ "installed": !f.is_empty(), "path": f, "version": v, "addon": !v.is_empty() && addon_file(&v).exists(), "running": listening(BLENDER_PORT), "port": BLENDER_PORT }) }
-pub fn set_blender_exe(file: &str) -> Result<()> { if !file.to_lowercase().ends_with("blender.exe") || !Path::new(file).exists() { bail!("Choose blender.exe.") } set("blender", "exe", file.into()); Ok(()) }
+pub fn set_blender_exe(file: &str) -> Result<()> {
+    let file = if file.ends_with(".app") { format!("{file}/Contents/MacOS/Blender") } else { file.to_string() };
+    let ok = if cfg!(windows) { file.to_lowercase().ends_with("blender.exe") } else { file.ends_with("/Blender") }; if !ok || !Path::new(&file).exists() { bail!(if cfg!(windows) { "Choose blender.exe." } else { "Choose Blender.app." }) } set("blender", "exe", file.into()); Ok(()) }
 pub fn blender_start() -> Result<bool> { let f = blender_exe(); if f.is_empty() { bail!("Blender was not found.") } Command::new(&f).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(DETACHED).spawn()?; Ok(true) }
 pub fn blender_install_script() -> Result<String> {
     let f = blender_exe(); let v = if f.is_empty() { String::new() } else { blender_version(&f) }; if f.is_empty() || v.is_empty() { bail!("Blender was not found. Choose blender.exe first.") }
     let target = p(&addon_file(&v)); let py = std::env::temp_dir().join("dispatch-blender-enable.py");
     fs::write(&py, format!("import addon_utils, bpy\naddon_utils.enable('{MODULE}', default_set=True, persistent=True)\nbpy.ops.wm.save_userpref()\nprint('MCP for Blender enabled')\n"))?;
+    if !cfg!(windows) { return Ok(format!(r#"set -e; mkdir -p {}; echo "Downloading MCP for Blender add-on (github.com/ahujasid/blender-mcp)..."; curl -fsSL '{ADDON_URL}' -o {}; echo "Enabling it in Blender {v}..."; {} --background --python {}; echo "Done. The add-on starts its server on port {BLENDER_PORT} whenever Blender opens.""#, sh_q(&p(Path::new(&target).parent().unwrap())), sh_q(&target), sh_q(&f), sh_q(&p(&py)))) }
     Ok(["$ErrorActionPreference='Stop'".to_string(), format!("New-Item -ItemType Directory -Force '{}' | Out-Null", p(Path::new(&target).parent().unwrap())), "Write-Host 'Downloading MCP for Blender add-on (github.com/ahujasid/blender-mcp)...'".into(),
         format!("Invoke-WebRequest '{ADDON_URL}' -OutFile '{target}' -UseBasicParsing"), format!("Write-Host 'Enabling it in Blender {v}...'"), format!("& '{f}' --background --python '{}'", p(&py)),
         format!("Write-Host 'Done. The add-on starts its server on port {BLENDER_PORT} whenever Blender opens.'")].join("; "))
@@ -137,6 +152,7 @@ pub fn blender_uninstall_script() -> Result<String> {
     let f = blender_exe(); let v = if f.is_empty() { String::new() } else { blender_version(&f) }; if v.is_empty() { bail!("Blender was not found.") }
     let target = addon_file(&v); let cache = target.parent().unwrap().join("__pycache__"); let py = std::env::temp_dir().join("dispatch-blender-disable.py");
     fs::write(&py, format!("import addon_utils, bpy\naddon_utils.disable('{MODULE}', default_set=True)\nbpy.ops.wm.save_userpref()\nprint('MCP for Blender disabled')\n"))?;
+    if !cfg!(windows) { return Ok(format!(r#"if pgrep -x Blender >/dev/null; then echo "Close Blender first, then try again."; exit 1; fi; echo "Disabling MCP for Blender in Blender {v}..."; {} --background --python {}; rm -f {}; rm -f {}/{MODULE}*; echo "MCP for Blender removed. Blender itself is untouched.""#, sh_q(&f), sh_q(&p(&py)), sh_q(&p(&target)), sh_q(&p(&cache)))) }
     Ok(["$ErrorActionPreference='Stop'".to_string(), "if (Get-Process blender -ErrorAction SilentlyContinue) { Write-Host 'Close Blender first, then try again.'; exit 1 }".into(), format!("Write-Host 'Disabling MCP for Blender in Blender {v}...'"),
         format!("& '{f}' --background --python '{}'", p(&py)), format!("Remove-Item '{}' -Force -ErrorAction SilentlyContinue", p(&target)), format!("Get-ChildItem '{}' -Filter '{MODULE}*' -ErrorAction SilentlyContinue | Remove-Item -Force", p(&cache)),
         "Write-Host 'MCP for Blender removed. Blender itself is untouched.'".into()].join("; "))
@@ -145,15 +161,16 @@ pub fn blender_uninstall_script() -> Result<String> {
 // ── Unreal Engine 5.8+: Epic's "Unreal MCP" plugin runs an HTTP MCP server inside the editor ──
 pub const UNREAL_URL: &str = "http://127.0.0.1:8000/mcp";
 pub const PLUGINS: [&str; 5] = ["ModelContextProtocol", "ToolsetRegistry", "EditorToolset", "LiveCodingToolset", "AutomationTestToolset"];
-pub fn editor_exe(root: &str) -> PathBuf { Path::new(root).join("Engine").join("Binaries").join("Win64").join("UnrealEditor.exe") }
+pub fn editor_exe(root: &str) -> PathBuf { if cfg!(target_os = "macos") { return Path::new(root).join("Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor") } Path::new(root).join("Engine").join("Binaries").join("Win64").join("UnrealEditor.exe") }
 fn has_mcp_plugin(root: &str) -> bool { Path::new(root).join("Engine").join("Plugins").join("Experimental").join("ModelContextProtocol").join("ModelContextProtocol.uplugin").exists() }
 fn launcher_installs() -> Vec<(String, String)> {
-    let f = PathBuf::from(std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into())).join("Epic").join("UnrealEngineLauncher").join("LauncherInstalled.dat");
+    let f = if cfg!(target_os = "macos") { home().join("Library/Application Support/Epic/UnrealEngineLauncher/LauncherInstalled.dat") } else { PathBuf::from(std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into())).join("Epic").join("UnrealEngineLauncher").join("LauncherInstalled.dat") };
     js::read_json(&f).and_then(|v| v["InstallationList"].as_array().cloned()).unwrap_or_default().iter().filter(|i| Regex::new(r"^UE_\d").unwrap().is_match(&js::text(&i["AppName"])) && editor_exe(&js::text(&i["InstallLocation"])).exists()).map(|i| (js::text(&i["AppName"])[3..].to_string(), js::text(&i["InstallLocation"]))).collect()
 }
 fn scanned_installs() -> Vec<(String, String)> {
     let re = Regex::new(r"^UE_\d").unwrap();
-    ["C", "D", "E", "F"].iter().flat_map(|d| [format!("{d}:\\Program Files\\Epic Games"), format!("{d}:\\Epic Games")]).flat_map(|r| fs::read_dir(&r).map(|x| x.flatten().map(|n| n.file_name().to_string_lossy().into_owned()).filter(|n| re.is_match(n)).map(|n| (n[3..].to_string(), p(&Path::new(&r).join(&n)))).collect::<Vec<_>>()).unwrap_or_default()).filter(|(_, root)| editor_exe(root).exists()).collect()
+    let roots: Vec<String> = if cfg!(target_os = "macos") { vec!["/Users/Shared/Epic Games".into(), p(&home().join("Epic Games"))] } else { ["C", "D", "E", "F"].iter().flat_map(|d| [format!("{d}:\\Program Files\\Epic Games"), format!("{d}:\\Epic Games")]).collect() };
+    roots.into_iter().flat_map(|r| fs::read_dir(&r).map(|x| x.flatten().map(|n| n.file_name().to_string_lossy().into_owned()).filter(|n| re.is_match(n)).map(|n| (n[3..].to_string(), p(&Path::new(&r).join(&n)))).collect::<Vec<_>>()).unwrap_or_default()).filter(|(_, root)| editor_exe(root).exists()).collect()
 }
 fn installs() -> Vec<(String, String)> { let mut seen = std::collections::HashSet::new(); launcher_installs().into_iter().chain(scanned_installs()).filter(|(_, r)| seen.insert(js::full(r).to_lowercase())).collect() }
 pub fn unreal_config() -> Value {
@@ -200,7 +217,27 @@ pub fn unreal_open() -> Result<bool> {
 }
 
 // ── Install and remove ──
+#[cfg(not(windows))]
+fn remove_path(x: &str, label: &str) -> String { format!(r#"d={}; if [ -e "$d" ]; then echo "Removing $d"; rm -rf "$d" && echo "{label} removed."; else echo "{label} was already removed."; fi"#, sh_q(x)) }
+#[cfg(windows)]
 fn remove_path(x: &str, label: &str) -> String { format!("$ErrorActionPreference='Stop'; $d='{}'; if (Test-Path $d) {{ Write-Host 'Removing' $d; Remove-Item $d -Recurse -Force; Write-Host '{label} removed.' }} else {{ Write-Host '{label} was already removed.' }}", q(x)) }
+/// The mac: the same tools, installed by zsh.
+#[cfg(not(windows))]
+pub fn tool_install(id: &str) -> Result<Option<String>> {
+    let bin = sh_q(&p(&tools_home().join("bin")));
+    Ok(Some(match id {
+        "comfyui" => install_script(),
+        "rustxng" => format!(r#"set -e; bin={bin}; mkdir -p "$bin"; rel=$(curl -fsSL https://api.github.com/repos/sahenjp/RustXNG/releases/latest); url=$(printf '%s' "$rel" | /usr/bin/python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin)["assets"] if "aarch64-apple-darwin" in x["name"] and not x["name"].endswith(".sha256")]; print(a[0]["browser_download_url"] if a else "")'); if [ -z "$url" ]; then echo "RustXNG has no build for Apple chips yet."; exit 1; fi; echo "Downloading $(basename "$url")..."; f="$bin/rustxng.download"; curl -fL -o "$f" "$url"; if want=$(curl -fsSL "$url.sha256" 2>/dev/null | cut -d' ' -f1) && [ -n "$want" ]; then [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$want" ] || {{ rm -f "$f"; echo "Checksum mismatch, download removed."; exit 1; }}; fi; case "$url" in *.tar.gz|*.tgz) tar -xzf "$f" -C "$bin"; rm -f "$f"; found=$(find "$bin" -name rustxng -type f | head -1); [ "$found" != "$bin/rustxng" ] && mv -f "$found" "$bin/rustxng";; *.zip) unzip -o "$f" -d "$bin"; rm -f "$f";; *) mv -f "$f" "$bin/rustxng";; esac; chmod +x "$bin/rustxng"; xattr -d com.apple.quarantine "$bin/rustxng" 2>/dev/null || true; echo "RustXNG installed.""#),
+        "ddgs" => format!(r#"set -e; venv={}; py=$(command -v python3 || true); [ -n "$py" ] || {{ echo "Python 3 is needed (python.org or brew install python)."; exit 1; }}; echo "Creating environment..."; "$py" -m venv "$venv"; "$venv/bin/python" -m pip install -U 'ddgs[mcp]'; echo "DDGS installed.""#, sh_q(&p(&tools_home().join("ddgs")))),
+        "voicestudio" => r#"echo "Running the official VoiceStudio installer (voicestudio.sh)."; curl -fsSL https://voicestudio.sh/install.sh | bash"#.into(),
+        "blender" => blender_install_script()?,
+        "whisper" => super::whisper::install_script(&vulkan_dir()),
+        "whisper-fp" => super::whisper::fp_script(&vulkan_dir()),
+        "qwen-asr" => super::whisper::qwen_script(),
+        _ => return Ok(None),
+    }))
+}
+#[cfg(windows)]
 pub fn tool_install(id: &str) -> Result<Option<String>> {
     let th = q(&p(&tools_home().join("bin")));
     Ok(Some(match id {
@@ -223,17 +260,18 @@ pub fn tool_install(id: &str) -> Result<Option<String>> {
 fn comfy_managed() -> bool { let l = &comfy_config()["layout"]; !l.is_null() && same(&js::text(&l["root"]), &p(&default_install())) }
 pub fn tool_uninstall(id: &str, whisper_stop: &dyn Fn()) -> Result<Option<String>> {
     Ok(Some(match id {
-        "rustxng" => remove_path(&p(&bin_dirs()[0].join("rustxng.exe")), "RustXNG"),
+        "rustxng" => remove_path(&p(&bin_dirs()[0].join(js::exe("rustxng"))), "RustXNG"),
         "ddgs" => remove_path(&p(&tools_home().join("ddgs")), "DDGS"),
-        "whisper" | "whisper-fp" => { whisper_stop(); format!("Start-Sleep -Seconds 1; {}", remove_path(&super::whisper::leftovers(id), if id == "whisper" { "Whisper" } else { "WhisperTurbo-FP" })) }
-        "qwen-asr" => { whisper_stop(); format!("Start-Sleep -Seconds 1; {}", remove_path(&super::whisper::qwen_home(), "Qwen3-ASR")) }
+        "whisper" | "whisper-fp" => { whisper_stop(); format!("{} {}", if cfg!(windows) { "Start-Sleep -Seconds 1;" } else { "sleep 1;" }, remove_path(&super::whisper::leftovers(id), if id == "whisper" { "Whisper" } else { "WhisperTurbo-FP" })) }
+        "qwen-asr" => { whisper_stop(); format!("{} {}", if cfg!(windows) { "Start-Sleep -Seconds 1;" } else { "sleep 1;" }, remove_path(&super::whisper::qwen_home(), "Qwen3-ASR")) }
         "blender" => blender_uninstall_script()?,
-        "comfyui" => { if !comfy_managed() { bail!("This ComfyUI was not installed by Dispatch, so Dispatch leaves its files alone.") } let root = js::text(&comfy_config()["layout"]["root"]); comfy_stop(); format!("Start-Sleep -Seconds 3; {}", remove_path(&root, "ComfyUI")) }
+        "comfyui" => { if !comfy_managed() { bail!("This ComfyUI was not installed by Dispatch, so Dispatch leaves its files alone.") } let root = js::text(&comfy_config()["layout"]["root"]); comfy_stop(); format!("{} {}", if cfg!(windows) { "Start-Sleep -Seconds 3;" } else { "sleep 3;" }, remove_path(&root, "ComfyUI")) }
+        "voicestudio" if !cfg!(windows) => { let Some((Some(app), _)) = voice_app() else { bail!("VoiceStudio was not found.") }; format!(r#"osascript -e 'quit app "VoiceStudio"' 2>/dev/null; sleep 1; {}"#, remove_path(&app, "VoiceStudio")) }
         "voicestudio" => { let Some(u) = voice_uninstaller() else { bail!("VoiceStudio uninstaller not found. Remove it from Windows Settings, Apps.") }; format!("$ErrorActionPreference='Stop'; Write-Host 'Running the VoiceStudio uninstaller. Finish it in its window.'; Start-Process -FilePath '{}' -Wait; Write-Host 'Done.'", q(&u)) }
         _ => return Ok(None),
     }))
 }
-pub fn can_uninstall(id: &str) -> bool { match id { "comfyui" => comfy_managed(), "voicestudio" => voice_uninstaller().is_some(), _ => ["rustxng", "ddgs", "whisper", "whisper-fp", "qwen-asr", "blender"].contains(&id) } }
+pub fn can_uninstall(id: &str) -> bool { match id { "comfyui" => comfy_managed(), "voicestudio" => if cfg!(windows) { voice_uninstaller().is_some() } else { voice_app().is_some_and(|a| a.0.is_some()) }, _ => ["rustxng", "ddgs", "whisper", "whisper-fp", "qwen-asr", "blender"].contains(&id) } }
 /// The file that matters for each tool: what the user would start or replace by hand.
 pub fn tool_file(id: &str, whisper: &Value) -> Option<String> {
     match id {
@@ -242,13 +280,15 @@ pub fn tool_file(id: &str, whisper: &Value) -> Option<String> {
         "blender" => Some(blender_exe()).filter(|x| !x.is_empty()),
         "unreal" => Some(js::text(&unreal_config()["project"])).filter(|x| !x.is_empty()),
         "whisper" | "whisper-fp" | "qwen-asr" => [js::text(&whisper["engines"][id]["model"]), js::text(&whisper["engines"][id]["exe"])].into_iter().find(|x| !x.is_empty()),
-        "rustxng" => Some(bin_dirs()[0].join("rustxng.exe")).filter(|f| f.exists()).map(|f| p(&f)),
-        "ddgs" => Some(bin_dirs()[1].join("ddgs.exe")).filter(|f| f.exists()).map(|f| p(&f)),
+        "rustxng" => Some(bin_dirs()[0].join(js::exe("rustxng"))).filter(|f| f.exists()).map(|f| p(&f)),
+        "ddgs" => Some(bin_dirs()[1].join(js::exe("ddgs"))).filter(|f| f.exists()).map(|f| p(&f)),
         _ => None,
     }
 }
 /// The Vulkan voice engine shipped inside Dispatch (for AMD and Intel graphics cards), or "".
 pub fn vulkan_dir() -> String {
+    // the mac: the Metal build of whisper.cpp among Dispatch's own programs
+    if !cfg!(windows) { let mut l: Vec<PathBuf> = js::resources().map(|r| vec![r.join("bin")]).unwrap_or_default(); l.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("desktop").join("resources").join("bin")); return l.into_iter().find(|d| d.join("whisper-server").exists()).map(|d| p(&d)).unwrap_or_default() }
     let exe = std::env::current_exe().unwrap_or_default(); let d = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     [d.join("resources").join("whisper-vulkan"), d.join("whisper-vulkan"), d.join("..").join("..").join("..").join("desktop").join("resources").join("whisper-vulkan")].into_iter().find(|x| x.exists()).map(|x| p(&x)).unwrap_or_default()
 }

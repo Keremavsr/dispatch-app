@@ -7,7 +7,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::{Arc, Mutex}, time::{Duration, Instant}};
-use windows::Win32::{Foundation::{HWND, POINT}, Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint}, UI::{HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI}, WindowsAndMessaging::*}};
+#[cfg(windows)] use windows::Win32::{Foundation::{HWND, POINT}, Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint}, UI::{HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI}, WindowsAndMessaging::*}};
 
 /// The windows that are open now, by name.
 #[derive(Default)] pub struct Panels { open: HashMap<String, AnyWindowHandle>, recorder: Option<WeakEntity<Recorder>>, strip: Option<WeakEntity<Strip>> }
@@ -15,8 +15,9 @@ fn say(core: &Core, channel: &'static str, args: Value) { let c = core.clone(); 
 
 /// Where a panel goes: its size and its place in the free part of the screen the mouse is on.
 enum At { Bottom, Top, Mouse }
-fn screen() -> (POINT, MONITORINFO, f32) { unsafe { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); let m: HMONITOR = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }; let _ = GetMonitorInfoW(m, &mut i); let (mut x, mut y) = (96, 96); let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y); (p, i, x as f32 / 96.) } }
-fn hwnd(w: &Window) -> Option<HWND> { match HasWindowHandle::window_handle(w).ok()?.as_raw() { RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)), _ => None } }
+#[cfg(windows)] fn screen() -> (POINT, MONITORINFO, f32) { unsafe { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); let m: HMONITOR = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }; let _ = GetMonitorInfoW(m, &mut i); let (mut x, mut y) = (96, 96); let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y); (p, i, x as f32 / 96.) } }
+#[cfg(windows)] fn hwnd(w: &Window) -> Option<HWND> { match HasWindowHandle::window_handle(w).ok()?.as_raw() { RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)), _ => None } }
+#[cfg(windows)]
 fn place(w: &Window, at: &At, size: (f32, f32), focus: bool) {
     let Some(h) = hwnd(w) else { return }; let (p, i, k) = screen(); let a = i.rcWork; let (cw, ch) = ((size.0 * k).round() as i32, (size.1 * k).round() as i32);
     let (x, y) = match at { At::Bottom => (a.left + (a.right - a.left - cw) / 2, a.bottom - ch - (60. * k) as i32), At::Top => (a.left + (a.right - a.left - cw) / 2, a.top + (4. * k) as i32),
@@ -27,6 +28,26 @@ fn place(w: &Window, at: &At, size: (f32, f32), focus: bool) {
         // No frame at all: a hidden one would take its width from the drawing.
         let l = GetWindowLongPtrW(h, GWL_STYLE); SetWindowLongPtrW(h, GWL_STYLE, l & !((WS_THICKFRAME | WS_CAPTION | WS_SYSMENU).0 as isize) | WS_POPUP.0 as isize);
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, cw, ch, SWP_FRAMECHANGED | if focus { SWP_SHOWWINDOW } else { SWP_NOACTIVATE | SWP_SHOWWINDOW }); if focus { let _ = SetForegroundWindow(h); } });
+}
+#[cfg(target_os = "macos")]
+fn place(w: &Window, at: &At, size: (f32, f32), focus: bool) {
+    use objc2::{msg_send, runtime::AnyObject, class}; use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let Ok(h) = HasWindowHandle::window_handle(w) else { return }; let RawWindowHandle::AppKit(h) = h.as_raw() else { return };
+    let nw: *mut AnyObject = unsafe { msg_send![h.ns_view.as_ptr() as *mut AnyObject, window] }; if nw.is_null() { return }
+    let quiet = std::env::var_os("DISPATCH_NATIVE_QUIET").is_some(); let (at, nw) = (match at { At::Bottom => 0, At::Top => 1, At::Mouse => 2 }, nw as usize);
+    // AppKit counts from the bottom left of the main screen, in points.
+    crate::shell::main_thread(move || unsafe {
+        let nw = nw as *mut AnyObject; let p: NSPoint = msg_send![class!(NSEvent), mouseLocation]; let screens: *mut AnyObject = msg_send![class!(NSScreen), screens]; let n: usize = msg_send![screens, count];
+        let mut a: NSRect = { let m: *mut AnyObject = msg_send![class!(NSScreen), mainScreen]; msg_send![m, visibleFrame] };
+        for i in 0..n { let s: *mut AnyObject = msg_send![screens, objectAtIndex: i]; let f: NSRect = msg_send![s, frame]; if p.x >= f.origin.x && p.x <= f.origin.x + f.size.width && p.y >= f.origin.y && p.y <= f.origin.y + f.size.height { a = msg_send![s, visibleFrame]; break } }
+        let (cw, ch) = (size.0 as f64, size.1 as f64); let (l, b, r, t) = (a.origin.x, a.origin.y, a.origin.x + a.size.width, a.origin.y + a.size.height);
+        let (x, y) = match at { 0 => (l + (r - l - cw) / 2., b + 60.), 1 => (l + (r - l - cw) / 2., t - ch - 4.),
+            _ => ((p.x - cw / 2.).clamp(l, (r - cw).max(l)), (if p.y > (b + t) / 2. { p.y - ch - 8. } else { p.y + 8. }).clamp(b, (t - ch).max(b))) };
+        let (x, y) = if quiet { (-4000., 100.) } else { (x, y) };
+        let _: () = msg_send![nw, setFrame: NSRect::new(NSPoint::new(x, y), NSSize::new(cw, ch)), display: true];
+        let _: () = msg_send![nw, setLevel: 25isize]; let _: () = msg_send![nw, setCollectionBehavior: (1usize << 0) | (1usize << 8)]; let _: () = msg_send![nw, setHidesOnDeactivate: false];
+        if focus { let a: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication]; let _: () = msg_send![a, activateIgnoringOtherApps: true]; let _: () = msg_send![nw, makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()]; } else { let _: () = msg_send![nw, orderFrontRegardless]; }
+    });
 }
 fn open<V: Render + 'static>(name: &'static str, at: At, size: (f32, f32), focus: bool, cx: &mut Context<super::Shell>, then: impl FnOnce(&mut super::Shell, &Entity<V>) + 'static, make: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static) {
     let options = WindowOptions { kind: WindowKind::PopUp, titlebar: None, focus, show: false, is_movable: false, is_resizable: false, is_minimizable: false, window_background: WindowBackgroundAppearance::Transparent, window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(-4000.), px(100.)), gpui_kit::size(px(size.0), px(size.1))))), ..Default::default() };
@@ -161,10 +182,16 @@ impl Drop for Strip { fn drop(&mut self) { self.go.set(Go::Cancel); } }
 impl Strip {
     fn new(core: Core, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Clicks go through to the app below, except on the pill and the bubble.
-        let h = hwnd(window).map(|h| h.0 as isize);
+        #[cfg(windows)] let h = hwnd(window).map(|h| h.0 as isize);
+        #[cfg(target_os = "macos")] let h = match HasWindowHandle::window_handle(window).ok().map(|h| h.as_raw()) { Some(RawWindowHandle::AppKit(h)) => Some(h.ns_view.as_ptr() as isize), _ => None };
         let _over = cx.spawn(async move |_, cx| { let Some(h) = h else { return }; let mut was = None; loop { cx.background_executor().timer(Duration::from_millis(50)).await;
-            let on = unsafe { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); let mut r = windows::Win32::Foundation::RECT::default(); let _ = GetWindowRect(HWND(h as *mut _), &mut r); let k = (r.right - r.left) as f32 / STRIP.0; let (x, y) = ((p.x - r.left) as f32 / k.max(0.1), (p.y - r.top) as f32 / k.max(0.1)); ["strip-pill", "strip-bubble"].iter().any(|n| { let b = placed(n); f32::from(b.size.width) > 0. && b.contains(&point(px(x), px(y))) }) };
-            if was != Some(on) { was = Some(on); std::thread::spawn(move || unsafe { let w = HWND(h as *mut _); let s = GetWindowLongPtrW(w, GWL_EXSTYLE); let t = (WS_EX_TRANSPARENT | WS_EX_LAYERED).0 as isize; SetWindowLongPtrW(w, GWL_EXSTYLE, if on { s & !(WS_EX_TRANSPARENT.0 as isize) } else { s | t }); }); } } });
+#[cfg(windows)]             let on = unsafe { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); let mut r = windows::Win32::Foundation::RECT::default(); let _ = GetWindowRect(HWND(h as *mut _), &mut r); let k = (r.right - r.left) as f32 / STRIP.0; let (x, y) = ((p.x - r.left) as f32 / k.max(0.1), (p.y - r.top) as f32 / k.max(0.1)); ["strip-pill", "strip-bubble"].iter().any(|n| { let b = placed(n); f32::from(b.size.width) > 0. && b.contains(&point(px(x), px(y))) }) };
+            #[cfg(target_os = "macos")] let on = { use objc2::{msg_send, runtime::AnyObject, class}; use objc2_foundation::{NSPoint, NSRect}; unsafe {
+                let nw: *mut AnyObject = msg_send![h as *mut AnyObject, window]; if nw.is_null() { continue } let p: NSPoint = msg_send![class!(NSEvent), mouseLocation]; let r: NSRect = msg_send![nw, frame];
+                let (x, y) = ((p.x - r.origin.x) as f32, (r.origin.y + r.size.height - p.y) as f32); ["strip-pill", "strip-bubble"].iter().any(|n| { let b = placed(n); f32::from(b.size.width) > 0. && b.contains(&point(px(x), px(y))) }) } };
+#[cfg(windows)]             if was != Some(on) { was = Some(on); std::thread::spawn(move || unsafe { let w = HWND(h as *mut _); let s = GetWindowLongPtrW(w, GWL_EXSTYLE); let t = (WS_EX_TRANSPARENT | WS_EX_LAYERED).0 as isize; SetWindowLongPtrW(w, GWL_EXSTYLE, if on { s & !(WS_EX_TRANSPARENT.0 as isize) } else { s | t }); }); }
+            #[cfg(target_os = "macos")] if was != Some(on) { was = Some(on); crate::shell::main_thread(move || unsafe { use objc2::{msg_send, runtime::AnyObject}; let nw: *mut AnyObject = msg_send![h as *mut AnyObject, window]; if !nw.is_null() { let _: () = msg_send![nw, setIgnoresMouseEvents: !on]; } }); }
+        } });
         Self { core, heard: String::new(), line: tr("Listening").to_string(), busy: false, queued: 0, ear: None, bubble: None, seq: 0, leaving: false, hold: false, key: "Right Ctrl".into(), aloud: false, go: Rc::new(Cell::new(Go::Cancel)), _over }
     }
     fn idle(&self) -> String { if self.hold { format!("Hold {} to talk", self.key) } else { tr("Listening").to_string() } }
@@ -200,10 +227,16 @@ impl Strip {
     }
 }
 /// The computer's own voice: free and offline.
+#[cfg(windows)]
 fn aloud(text: &str) {
     use windows::{Win32::{Media::Speech::{ISpVoice, SPF_IS_XML, SPF_PURGEBEFORESPEAK, SpVoice}, System::Com::*}, core::HSTRING};
     let turkish = text.chars().any(|c| "çğışöüÇĞİŞÖÜ".contains(c)) || crate::lang::turkish(); let text: String = text.chars().take(300).collect::<String>().replace('&', "&amp;").replace('<', "&lt;");
     std::thread::spawn(move || unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); if let Ok(v) = CoCreateInstance::<_, ISpVoice>(&SpVoice, None, CLSCTX_ALL) { let x = HSTRING::from(if turkish { format!("<lang langid=\"41F\">{text}</lang>") } else { text }); let _ = v.Speak(&x, (SPF_IS_XML.0 | SPF_PURGEBEFORESPEAK.0) as u32, None); } });
+}
+#[cfg(target_os = "macos")]
+fn aloud(text: &str) {
+    let turkish = text.chars().any(|c| "çğışöüÇĞİŞÖÜ".contains(c)) || crate::lang::turkish(); let text: String = text.chars().take(300).collect();
+    std::thread::spawn(move || { let _ = std::process::Command::new("/usr/bin/pkill").args(["-x", "say"]).status(); let mut c = std::process::Command::new("/usr/bin/say"); if turkish { c.args(["-v", "Yelda"]); } let _ = c.arg(text).status(); });
 }
 impl Render for Strip { fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let th = t(cx).clone(); let text = if self.heard.is_empty() { self.line.clone() } else { self.heard.clone() }; let dark = rgba(0x101014f0); let edge = rgba(0xffffff17); let busy = self.busy;

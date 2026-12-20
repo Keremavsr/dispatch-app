@@ -9,7 +9,7 @@ const MOST: u64 = 5 << 20;
 const PATIENCE: Duration = Duration::from_secs(8);
 fn norm(p: &str) -> String { p.replace('\\', "/").trim_start_matches('/').into() }
 /// The way from one folder to a file in it, or None when it is elsewhere.
-fn within(dir: &str, file: &str) -> Option<String> { let (d, f) = (js::full(dir), js::full(file)); if d.to_lowercase() == f.to_lowercase() { return Some(String::new()) } js::inside(&d, &f).then(|| f[d.len()..].trim_start_matches('\\').replace('\\', "/")) }
+fn within(dir: &str, file: &str) -> Option<String> { let (d, f) = (js::full(dir), js::full(file)); if d.to_lowercase() == f.to_lowercase() { return Some(String::new()) } js::inside(&d, &f).then(|| f[d.len()..].trim_start_matches(js::SEP).replace('\\', "/")) }
 pub fn resolve(ws: &Path, rel: &str) -> Result<PathBuf> { let w = ws.to_string_lossy(); let f = js::resolve(&w, &norm(rel)); match within(&w, &f) { Some(r) if !r.starts_with("..") => Ok(f.into()), _ => bail!("Path is outside the workspace") } }
 fn when(m: &fs::Metadata) -> f64 { m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0., |t| t.as_secs() as f64 * 1000. + f64::from(t.subsec_nanos()) / 1e6) }
 

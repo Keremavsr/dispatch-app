@@ -8,7 +8,8 @@ use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use std::{collections::{HashMap, HashSet}, fs, io::{Read as _, Write as _}, os::windows::process::CommandExt as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{collections::{HashMap, HashSet}, fs, io::{Read as _, Write as _}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
 
 pub const REMOTE: &str = "dispatch";
 const START: &str = "# dispatch-vault-sync:start"; const END: &str = "# dispatch-vault-sync:end";

@@ -4,7 +4,8 @@ use super::{js::{self, join as j, read_json, read_text, text, trim}, net, small:
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, fs, io::Read as _, os::windows::process::CommandExt as _, path::Path, process::{Command, Stdio}, sync::LazyLock, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{collections::HashSet, fs, io::Read as _, path::Path, process::{Command, Stdio}, sync::LazyLock, time::{Duration, Instant}};
 
 macro_rules! re { ($p:expr) => {{ static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap()); &*R }}; }
 /// One pinned release, so every computer gets the same tested server.
@@ -34,21 +35,22 @@ fn sh(file: &str, args: &[&str]) -> Result<String> { run(file, &args.iter().map(
 /// Where a program is: this folder, then PATH, with the endings Windows runs (.exe, .cmd ...). Done here and not by where.exe, which prints in
 /// the console's code page and so breaks a folder with letters like ğ or ş in its name.
 fn which(name: &str) -> Option<String> {
-    let exts: Vec<String> = std::env::var("PATHEXT").ok().filter(|e| !e.is_empty()).unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into()).split(';').filter(|e| !e.is_empty()).map(String::from).collect();
+    // the mac runs a file by its plain name
+    let exts: Vec<String> = if !cfg!(windows) { vec![String::new()] } else { std::env::var("PATHEXT").ok().filter(|e| !e.is_empty()).unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into()).split(';').filter(|e| !e.is_empty()).map(String::from).collect() };
     let known = Path::new(name).extension().is_some_and(|e| exts.iter().any(|x| x.eq_ignore_ascii_case(&format!(".{}", e.to_string_lossy())))); let names: Vec<String> = known.then(|| name.to_string()).into_iter().chain(exts.iter().map(|e| format!("{name}{e}"))).collect();
     let mut dirs = vec![std::env::current_dir().ok()?]; dirs.extend(std::env::split_paths(&std::env::var_os("PATH")?));
-    dirs.iter().find_map(|d| names.iter().find_map(|n| fs::read_dir(d).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(n) && e.path().is_file()).map(|e| e.path().to_string_lossy().into_owned())))
+    dirs.iter().find_map(|d| names.iter().find_map(|n| fs::read_dir(d).ok()?.flatten().find(|e| (if cfg!(windows) { e.file_name().to_string_lossy().eq_ignore_ascii_case(n) } else { e.file_name().to_string_lossy() == n.as_str() }) && e.path().is_file()).map(|e| e.path().to_string_lossy().into_owned())))
 }
 fn exists(f: &str) -> bool { Path::new(f).exists() }
 fn find_file(dir: &str, name: &str) -> Option<String> {
     let list: Vec<(String, fs::FileType)> = fs::read_dir(dir).ok()?.flatten().filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?))).collect();
     list.iter().find(|(n, t)| t.is_file() && n == name).map(|(n, _)| j(dir, n)).or_else(|| list.iter().filter(|(_, t)| t.is_dir()).find_map(|(n, _)| find_file(&j(dir, n), name)))
 }
-fn tar_exe() -> String { j(&std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()), "System32\\tar.exe") }
+fn tar_exe() -> String { if !cfg!(windows) { return "/usr/bin/tar".into() } j(&std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()), "System32\\tar.exe") }
 
 fn gopls(say: Say) -> Result<Launch> {
     let serve = |f: String| Launch { file: f, args: vec!["serve".into()], options: None, choice: None }; if let Some(f) = which("gopls") { return Ok(serve(f)) }
-    let go = which("go").ok_or_else(|| anyhow!("Go is not installed."))?; let path = sh(&go, &["env", "GOPATH"])?; let bin = j(&j(path.split(';').next().unwrap_or(""), "bin"), "gopls.exe");
+    let go = which("go").ok_or_else(|| anyhow!("Go is not installed."))?; let path = sh(&go, &["env", "GOPATH"])?; let bin = j(&j(path.split(if cfg!(windows) { ';' } else { ':' }).next().unwrap_or(""), "bin"), &js::exe("gopls"));
     if !exists(&bin) { say("Installing gopls…"); sh(&go, &["install", "golang.org/x/tools/gopls@latest"])?; } if !exists(&bin) { bail!("Could not install gopls.") } Ok(serve(bin))
 }
 fn rust(say: Say) -> Result<Launch> {
@@ -59,12 +61,16 @@ fn rust(say: Say) -> Result<Launch> {
 }
 /// The released clangd for this computer, downloaded once into ~/.dispatch/lsp. `releases`: where the downloads are (GitHub).
 pub fn clangd_path(say: Say, releases: &str) -> Result<String> {
-    if let Some(f) = which("clangd") { return Ok(f) } let dir = j(&j(&home(), "lsp"), &format!("clangd-{CLANGD}")); if let Some(h) = find_file(&dir, "clangd.exe") { return Ok(h) }
-    if !cfg!(target_arch = "x86_64") { bail!("Install clangd: there is no ready build for this computer.") } say("Downloading clangd…");
-    let res = net::get(&format!("{releases}/{CLANGD}/clangd-windows-{CLANGD}.zip"), &[], Duration::from_secs(600))?; if !res.ok() { bail!("Could not download clangd ({}).", res.status) }
+    if let Some(f) = which("clangd") { return Ok(f) } let dir = j(&j(&home(), "lsp"), &format!("clangd-{CLANGD}")); if let Some(h) = find_file(&dir, &js::exe("clangd")) { return Ok(h) }
+    // the mac: Xcode's own clangd, when the command line tools are there
+    if cfg!(target_os = "macos") && let Ok(f) = sh("/usr/bin/xcrun", &["--find", "clangd"]) && exists(f.trim()) { return Ok(f.trim().into()) }
+    if !cfg!(target_arch = "x86_64") && !cfg!(target_os = "macos") { bail!("Install clangd: there is no ready build for this computer.") } say("Downloading clangd…");
+    let res = net::get(&format!("{releases}/{CLANGD}/clangd-{}-{CLANGD}.zip", if cfg!(windows) { "windows" } else { "mac" }), &[], Duration::from_secs(600))?; if !res.ok() { bail!("Could not download clangd ({}).", res.status) }
     let work = std::env::temp_dir().join(format!("dispatch-clangd-{}", js::hex(4))); fs::create_dir_all(&work)?; let work = work.to_string_lossy().into_owned();
     let unpack = || -> Result<()> { let zip = j(&work, "clangd.zip"); fs::write(&zip, &res.body)?; fs::create_dir_all(js::dirname(&dir))?; let out = j(&work, "out"); fs::create_dir_all(&out)?; sh(&tar_exe(), &["-xf", &zip, "-C", &out])?; copy_all(Path::new(&out), Path::new(&dir)) };
-    let r = unpack(); let _ = fs::remove_dir_all(&work); r?; find_file(&dir, "clangd.exe").ok_or_else(|| anyhow!("The clangd download had no program in it."))
+    let r = unpack(); let _ = fs::remove_dir_all(&work); r?;
+    #[cfg(unix)] if let Some(f) = find_file(&dir, "clangd") { use std::os::unix::fs::PermissionsExt as _; let _ = fs::set_permissions(&f, fs::Permissions::from_mode(0o755)); let _ = std::process::Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine", &dir]).status(); }
+    find_file(&dir, &js::exe("clangd")).ok_or_else(|| anyhow!("The clangd download had no program in it."))
 }
 fn copy_all(from: &Path, to: &Path) -> Result<()> { fs::create_dir_all(to)?; for e in fs::read_dir(from)?.flatten() { if e.file_type()?.is_dir() { copy_all(&e.path(), &to.join(e.file_name()))?; } else { fs::copy(e.path(), to.join(e.file_name()))?; } } Ok(()) }
 fn typescript(say: Say) -> Result<Launch> {
@@ -72,14 +78,14 @@ fn typescript(say: Say) -> Result<Launch> {
     if !exists(&cli) {
         say("Installing the TypeScript server…"); fs::create_dir_all(&dir)?; let npm_cli = j(&j(&j(&j(&js::dirname(&node), "node_modules"), "npm"), "bin"), "npm-cli.js");
         let args: Vec<String> = ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--prefix", &dir, TSLS, TS].map(String::from).into();
-        if exists(&npm_cli) { run(&node, &[vec![npm_cli], args].concat(), None, 600, &[])?; } else { run("npm.cmd", &args, None, 600, &[])?; }
+        if exists(&npm_cli) { run(&node, &[vec![npm_cli], args].concat(), None, 600, &[])?; } else { run(if cfg!(windows) { "npm.cmd" } else { "npm" }, &args, None, 600, &[])?; }
     }
     if !exists(&cli) { bail!("Could not install the TypeScript server.") }
     Ok(Launch { file: node, args: vec![cli, "--stdio".into()], options: Some(json!({ "tsserver": { "fallbackPath": j(&j(&j(&dir, "node_modules"), "typescript"), "lib") } })), choice: None })
 }
 fn csharp(say: Say) -> Result<Launch> {
     let plain = |f: String| Launch { file: f, args: vec![], options: None, choice: None }; if let Some(f) = which("csharp-ls") { return Ok(plain(f)) }
-    let dotnet = which("dotnet").ok_or_else(|| anyhow!("The .NET SDK is not installed."))?; let dir = j(&j(&home(), "lsp"), "csharp"); let bin = j(&dir, "csharp-ls.exe");
+    let dotnet = which("dotnet").ok_or_else(|| anyhow!("The .NET SDK is not installed."))?; let dir = j(&j(&home(), "lsp"), "csharp"); let bin = j(&dir, &js::exe("csharp-ls"));
     if !exists(&bin) {
         let major = sh(&dotnet, &["--list-sdks"])?.split('\n').map(|l| { let t = l.trim_start_matches(js::space); let d: String = t.chars().take_while(char::is_ascii_digit).collect(); d.parse::<u64>().unwrap_or(0) }).max().unwrap_or(0).max(0); if major < 8 { bail!("C# suggestions need the .NET 8 SDK or newer.") }
         say("Installing the C# server…");
@@ -91,11 +97,11 @@ fn csharp(say: Say) -> Result<Launch> {
     } Ok(plain(bin))
 }
 
-/// path.relative on Windows: '' for the same place, '..\x' above it, the target itself on another drive.
+/// path.relative: '' for the same place, '..\x' above it, the target itself on another drive.
 pub fn relative(from: &str, to: &str) -> String {
-    let (f, t) = (js::full(from), js::full(to)); let parts = |p: &str| p.split('\\').filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>(); let (fp, tp) = (parts(&f), parts(&t));
+    let (f, t) = (js::full(from), js::full(to)); let parts = |p: &str| p.split(js::SEP).filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>(); let (fp, tp) = (parts(&f), parts(&t));
     if fp.first().map(|s| s.to_lowercase()) != tp.first().map(|s| s.to_lowercase()) { return t } let same = fp.iter().zip(&tp).take_while(|(a, b)| a.to_lowercase() == b.to_lowercase()).count();
-    [vec!["..".to_string(); fp.len() - same], tp[same..].to_vec()].concat().join("\\")
+    [vec!["..".to_string(); fp.len() - same], tp[same..].to_vec()].concat().join(&js::SEP.to_string())
 }
 /// The nearest folder above a file, inside the workspace, that holds one of these.
 fn nearest(ws: &str, file: &str, test: &dyn Fn(&str) -> bool) -> Option<String> {
@@ -150,7 +156,7 @@ pub fn c_options(ws: &str, root: &str) -> Value {
 pub fn resolve_choice(ws: &str, root: &str) -> String {
     let v = text(&c_options(ws, root)["value"]); if v != "auto" { return v } if !pio_envs(root).is_empty() { return format!("pio:{}", pio_default(root).unwrap_or_else(|| "undefined".into())) } databases(root).first().map_or("plain".into(), |d| format!("db:{d}"))
 }
-fn pio_path() -> Option<String> { let p = j(&j(&j(&j(&js::home().to_string_lossy(), ".platformio"), "penv"), "Scripts"), "pio.exe"); if exists(&p) { Some(p) } else { which("pio") } }
+fn pio_path() -> Option<String> { let p = j(&j(&j(&j(&js::home().to_string_lossy(), ".platformio"), "penv"), if cfg!(windows) { "Scripts" } else { "bin" }), &js::exe("pio")); if exists(&p) { Some(p) } else { which("pio") } }
 /// clang has no Xtensa in its ready builds: a 32-bit x86 has the same type sizes, and the chip's own macros are added.
 pub fn target_of(cc: &str) -> Vec<String> {
     let n = Path::new(cc).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();

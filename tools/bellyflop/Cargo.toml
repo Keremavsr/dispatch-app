@@ -11,7 +11,10 @@ base64 = "0.23.1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde_json = "1.0.157"
 # goggles: loaded at run time from the files Dispatch downloads, so the exe stays small and starts without them
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"] }
 windows = { version = "0.101.0", features = [
   "Win32_Foundation",
   "Win32_UI_Accessibility",
@@ -37,6 +40,16 @@ windows = { version = "0.101.0", features = [
   "Foundation_Collections",
   "Globalization",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["coreml"] }
+core-foundation = "0.10"
+core-graphics = { version = "0.24", features = ["highsierra"] }
+core-text = "21"
+foreign-types = "0.5"
+objc2 = "0.6"
+block2 = "0.6"
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

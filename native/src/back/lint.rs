@@ -3,16 +3,17 @@
 use super::js;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
-use std::{fs, io::{Read as _, Write as _}, os::windows::process::CommandExt as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{fs, io::{Read as _, Write as _}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 fn quiet(exe: &Path) -> Command { let mut c = Command::new(exe); c.creation_flags(0x0800_0000).stderr(Stdio::null()); c }
 fn find(dir: &Path, name: &str) -> Option<PathBuf> { for e in fs::read_dir(dir).ok()?.flatten() { let t = e.file_type().ok()?; if t.is_file() && e.file_name() == name { return Some(e.path()) } if t.is_dir() && let Some(f) = find(&e.path(), name) { return Some(f) } } None }
 fn ruff() -> Result<PathBuf> {
     static AT: Mutex<Option<PathBuf>> = Mutex::new(None); let mut at = AT.lock().unwrap(); if let Some(p) = &*at { return Ok(p.clone()) }
-    let dir = std::env::var_os("DISPATCH_TEST_HOME").map(PathBuf::from).unwrap_or_else(js::home).join(".dispatch").join("bin"); let mine = dir.join("ruff.exe");
-    let p = if mine.exists() { mine } else if quiet(Path::new("ruff.exe")).arg("--version").stdout(Stdio::null()).status().is_ok_and(|s| s.success()) { "ruff.exe".into() } else {
-        let file = if cfg!(target_arch = "aarch64") { "aarch64-pc-windows-msvc.zip" } else { "x86_64-pc-windows-msvc.zip" }; let a = super::net::get(&format!("https://github.com/astral-sh/ruff/releases/latest/download/ruff-{file}"), &[], Duration::from_secs(120))?; if !a.ok() { bail!("Could not download Ruff ({}).", a.status) }
-        let work = std::env::temp_dir().join(format!("dispatch-ruff-{}", js::hex(4))); fs::create_dir_all(&work)?; let done = (|| { let zip = work.join(file); fs::write(&zip, &a.body)?; let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32").join("tar.exe");
-            if !quiet(&tar).arg("-xf").arg(&zip).arg("-C").arg(&work).status()?.success() { bail!("The Ruff download could not be opened.") } let f = find(&work, "ruff.exe").ok_or_else(|| anyhow!("The Ruff download had no program in it."))?; fs::create_dir_all(&dir)?; fs::copy(f, &mine)?; Ok(()) })(); let _ = fs::remove_dir_all(&work); done?; mine };
+    let dir = std::env::var_os("DISPATCH_TEST_HOME").map(PathBuf::from).unwrap_or_else(js::home).join(".dispatch").join("bin"); let name = js::exe("ruff"); let mine = dir.join(&name);
+    let p = if mine.exists() { mine } else if quiet(Path::new(&name)).arg("--version").stdout(Stdio::null()).status().is_ok_and(|s| s.success()) { name.clone().into() } else {
+        let file = if cfg!(target_os = "macos") { "aarch64-apple-darwin.tar.gz" } else if cfg!(target_arch = "aarch64") { "aarch64-pc-windows-msvc.zip" } else { "x86_64-pc-windows-msvc.zip" }; let a = super::net::get(&format!("https://github.com/astral-sh/ruff/releases/latest/download/ruff-{file}"), &[], Duration::from_secs(120))?; if !a.ok() { bail!("Could not download Ruff ({}).", a.status) }
+        let work = std::env::temp_dir().join(format!("dispatch-ruff-{}", js::hex(4))); fs::create_dir_all(&work)?; let done = (|| { let zip = work.join(file); fs::write(&zip, &a.body)?; let tar = if cfg!(windows) { PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32").join("tar.exe") } else { PathBuf::from("/usr/bin/tar") };
+            if !quiet(&tar).arg("-xf").arg(&zip).arg("-C").arg(&work).status()?.success() { bail!("The Ruff download could not be opened.") } let f = find(&work, &name).ok_or_else(|| anyhow!("The Ruff download had no program in it."))?; fs::create_dir_all(&dir)?; fs::copy(f, &mine)?; #[cfg(unix)] { use std::os::unix::fs::PermissionsExt as _; fs::set_permissions(&mine, fs::Permissions::from_mode(0o755))?; } Ok(()) })(); let _ = fs::remove_dir_all(&work); done?; mine };
     *at = Some(p.clone()); Ok(p)
 }
 /// Ruff's own list as the editor wants it. A syntax error has no code, or "invalid-syntax".

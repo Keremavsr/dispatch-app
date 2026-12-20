@@ -2,14 +2,16 @@
 //! of elements instead of screenshots, reports only what changed after each action, and
 //! moves a visible pointer you can take back at any moment.
 
-mod cursor;
+#[cfg_attr(target_os = "macos", path = "mac/cursor.rs")] mod cursor;
 mod goggles;
-mod input;
-mod ocr;
-mod overlay;
+#[cfg_attr(target_os = "macos", path = "mac/input.rs")] mod input;
+#[cfg_attr(target_os = "macos", path = "mac/ocr.rs")] mod ocr;
+#[cfg_attr(target_os = "macos", path = "mac/overlay.rs")] mod overlay;
+mod plat;
 mod settings;
-mod uia;
-mod win;
+#[cfg_attr(target_os = "macos", path = "mac/uia.rs")] mod uia;
+#[cfg_attr(target_os = "macos", path = "mac/win.rs")] mod win;
+#[cfg(target_os = "macos")] mod mac;
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::Ordering;
@@ -18,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{Value, json};
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use plat::{HWND, POINT, RECT};
 
 use uia::{Res, Snapshot, Uia};
 
@@ -383,12 +385,12 @@ impl Agent {
                 sleep(Duration::from_millis(120));
             }
             if step.is_ok() && clear {
-                step = input::combo(&[0x11, 0x41]).and_then(|_| input::combo(&[0x2E]));
+                step = input::combo(input::SELECT_ALL).and_then(|_| input::combo(input::DELETE));
             }
             // no field given: like key, the text goes over the window in front (apps such as Blender type into the
             // panel under the mouse)
             let away = target.is_none() && input::ghost();
-            let write = || { input::type_text(&t)?; if enter { sleep(Duration::from_millis(80)); input::combo(&[0x0D])?; } Ok(()) };
+            let write = || { input::type_text(&t)?; if enter { sleep(Duration::from_millis(80)); input::combo(input::ENTER)?; } Ok(()) };
             if step.is_ok() { step = if away { input::visit_slow(at.unwrap_or_else(|| center(&win::rect(win::foreground()))), write) } else { write() }; }
             Ok(step)
         })?;
@@ -504,7 +506,7 @@ impl Agent {
         let r = self.act(&label, |_| {
             if shelled { return Ok(Ok(())); }
             // not a known program name: search for it in Start, like a person would
-            Ok(input::combo(&[0x5B]).and_then(|_| { sleep(Duration::from_millis(900)); input::type_text(&app) }).and_then(|_| { sleep(Duration::from_millis(1300)); input::combo(&[0x0D]) }))
+            Ok(input::combo(input::SEARCH).and_then(|_| { sleep(Duration::from_millis(900)); input::type_text(&app) }).and_then(|_| { sleep(Duration::from_millis(1300)); input::combo(input::ENTER) }))
         })?;
         if r.starts_with("STOPPED") || r.starts_with("BUSY") { return Ok(text(r)); }
         let t = Instant::now();
@@ -648,6 +650,14 @@ pub fn demo_shot(tag: &str) {
     }
 }
 
+/// The words the agent reads, for the computer it runs on: on the mac, cmd shortcuts, Spotlight, macOS.
+fn here(s: &str) -> String {
+    if !cfg!(target_os = "macos") { return s.to_string() }
+    s.replace("this Windows computer", "this Mac").replace("Windows UI Automation", "macOS Accessibility").replace("from Windows itself", "from macOS itself (Accessibility)").replace("Windows itself", "macOS itself")
+        .replace("so Windows lists almost nothing", "so macOS lists almost nothing").replace("Windows did not let me", "macOS did not let me").replace("Windows often keeps", "macOS often keeps")
+        .replace("ctrl+shift+t", "cmd+shift+t").replace("ctrl+s", "cmd+s").replace("ctrl+l", "cmd+l").replace("ctrl+c", "cmd+c").replace("ctrl+v", "cmd+v").replace("ctrl+a", "cmd+a").replace("ctrl+z", "cmd+z")
+        .replace("alt+f4", "cmd+q").replace("win+r", "cmd+space").replace("ms-settings:", "x-apple.systempreferences:").replace("searched in Start", "searched with Spotlight").replace("in Start", "in Spotlight")
+}
 fn text(s: String) -> Value { json!({ "content": [{ "type": "text", "text": s }] }) }
 
 fn tools() -> Value {
@@ -699,11 +709,11 @@ fn serve() {
                 "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "bellyflop", "version": VERSION },
-                "instructions": INSTRUCTIONS } }),
+                "instructions": here(INSTRUCTIONS) + if cfg!(target_os = "macos") { "\nOn this Mac, app shortcuts use cmd (cmd+s, cmd+w, cmd+q, cmd+tab); ctrl is Control and alt is Option." } else { "" } } }),
             "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
             "tools/list" => {
                 // the helper agent's own Bellyflop does the steps itself and never sees task
-                let mut list = tools();
+                let mut list: Value = serde_json::from_str(&here(&tools().to_string())).unwrap_or_else(|_| tools());
                 if settings::inner() { if let Some(a) = list.as_array_mut() { a.retain(|t| t["name"] != "task"); } }
                 json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": list } })
             }
@@ -748,6 +758,9 @@ fn live(mut result: Value) -> Value {
     result
 }
 
+#[cfg(target_os = "macos")]
+fn init() { mac::init(); input::now_ms(); }
+#[cfg(windows)]
 fn init() {
     unsafe {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -758,6 +771,12 @@ fn init() {
 }
 
 fn main() {
+    // on the mac the on-screen layers live on the main thread, so the work runs beside the app's run loop
+    #[cfg(target_os = "macos")] mac::with_app(run);
+    #[cfg(windows)] run();
+}
+
+fn run() {
     init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
@@ -837,16 +856,17 @@ fn main() {
             let mut was = false;
             let mut out = std::io::stdout();
             loop {
-                let down = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
+                let down = input::held(vk);
                 if down != was { was = down; if writeln!(out, "{}", if down { "down" } else { "up" }).and_then(|_| out.flush()).is_err() { break; } }
                 sleep(Duration::from_millis(15));
             }
         }
         // Renders the on-screen layers through a short scripted job into BELLYFLOP_OVERLAY_DUMP (for checking the design).
         Some("overlay-demo") => {
-            let Ok(dir) = std::env::var("BELLYFLOP_OVERLAY_DUMP") else { eprintln!("set BELLYFLOP_OVERLAY_DUMP"); return };
+            let dir = std::env::var("BELLYFLOP_OVERLAY_DUMP").unwrap_or_default(); // without it the layers show on screen
             let snap = |tag: &str| { for n in ["chip", "frame", "label", "ring"] { let _ = std::fs::copy(format!("{dir}/{n}.png"), format!("{dir}/{tag}-{n}.png")); let _ = std::fs::remove_file(format!("{dir}/{n}.png")); } };
             overlay::start();
+            settings::claim_screen();
             overlay::ACTING.store(true, Ordering::SeqCst);
             overlay::status("Clicking \u{201c}Kerem\u{201d} in PeachCord");
             overlay::target(RECT { left: 600, top: 400, right: 860, bottom: 444 }, "Kerem");
@@ -873,6 +893,7 @@ mod tests {
         assert_eq!(label_of("edit #searchBox"), "edit");
     }
 
+    #[cfg(windows)]
     #[test]
     fn shortcuts_parse_to_virtual_keys() {
         assert_eq!(input::parse_combo("ctrl+s").unwrap(), vec![0x11, 0x53]);

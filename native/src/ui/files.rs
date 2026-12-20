@@ -220,7 +220,7 @@ impl Files {
     fn take_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) { let Some((files, i, _)) = &self.quick else { return }; let Some(f) = matches(files, &self.quick_text.read(cx).value()).get(*i).cloned() else { return }; self.quick = None; self.open_file(f, None, None, window, cx); }
     /// Keys for quick open, the editor and the tree.
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let k = e.keystroke.key.as_str(); let m = e.keystroke.modifiers;
+        let k = e.keystroke.key.as_str(); let m = super::kit::app_keys(e.keystroke.modifiers);
         if let Some((files, i, _)) = &self.quick {
             let n = matches(files, &self.quick_text.read(cx).value()).len();
             let at = match k { "down" => (i + 1).min(n.saturating_sub(1)), "up" => i.saturating_sub(1), "escape" => { self.quick = None; self.focus.focus(window, cx); cx.stop_propagation(); cx.notify(); return } _ => return };
@@ -281,6 +281,7 @@ impl Files {
     }
     /// A click on a line: Shift takes everything in between, Ctrl adds or takes away, else it opens.
     fn press(&mut self, p: &str, dir: bool, m: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        let m = super::kit::app_keys(m);
         self.focus.focus(window, cx); cx.notify();
         if m.shift && !self.anchor.is_empty() { let l = self.lines(); let at = |x: &str| l.iter().position(|y| y.0.path == x); if let (Some(a), Some(b)) = (at(&self.anchor), at(p)) { self.picked = l[a.min(b)..=a.max(b)].iter().map(|x| x.0.path.clone()).collect(); return } }
         self.anchor = p.into(); if m.control { if self.picked.is_empty() { self.picked.extend(self.active.clone()); } if self.picked.iter().any(|x| x == p) { self.picked.retain(|x| x != p); } else { self.picked.push(p.into()); } return }
@@ -325,7 +326,7 @@ impl Files {
             .when(diff, |d| d.child(div().flex_none().px(px(7.)).rounded_full().bg(th.selected).text_size(px(10.5)).text_color(th.text_2).child("HEAD ↔ working tree"))).when(!x.note.is_empty() && x.edit.is_some(), |d| d.child(div().flex_none().text_size(px(11.)).text_color(th.text_2).child(x.note.clone()))));
         let middle = || col().size_full().items_center().justify_center().gap(px(8.)).px(px(16.)).text_color(th.text_3).text_size(px(12.));
         let body = match x {
-            None => { let keys = [("Ctrl P", "quick open"), ("Ctrl Shift F", "search"), ("Ctrl S", "save"), ("Ctrl `", "terminal")]; middle().child(div().text_size(px(13.)).text_color(th.text_2).child("Open a file from the tree")).child(row().flex_wrap().justify_center().gap_x(px(14.)).gap_y(px(6.)).children(keys.map(|(k, l)| row().gap(px(5.)).child(mono(k, 11., cx).px(px(5.)).rounded(px(5.)).border_1().border_color(th.line_strong)).child(l)))).into_any_element() }
+            None => { let keys = [("Ctrl P", "quick open"), ("Ctrl Shift F", "search"), ("Ctrl S", "save"), ("Ctrl `", "terminal")]; middle().child(div().text_size(px(13.)).text_color(th.text_2).child("Open a file from the tree")).child(row().flex_wrap().justify_center().gap_x(px(14.)).gap_y(px(6.)).children(keys.map(|(k, l)| row().gap(px(5.)).child(mono(super::kit::keys(k), 11., cx).px(px(5.)).rounded(px(5.)).border_1().border_color(th.line_strong)).child(l)))).into_any_element() }
             Some(Open { diff: Some(Some(d)), .. }) => Diff::new(d).header_visible(false).bg(th.bg).border_0().rounded_none().into_any_element(),
             Some(Open { diff: Some(None), .. }) => middle().child("Comparing…").into_any_element(),
             Some(Open { edit: Some(e), .. }) => div().size_full().font_family(th.fonts.mono.clone()).text_size(px(13.)).child(Editor::new(e).h(relative(1.)).appearance(false).bordered(false)).into_any_element(),

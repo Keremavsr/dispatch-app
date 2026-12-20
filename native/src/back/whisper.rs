@@ -4,7 +4,8 @@ use super::{js::{self, join, trim}, net, small::WS};
 use anyhow::{Result, bail};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{io::Read as _, os::windows::process::CommandExt as _, path::Path, process::{Child, Command, Stdio}, sync::{Arc, LazyLock, Mutex}, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{io::Read as _, path::Path, process::{Child, Command, Stdio}, sync::{Arc, LazyLock, Mutex}, time::{Duration, Instant}};
 
 struct Model { file: &'static str, sha: &'static str, label: &'static str, mb: u32 }
 // GPU: large-v3-turbo (best Turkish). CPU only (no NVIDIA, no usable GPU): small, fast enough to stream on a CPU.
@@ -19,7 +20,7 @@ const RELEASE: &str = "https://github.com/ggml-org/whisper.cpp/releases/download
 /// cuda and vulkan (AMD/Intel GPUs) both run the large model; only the CPU build gets the small one.
 fn model_for(flavor: &str) -> &'static Model { if flavor == "cpu" { &CPU } else { &CUDA } }
 
-fn base() -> String { join(&std::env::var("LOCALAPPDATA").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| join(&js::home().to_string_lossy(), r".local\share")), "Dispatch") }
+fn base() -> String { if cfg!(target_os = "macos") { return js::home().join("Library").join("Application Support").join("Dispatch").to_string_lossy().into_owned() } join(&std::env::var("LOCALAPPDATA").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| join(&js::home().to_string_lossy(), r".local\share")), "Dispatch") }
 pub fn home() -> String { join(&base(), "whisper") }
 pub fn qwen_home() -> String { join(&base(), "qwen-asr") }
 
@@ -28,8 +29,43 @@ const QWEN_BIN: (&str, &str) = ("https://github.com/ggml-org/llama.cpp/releases/
 const QWEN_BASE: &str = "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/";
 const QWEN_MODEL: (&str, &str, u32) = ("Qwen3-ASR-0.6B-Q8_0.gguf", "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d", 805);
 const QWEN_EARS: (&str, &str, u32) = ("mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d", 214);
-fn qwen_exe() -> Option<String> { let d = qwen_home(); let exe = join(&join(&d, "bin"), "llama-server.exe"); [&exe, &join(&d, QWEN_MODEL.0), &join(&d, QWEN_EARS.0)].iter().all(|f| Path::new(f).exists()).then_some(exe) }
+fn qwen_exe() -> Option<String> { let d = qwen_home(); let exe = join(&join(&d, "bin"), &js::exe("llama-server")); [&exe, &join(&d, QWEN_MODEL.0), &join(&d, QWEN_EARS.0)].iter().all(|f| Path::new(f).exists()).then_some(exe) }
+// ── the mac: zsh scripts. Whisper's engine (Metal) comes inside Dispatch; the models are the same pinned files. ──
+#[cfg(not(windows))]
+const QWEN_MAC: (&str, &str) = ("https://github.com/ggml-org/llama.cpp/releases/download/b13504/llama-b13504-bin-macos-arm64.tar.gz", "70aa1778291e8538a2fbb70ab7a932dcee59a0c060bea39b1ffe02efb0b0bc8b");
+#[cfg(not(windows))]
+fn sq(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
+/// Downloads url to dir/file unless a file with that hash is there, and checks it.
+#[cfg(not(windows))]
+fn mac_get(file: &str, url: &str, sha: &str, mb: u32) -> String {
+    format!(r#"f="$dir/{file}"; if [ ! -f "$f" ] || [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" != "{sha}" ]; then echo "Downloading {file} ({mb} MB)..."; curl -L --fail -o "$f.download" {u} || {{ echo "Download failed."; exit 1; }}; if [ "$(shasum -a 256 "$f.download" | cut -d' ' -f1)" != "{sha}" ]; then rm -f "$f.download"; echo "Checksum mismatch, download removed."; exit 1; fi; mv -f "$f.download" "$f"; fi"#, u = sq(url))
+}
+/// The engine that comes with Dispatch, copied next to the models: whisper-server and whisper-quantize built for Metal.
+#[cfg(not(windows))]
+fn mac_engine(bundled: &str) -> String {
+    format!(r#"set -e; dir={}; mkdir -p "$dir/bin"; src={}; if [ ! -x "$src/whisper-server" ]; then echo "Whisper's engine is missing from this Dispatch."; exit 1; fi; cp -f "$src/whisper-server" "$dir/bin/"; [ -x "$src/whisper-quantize" ] && cp -f "$src/whisper-quantize" "$dir/bin/"; echo metal > "$dir/flavor.txt"; echo "Engine ready (Metal, Apple graphics)."; set +e"#, sq(&home()), sq(bundled))
+}
+/// Whisper on the mac: the bundled engine and the large model (Apple graphics run it fast).
+#[cfg(not(windows))]
+pub fn install_script(bundled: &str) -> String { [mac_engine(bundled), mac_get(CUDA.file, &format!("{MODEL_BASE}{}", CUDA.file), CUDA.sha, CUDA.mb), "echo 'Voice typing is ready.'".into()].join("; ") }
+/// WhisperTurbo-FP on the mac: the bundled engine, the full model made smaller with whisper-quantize.
+#[cfg(not(windows))]
+pub fn fp_script(bundled: &str) -> String {
+    [mac_engine(bundled),
+     format!(r#"model="$dir/{0}"; if [ ! -f "$model" ]; then echo "Downloading WhisperTurbo-FP ({3} MB)..."; tmp="$model.download"; curl -L --fail -o "$tmp" {1} || {{ echo "Model download failed."; exit 1; }}; if [ "$(shasum -a 256 "$tmp" | cut -d' ' -f1)" != "{2}" ]; then rm -f "$tmp"; echo "Model checksum mismatch, download removed."; exit 1; fi; echo "Making it smaller (a few seconds)..."; if "$dir/bin/whisper-quantize" "$tmp" "$model.small" q5_0 >/dev/null 2>&1 && [ "$(stat -f%z "$model.small")" -gt 524288000 ]; then mv -f "$model.small" "$model"; rm -f "$tmp"; else rm -f "$model.small"; mv -f "$tmp" "$model"; fi; fi"#, FP.0, sq(FP.1), FP.2, FP.3),
+     "echo 'WhisperTurbo-FP is ready.'".into()].join("; ")
+}
+/// Qwen3-ASR on the mac: llama.cpp's own build for Apple chips (Metal).
+#[cfg(not(windows))]
+pub fn qwen_script() -> String {
+    [format!(r#"dir={}; mkdir -p "$dir""#, sq(&qwen_home())),
+     format!(r#"echo "Downloading the engine (18 MB)..."; t="$dir/bin.download.tar.gz"; curl -L --fail -o "$t" {} || {{ echo "Download failed."; exit 1; }}; if [ "$(shasum -a 256 "$t" | cut -d' ' -f1)" != "{}" ]; then rm -f "$t"; echo "Checksum mismatch, download removed."; exit 1; fi"#, sq(QWEN_MAC.0), QWEN_MAC.1),
+     r#"rm -rf "$dir/bin"; mkdir -p "$dir/bin"; tar -xzf "$t" -C "$dir/bin" --strip-components 1 || { echo "Unpacking failed."; exit 1; }; rm -f "$t"; xattr -dr com.apple.quarantine "$dir/bin" 2>/dev/null; [ -x "$dir/bin/llama-server" ] || { echo "llama-server is missing from the download."; exit 1; }"#.into(),
+     mac_get(QWEN_MODEL.0, &format!("{QWEN_BASE}{}", QWEN_MODEL.0), QWEN_MODEL.1, QWEN_MODEL.2), mac_get(QWEN_EARS.0, &format!("{QWEN_BASE}{}", QWEN_EARS.0), QWEN_EARS.1, QWEN_EARS.2),
+     "echo 'Qwen3-ASR is ready.'".into()].join("; ")
+}
 /// The PowerShell that installs Qwen3-ASR.
+#[cfg(windows)]
 pub fn qwen_script() -> String {
     let get = |f: &(&str, &str, u32)| format!("$f=Join-Path $dir '{0}'; if (-not ((Test-Path $f) -and ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -eq '{1}'))) {{ Write-Host 'Downloading {0} ({2} MB)...'; $tmp=$f + '.download'; curl.exe -L --fail -o $tmp '{QWEN_BASE}{0}'; if ($LASTEXITCODE -ne 0) {{ throw 'Model download failed.' }}; if ((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower() -ne '{1}') {{ Remove-Item $tmp; throw 'Model checksum mismatch, download removed.' }}; Move-Item $tmp $f -Force }}", f.0, f.1, f.2);
     [
@@ -47,6 +83,7 @@ const FP: (&str, &str, &str, u32) = ("ggml-whisperturbo-fp.bin", "https://huggin
 fn fp_file() -> String { join(&home(), FP.0) }
 fn fp_exe() -> Option<String> { find_server(&join(&home(), "bin"), 0).filter(|_| Path::new(&fp_file()).exists()) }
 /// The PowerShell that installs WhisperTurbo-FP, with the engine when it is not there yet. Without a graphics card it would be too slow to speak to.
+#[cfg(windows)]
 pub fn fp_script(vulkan: &str) -> String {
     let mut engine = engine_steps(vulkan); let dir = engine.remove(0); engine.insert(3, "if (-not $cuda -and -not $useVk) { throw 'WhisperTurbo-FP needs a graphics card (NVIDIA, AMD or Intel Arc). Whisper and Qwen3-ASR also run on the processor.' }".into());
     [
@@ -81,6 +118,7 @@ fn model_file() -> String { join(&home(), model_for(&flavor()).file) }
 
 /// The PowerShell that installs the engine and the model: pinned files, checked by hash. `vulkan` is the folder of the Vulkan build shipped
 /// inside Dispatch (for AMD and Intel GPUs without NVIDIA), or "".
+#[cfg(windows)]
 pub fn install_script(vulkan: &str) -> String {
     let mut l = engine_steps(vulkan); l.extend([
         "$model=Join-Path $dir $mf; $ok=(Test-Path $model) -and ((Get-FileHash $model -Algorithm SHA256).Hash.ToLower() -eq $msha)".into(),
@@ -89,6 +127,7 @@ pub fn install_script(vulkan: &str) -> String {
     ]); l.join("; ")
 }
 /// The engine part of it; the first step names the folder.
+#[cfg(windows)]
 fn engine_steps(vulkan: &str) -> Vec<String> {
     let q = |s: &str| s.replace('\'', "''"); let pick = |say: &str, bin: &(&str, &str, u32), m: &Model, flavor: &str| format!("$name='{}'; $sha='{}'; $flavor='{flavor}'; $mf='{}'; $msha='{}'; $mlabel='{} ({} MB)'; {say}", bin.0, bin.1, m.file, m.sha, m.label, m.mb);
     let big = format!("$mf='{}'; $msha='{}'; $mlabel='{} ({} MB)'", CUDA.file, CUDA.sha, CUDA.label, CUDA.mb);
@@ -125,10 +164,14 @@ fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_el
 /// The one speech engine of the app. `idle`: how long it may sit unused before it is stopped.
 pub struct Whisper { server: Arc<Mutex<Option<Server>>>, gate: Mutex<()>, idle: Duration, ids: Mutex<u64> }
 /// The engine ends together with Dispatch, also when Dispatch is closed by force: left alone it would keep the memory of the graphics card.
+#[cfg(windows)]
 fn tie(child: &std::process::Child) {
     static JOB: std::sync::OnceLock<Option<win32job::Job>> = std::sync::OnceLock::new(); use std::os::windows::io::AsRawHandle as _;
     if let Some(j) = JOB.get_or_init(|| win32job::Job::create_with_limit_info(win32job::ExtendedLimitInfo::new().limit_kill_on_job_close()).ok()) { let _ = j.assign_process(child.as_raw_handle() as isize); }
 }
+/// On the mac: a small watcher ends the engine when Dispatch is gone, also when it was closed by force.
+#[cfg(not(windows))]
+fn tie(child: &std::process::Child) { let (me, it) = (std::process::id(), child.id()); let _ = std::process::Command::new("/bin/sh").args(["-c", &format!("while kill -0 {me} 2>/dev/null && kill -0 {it} 2>/dev/null; do sleep 2; done; kill {it} 2>/dev/null")]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn(); }
 impl Whisper {
     pub fn new(idle: Duration) -> Self { Self { server: Default::default(), gate: Mutex::new(()), idle, ids: Mutex::new(0) } }
     /// What is installed, and which engine listens (`wanted` is the one chosen in the settings).
@@ -213,7 +256,7 @@ fn send(engine: Engine, port: u16, wav: &[u8], lang: &str, wait: Duration) -> Re
     use super::*;
     #[test] fn only_one_engine_listens() { use Engine::*; let all = [Whisper, Fp, Qwen]; for (w, e) in [("", Whisper), ("whisper", Whisper), ("whisper-fp", Fp), ("qwen-asr", Qwen)] { assert_eq!(Engine::choose(w, &all), e); } assert_eq!(Engine::choose("qwen-asr", &[Whisper]), Whisper); assert_eq!(Engine::choose("whisper", &[Qwen]), Qwen); assert_eq!(Engine::choose("whisper", &[Fp, Qwen]), Fp); assert_eq!(Engine::choose("", &[]), Whisper); }
     /// Both install scripts are PowerShell that parses, and WhisperTurbo-FP refuses before it downloads an engine too slow for it.
-    #[test] fn install_scripts_are_whole() {
+    #[cfg(windows)] #[test] fn install_scripts_are_whole() {
         let fp = fp_script(""); assert!(fp.find("needs a graphics card").unwrap() < fp.find("bin.download.zip").unwrap());
         for s in [install_script(""), fp, qwen_script()] { assert_eq!(s.matches('{').count(), s.matches('}').count(), "{s}"); let f = std::env::temp_dir().join(format!("dispatch-parse-{}.ps1", js::hex(4))); std::fs::write(&f, &s).unwrap();
             let o = Command::new("powershell").args(["-NoProfile", "-Command", &format!("$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('{}',[ref]$null,[ref]$e); $e.Count", f.display())]).creation_flags(0x0800_0000).output().unwrap(); let _ = std::fs::remove_file(&f); assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "0", "{s}"); }

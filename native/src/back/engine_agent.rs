@@ -15,7 +15,7 @@ impl Terminal {
         match self { Terminal::Pty(p) => p.write(t), Terminal::Demo(i, _) => { let t = re!(r"\x1b\[20[01]~").replace_all(&t.replace('\r', "\n"), "").into_owned(); if let Some(i) = i.lock().unwrap().as_mut() { let _ = i.write_all(t.as_bytes()); let _ = i.flush(); } } }
     }
     pub fn resize(&self, cols: u16, rows: u16) { if let Terminal::Pty(p) = self { p.resize(cols, rows); } }
-    pub fn kill(&self) { match self { Terminal::Pty(p) => { p.kill(); } Terminal::Demo(i, pid) => { i.lock().unwrap().take(); let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn(); } } }
+    pub fn kill(&self) { match self { Terminal::Pty(p) => { p.kill(); } Terminal::Demo(i, pid) => { i.lock().unwrap().take(); let pid = *pid; std::thread::spawn(move || crate::back::js::kill_tree(pid)); } } }
     pub fn pid(&self) -> u32 { match self { Terminal::Pty(p) => p.pid, Terminal::Demo(_, p) => *p } }
 }
 
@@ -70,7 +70,7 @@ impl Engine {
         format!("\nDiagrams: only when a picture teaches more than a few sentences would (how parts connect, a flow or sequence, states, a small chart). Most replies need none; never draw one for lists, short answers or status reports, and at most one per reply. Draw it for the chat, small: a self-contained .html with one inline SVG, viewBox about 640 wide and 160-300 high, 3-6 nodes, short labels, no title, eyebrow, subtitle or legend (your message says what it shows), no dashed or dotted lines, no background rect (the chat puts it on the message background; fill nodes with var(--color-paper), ink var(--color-ink), one accent). Save it in your outputs folder and show it on its own line as ![short title](<full path>.html). Only a genuinely big diagram (a whole system) may be drawn full size; the chat then shows it small with an \"Open full size\" link.{}",
             if has { format!(" For layout per diagram type, follow the diagram-design skill (use it if you have it, else read {}) with its dark template tokens, but the chat rules above win over its page layout; skip its first-run style question: the user chose the default style.", skill.display()) } else { String::new() })
     }
-    pub fn agent_browser(&self) -> PathBuf { self.bin().parent().map(|d| d.join("agent-browser.exe")).unwrap_or_else(|| "agent-browser.exe".into()) }
+    pub fn agent_browser(&self) -> PathBuf { self.bin().parent().map(|d| d.join(crate::back::js::exe("agent-browser"))).unwrap_or_else(|| crate::back::js::exe("agent-browser").into()) }
     fn browser_help(&self) -> String { if self.agent_browser().exists() { "\nBrowser tool: agent-browser (CLI) drives the user's own browser through the Dispatch extension (or else Dispatch's own Chrome), where the user's sign-ins stay (click, fill forms, signed-in sites). Use it only when the user or your lead asks for a browser; for search and reading use your web tools. Run dispatch browser start first, and agent-browser skills get core once before the first use. If a site needs a sign-in, ask the user to sign in there once. Save tokens: read pages with agent-browser snapshot -i (text with refs to click) and get text; take a screenshot only when the text is not enough (a canvas, a chart, a layout to check, or you are stuck).".into() } else { String::new() } }
     pub fn accounts(&self) -> accounts::Accounts { accounts::Accounts::new(&self.global_dir(), &self.user_home()) }
     pub fn account_for(&self, provider: &str, id: Option<&str>) -> Option<Value> { if !accounts::PROVIDERS.contains(&provider) { return None } let st = self.accounts(); id.and_then(|i| st.get(provider, i)).or_else(|| st.active(provider)) }
@@ -255,7 +255,7 @@ impl Engine {
         let mut c = match &self.opts.demo_script { Some(script) => { let mut c = std::process::Command::new("node"); c.arg(script); c } None => { let mut c = std::process::Command::new(std::env::current_exe()?); c.arg("--fake"); c } };
         c.arg(name).arg(self.bin()).current_dir(&self.workspace)
             .env("DISPATCH_AGENT", name).env("MYARMY_AGENT", name).env("DISPATCH_HOME", &dot).env("MYARMY_HOME", &dot).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-        { use std::os::windows::process::CommandExt as _; c.creation_flags(0x0800_0000); }
+        { use crate::back::js::Quiet as _; c.creation_flags(0x0800_0000); }
         let mut child = c.spawn().map_err(|e| anyhow!("{e}"))?; let pid = child.id(); let say = Arc::new(say);
         let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap()); let stdin = Arc::new(Mutex::new(child.stdin.take()));
         let pipe = |mut r: Box<dyn std::io::Read + Send>, say: Arc<dyn Fn(Result<String, i64>) + Send + Sync>| { std::thread::spawn(move || { let mut b = vec![0u8; 8192]; while let Ok(n) = r.read(&mut b) { if n == 0 { break } say(Ok(String::from_utf8_lossy(&b[..n]).into_owned())); } }) };
@@ -711,7 +711,7 @@ impl Engine {
         std::thread::spawn(move || {
             let run = || -> Result<()> {
                 let mut c = std::process::Command::new(&bin); c.args(&args).current_dir(&ws).env("DISPATCH_HOME", &dot).env("MYARMY_HOME", &dot).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-                { use std::os::windows::process::CommandExt as _; c.creation_flags(0x0800_0000); }
+                { use crate::back::js::Quiet as _; c.creation_flags(0x0800_0000); }
                 let mut child = c.spawn()?; if let Some(mut i) = child.stdin.take() { let _ = i.write_all(text.as_bytes()); }
                 let out = child.wait_with_output()?; if out.status.success() { Ok(()) } else { let e = String::from_utf8_lossy(&out.stderr); bail!("dispatch send failed: {}", if js::trim(&e).is_empty() { format!("Command failed: {}", out.status) } else { js::trim(&e).to_string() }) }
             };

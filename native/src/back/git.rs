@@ -5,7 +5,7 @@ use std::{collections::HashMap, fs, path::{Component, Path, PathBuf}, process::{
 
 /// Read-only: never takes locks, never asks for a password (no prompt, no helper window). None when git says no or hangs.
 pub fn run(dir: &Path, args: &[&str], input: Option<String>, most: usize, limit: Duration) -> Option<String> {
-    use std::{io::{Read as _, Write as _}, os::windows::process::CommandExt as _};
+    use crate::back::js::Quiet as _; use std::{io::{Read as _, Write as _}};
     let mut c = Command::new("git"); c.args(["-c", "credential.helper="]).args(args).current_dir(dir).envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")]).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000);
     let mut p = c.spawn().ok()?; if let (Some(t), Some(mut i)) = (input, p.stdin.take()) { std::thread::spawn(move || { let _ = i.write_all(t.as_bytes()); }); }
     let mut out = p.stdout.take()?; let read = std::thread::spawn(move || { let mut b = vec![]; let _ = out.by_ref().take(most as u64 + 1).read_to_end(&mut b); b });

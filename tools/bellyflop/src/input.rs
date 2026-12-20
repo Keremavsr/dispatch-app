@@ -260,6 +260,12 @@ fn press(vk: u16, up: bool) -> INPUT {
     key_input(vk, scan, f)
 }
 
+/// Keys the tools press themselves: select all, delete, enter, and the search that finds an app (Start).
+pub const SELECT_ALL: &[u16] = &[0x11, 0x41]; pub const DELETE: &[u16] = &[0x2E]; pub const ENTER: &[u16] = &[0x0D]; pub const SEARCH: &[u16] = &[0x5B];
+
+/// True while the key (a virtual-key code) is held down.
+pub fn held(vk: i32) -> bool { (unsafe { GetAsyncKeyState(vk) } as u16) & 0x8000 != 0 }
+
 pub fn tap(vk: u16, _hold: bool) { send(&[press(vk, false)]); sleep(Duration::from_millis(30)); send(&[press(vk, true)]); }
 
 /// "ctrl+shift+s", "enter", "alt+f4", "win+r", "down"

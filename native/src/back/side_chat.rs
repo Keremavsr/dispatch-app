@@ -88,7 +88,7 @@ impl SideChat {
             // A first question without an answer leaves no session to go on with.
             s["session"] = if a.is_empty() && !resumed { String::new() } else { session }.into(); let _ = write(s); (me.send)(json!({ "id": id, "done": true, "text": told.0, "error": told.1 }));
         } };
-        use std::os::windows::process::CommandExt as _; let child = Command::new(&exe).args(&args).current_dir(folder()).envs(run.env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000).spawn();
+        use crate::back::js::Quiet as _; let child = Command::new(&exe).args(&args).current_dir(folder()).envs(run.env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000).spawn();
         let mut child = match child { Ok(c) => c, Err(e) => { let e = format!("{exe} could not start: {e}"); std::thread::spawn(move || finish(String::new(), e, false, String::new(), session)); return Ok(id) } };
         let (out, mut err) = (child.stdout.take(), child.stderr.take()); let child = Arc::new(Mutex::new(child)); *running = Some((id.clone(), child.clone())); let (me, mine) = (self.clone(), id.clone());
         let said = std::thread::spawn(move || { let mut t = vec![]; if let Some(e) = err.as_mut() { let _ = e.read_to_end(&mut t); } js::last(&String::from_utf8_lossy(&t), 4000).to_string() });

@@ -94,7 +94,7 @@ fn late(limit: Duration) -> String { format!("\n[stopped after {} s]", (limit.as
 /// With a password: through a terminal of its own, since ssh reads passwords only from one.
 fn run_terminal(file: &str, args: &[String], secrets: &Secrets, limit: Duration, env: &[(String, String)]) -> Done {
     static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap()); use super::pty::{Said, Start, spawn};
-    let (tx, rx) = mpsc::channel(); let mut e = env.to_vec(); e.push(("TERM".into(), "dumb".into())); let start = Start { file: format!("{file}.exe"), args: args.to_vec(), env: e, cols: 200, rows: 50, ..Default::default() };
+    let (tx, rx) = mpsc::channel(); let mut e = env.to_vec(); e.push(("TERM".into(), "dumb".into())); let start = Start { file: if cfg!(windows) { format!("{file}.exe") } else { format!("/usr/bin/{file}") }, args: args.to_vec(), env: e, cols: 200, rows: 50, ..Default::default() };
     let term = match spawn(&start, move |s| { let _ = tx.send(s); }) { Ok(t) => t, Err(e) => return Done { code: -1, output: if e.to_string().starts_with("File not found") { format!("{file} was not found. Install OpenSSH.") } else { e.to_string() } } };
     let (end, mut out, mut answer) = (Instant::now() + limit, String::new(), Answerer::new(secrets.clone()));
     let code = loop { match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
@@ -104,7 +104,7 @@ fn run_terminal(file: &str, args: &[String], secrets: &Secrets, limit: Duration,
     if !term.ended() { term.kill(); } Done { code, output: shorten(MARKS.replace_all(&out, "").replace('\r', "")) }
 }
 fn run_plain(file: &str, args: &[String], limit: Duration, env: &[(String, String)]) -> Done {
-    use std::os::windows::process::CommandExt as _; let mut c = Command::new(file); c.args(args).envs(env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000);
+    use crate::back::js::Quiet as _; let mut c = Command::new(file); c.args(args).envs(env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000);
     let mut p = match c.spawn() { Ok(p) => p, Err(e) => return Done { code: -1, output: if e.kind() == std::io::ErrorKind::NotFound { format!("{file} was not found. Install OpenSSH.") } else { e.to_string() } } };
     let out = Arc::new(Mutex::new(vec![])); let pipes: [Box<dyn std::io::Read + Send>; 2] = [Box::new(p.stdout.take().unwrap()), Box::new(p.stderr.take().unwrap())];
     let readers = pipes.map(|mut r| { let all = out.clone(); std::thread::spawn(move || { let mut b = [0u8; 8192]; while let Ok(n) = r.read(&mut b) { if n == 0 { break } keep(&all, &b[..n]); } }) });

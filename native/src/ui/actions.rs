@@ -126,7 +126,7 @@ impl Shell {
 
     /// Keys that belong to the window, as in the old app.
     pub fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let k = &e.keystroke; let m = k.modifiers;
+        let k = &e.keystroke; let m = super::kit::app_keys(k.modifiers);
         if k.key == "escape" && self.player.is_some() && self.menu.is_none() { self.player = None; self.focus_body(window, cx); cx.stop_propagation(); cx.notify(); return }
         if k.key == "escape" && (self.menu.is_some() || self.confirm.is_some() || self.enlist.is_some() || self.auto.is_some()) { if self.menu.take().is_none() && self.confirm.take().is_none() { match self.enlist.clone() { Some(e) => if !e.update(cx, |e, cx| e.escape(cx)) { self.enlist = None; self.focus_body(window, cx); }, None => self.auto = None } } cx.stop_propagation(); cx.notify(); return }
         if m.control && k.key == "tab" { self.tab("tabs:step", json!(if m.shift { -1 } else { 1 }), cx); cx.stop_propagation(); return }

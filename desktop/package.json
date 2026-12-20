@@ -1,12 +1,13 @@
 {
   "name": "dispatch-desktop",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "scripts": {
     "build:core": "node scripts/build-core.cjs",
     "build:office": "vite build --config office.vite.mjs",
-    "dist:native": "node scripts/dist-native.cjs"
+    "dist:native": "node scripts/dist-native.cjs",
+    "dist:mac": "node scripts/dist-mac.cjs"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.3.0",
@@ -64,5 +65,5 @@
     }
   },
   "repository": "https://github.com/fatihacan1/dispatch-app",
-  "description": "Dispatch for Windows: the 3D office scenes (office.html) and the release script."
+  "description": "Dispatch for Windows and macOS: the 3D office scenes (office.html) and the release scripts."
 }

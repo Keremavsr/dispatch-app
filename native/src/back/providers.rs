@@ -3,7 +3,8 @@ use super::{accounts, js::{self, lit, text, trim, truthy}};
 use anyhow::{Result, bail};
 use regex::{Regex, bytes::Regex as Bytes};
 use serde_json::{Map, Value, json};
-use std::{collections::{HashMap, HashSet}, fs, io::Read as _, os::windows::process::CommandExt as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{collections::{HashMap, HashSet}, fs, io::Read as _, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
 
 pub struct Provider { pub id: &'static str, pub name: &'static str, pub bin: &'static str, pub pkg: Option<&'static str>, pub update: Option<&'static str>, pub status: Option<&'static [&'static str]>, pub login: &'static [&'static str], pub logout: Option<&'static [&'static str]>, pub models: Option<&'static [&'static str]>, pub install: &'static str, pub uninstall: &'static str, pub known: &'static [&'static str] }
 pub const ALL: [Provider; 7] = [
@@ -30,10 +31,18 @@ impl Spec { pub fn view(&self) -> Value { let mut o = json!({ "file": self.file,
 pub type Resolve<'a> = &'a dyn Fn(&str) -> Result<Spec>;
 fn env(k: &str) -> String { std::env::var(k).unwrap_or_default() }
 /// Dispatch's own tool folder (tools.cjs TOOLS_HOME): RustXNG and DDGS live here.
-pub fn tools_home() -> PathBuf { std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| js::home().join(".local").join("share")).join("Dispatch") }
+pub fn tools_home() -> PathBuf { if cfg!(target_os = "macos") { return js::home().join("Library").join("Application Support").join("Dispatch") } std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| js::home().join(".local").join("share")).join("Dispatch") }
 /// A CLI name to something that can be started: Windows needs full paths, .cmd/.bat and .ps1 shims need their host.
 pub fn resolve_command(cmd: &str) -> Result<Spec> {
     if js::is_absolute(cmd) && Path::new(cmd).exists() { return Ok(Spec { file: cmd.into(), args: vec![], env: None }) }
+    // the mac: a program on the PATH (the login shell's, read at start) or in the usual places installers use
+    #[cfg(not(windows))] {
+        let t = tools_home(); let h = js::home();
+        let mut dirs: Vec<PathBuf> = vec![t.join("bin"), t.join("ddgs").join("bin")]; dirs.extend(std::env::split_paths(&env("PATH")));
+        dirs.extend([h.join(".local/bin"), h.join(".npm-global/bin"), h.join(".bun/bin"), h.join(".claude/local"), PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+        if let Some(f) = dirs.iter().filter(|d| !d.as_os_str().is_empty()).map(|d| d.join(cmd)).find(|f| f.is_file()) { return Ok(Spec { file: f.to_string_lossy().into_owned(), args: vec![], env: None }) }
+        bail!("\"{cmd}\" was not found. Install it or set its path in Settings.")
+    }
     let t = tools_home(); let mut dirs: Vec<String> = vec![js::join(&t.to_string_lossy(), "bin"), js::join(&t.to_string_lossy(), "ddgs\\Scripts")]; dirs.extend(env("PATH").split(';').map(String::from));
     dirs.extend([js::join(&env("LOCALAPPDATA"), "agy\\bin"), js::join(&env("APPDATA"), "npm"), js::join(&env("USERPROFILE"), ".local\\bin")]);
     for d in dirs.iter().filter(|d| !d.is_empty()) { for ext in [".exe", ".cmd", ".bat", ".ps1"] { let full = js::join(d, &format!("{cmd}{ext}")); if !Path::new(&full).exists() { continue }
@@ -167,16 +176,34 @@ pub fn update_info(id: &str, installed: &str) -> Result<Value> {
 }
 /// npm 11+ runs a package's install script only when allowed; the variable keeps older npm working.
 fn allow_scripts(pkg: &str) -> Map<String, Value> { let mut l: Vec<String> = env("npm_config_allow_scripts").split(',').map(|s| trim(s).to_string()).filter(|s| !s.is_empty()).collect(); if !l.iter().any(|x| x == pkg) { l.push(pkg.into()); } let mut m = Map::new(); m.insert("npm_config_allow_scripts".into(), l.join(",").into()); m }
+#[cfg(windows)]
 fn shell(cmd: &str, env: Option<Map<String, Value>>) -> Spec { Spec { file: "powershell.exe".into(), args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd].iter().map(|x| x.to_string()).collect(), env } }
+/// The mac: the user's login shell runs it, so npm, Homebrew and the rest are on the PATH.
+#[cfg(not(windows))]
+fn shell(cmd: &str, env: Option<Map<String, Value>>) -> Spec { Spec { file: "/bin/zsh".into(), args: vec!["-lc".into(), for_mac(cmd)], env } }
+/// An install, update or uninstall line of the table above, for the mac: the vendors' own install.sh instead of their
+/// install.ps1, folders where the mac keeps them. npm lines are the same everywhere.
+#[cfg(not(windows))]
+fn for_mac(cmd: &str) -> String {
+    if let Some(c) = re!(r"^irm (https://\S+)\.ps1 \| iex$").captures(cmd) { return format!("curl -fsSL {}.sh | bash", &c[1]) }
+    if cmd.contains("$env:LOCALAPPDATA\\agy") { return r#"rm -rf "$HOME/.agy" "$HOME/.local/bin/agy" && echo "Antigravity removed.""#.into() }
+    cmd.into()
+}
 /// A spawn spec for an interactive action run in an in-app terminal.
 pub fn action_spec(resolve: Resolve, id: &str, kind: &str, o: &Opts) -> Result<Spec> {
     let p = find(id)?;
+    #[cfg(not(windows))]
+    if kind == "repair" && id == "opencode" { return Ok(shell(r#"base="${XDG_DATA_HOME:-$HOME/.local/share}"; t="$base/opencode"; if [ -e "$t" ]; then b="$t.backup-$(date +%Y%m%d-%H%M%S)-$RANDOM$RANDOM"; mv "$t" "$b" && echo "Backed up OpenCode data to $b"; else echo "OpenCode data directory not found"; fi"#, None)) }
+    #[cfg(not(windows))]
+    if kind == "logout" && id == "antigravity" { return Ok(shell(r#"if security delete-generic-password -s "gemini:antigravity" >/dev/null 2>&1; then echo "Signed out of Antigravity."; else echo "No saved Antigravity sign-in found."; fi"#, None)) }
     if kind == "repair" && id == "opencode" { return Ok(shell(r#"$base = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $env:USERPROFILE ".local\share" }; $target = Join-Path $base "opencode"; if (Test-Path -LiteralPath $target) { $backup = "$target.backup-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString("N"))"; Move-Item -LiteralPath $target -Destination $backup -ErrorAction Stop; Write-Host "Backed up OpenCode data to $backup" } else { Write-Host "OpenCode data directory not found" }"#, None)) }
     if kind == "logout" && id == "antigravity" { return Ok(shell(r#"cmdkey /delete:gemini:antigravity; if ($LASTEXITCODE -eq 0) { Write-Host "Signed out of Antigravity." } else { Write-Host "No saved Antigravity sign-in found." }"#, None)) }
     let npm = |c: &str| p.pkg.filter(|_| re!(r"^npm\s+install\b").is_match(c)).map(allow_scripts);
     if kind == "switch" {
-        let bin = resolve(p.bin)?; let q = |s: &str| format!("'{}'", s.replace('\'', "''")); let call = |a: &[&str]| format!("& {} {}", q(&bin.file), bin.args.iter().map(String::as_str).chain(a.iter().copied()).map(q).collect::<Vec<_>>().join(" "));
-        let out = if id == "antigravity" { "cmdkey /delete:gemini:antigravity | Out-Null".to_string() } else { p.logout.map(call).unwrap_or_default() }; let login = if id == "antigravity" { call(&["login"]) } else { call(p.login) };
+        let bin = resolve(p.bin)?;
+        let q = |s: &str| if cfg!(windows) { format!("'{}'", s.replace('\'', "''")) } else { format!("'{}'", s.replace('\'', "'\\''")) };
+        let call = |a: &[&str]| format!("{}{} {}", if cfg!(windows) { "& " } else { "" }, q(&bin.file), bin.args.iter().map(String::as_str).chain(a.iter().copied()).map(q).collect::<Vec<_>>().join(" "));
+        let out = if id == "antigravity" { if cfg!(windows) { "cmdkey /delete:gemini:antigravity | Out-Null".to_string() } else { "security delete-generic-password -s gemini:antigravity >/dev/null 2>&1".to_string() } } else { p.logout.map(call).unwrap_or_default() }; let login = if id == "antigravity" { call(&["login"]) } else { call(p.login) };
         return Ok(shell(&[out, login].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("; "), None))
     }
     if kind == "install" { return Ok(shell(p.install, npm(p.install))) } if kind == "uninstall" { return Ok(shell(p.uninstall, None)) }

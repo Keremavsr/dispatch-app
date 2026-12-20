@@ -48,7 +48,7 @@ impl Default for Settings {
 
 fn file() -> PathBuf {
     if let Ok(p) = std::env::var("DISPATCH_BELLYFLOP_SETTINGS") { return PathBuf::from(p); }
-    let home = std::env::var("DISPATCH_HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let home = std::env::var("DISPATCH_HOME").or_else(|_| std::env::var("USERPROFILE")).or_else(|_| std::env::var("HOME")).unwrap_or_default();
     PathBuf::from(home).join(".dispatch").join("bellyflop.json")
 }
 
@@ -158,13 +158,16 @@ pub fn live_strip_on() -> bool {
 // time, and the process that acted last owns the on-screen layer: the others keep quiet until they act again.
 
 /// Held while a step runs; dropped when it ends.
+#[cfg(windows)]
 pub struct ScreenLock(windows::Win32::Foundation::HANDLE);
+#[cfg(windows)]
 impl Drop for ScreenLock {
     fn drop(&mut self) {
         unsafe { let _ = windows::Win32::System::Threading::ReleaseMutex(self.0); let _ = windows::Win32::Foundation::CloseHandle(self.0); }
     }
 }
 /// Waits up to `wait` for the other Bellyflops to finish their step.
+#[cfg(windows)]
 pub fn lock_screen(wait: std::time::Duration) -> Option<ScreenLock> {
     use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
     use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
@@ -172,6 +175,34 @@ pub fn lock_screen(wait: std::time::Duration) -> Option<ScreenLock> {
         let h = CreateMutexW(None, false, windows::core::w!("Local\\BellyflopScreen")).ok()?;
         let r = WaitForSingleObject(h, wait.as_millis() as u32);
         if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED { Some(ScreenLock(h)) } else { let _ = windows::Win32::Foundation::CloseHandle(h); None }
+    }
+}
+/// On the mac: an advisory lock on a file next to the settings (flock). Like the Windows mutex, the thread that
+/// holds it may take it again (a step inside a do); other threads and processes wait; the last drop lets it go.
+#[cfg(target_os = "macos")]
+pub struct ScreenLock(());
+#[cfg(target_os = "macos")]
+static HELD_LOCK: std::sync::Mutex<(usize, Option<std::fs::File>, Option<std::thread::ThreadId>)> = std::sync::Mutex::new((0, None, None));
+#[cfg(target_os = "macos")]
+impl Drop for ScreenLock { fn drop(&mut self) { if let Ok(mut g) = HELD_LOCK.lock() { g.0 = g.0.saturating_sub(1); if g.0 == 0 { *g = (0, None, None); } } } }
+#[cfg(target_os = "macos")]
+pub fn lock_screen(wait: std::time::Duration) -> Option<ScreenLock> {
+    use std::os::fd::AsRawFd as _;
+    let me = std::thread::current().id();
+    let t = std::time::Instant::now();
+    let path = beside("bellyflop-screen.lock");
+    if let Some(d) = path.parent() { let _ = std::fs::create_dir_all(d); }
+    loop {
+        {
+            let mut g = HELD_LOCK.lock().ok()?;
+            if g.0 > 0 && g.2 == Some(me) { g.0 += 1; return Some(ScreenLock(())) }
+            if g.0 == 0 {
+                let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).ok()?;
+                if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 { *g = (1, Some(f), Some(me)); return Some(ScreenLock(())) }
+            }
+        }
+        if t.elapsed() >= wait { return None }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 /// This process acted last: its layer is the one on screen.

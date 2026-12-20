@@ -108,10 +108,16 @@ pub fn walk(root: &str, roots: &[String]) -> Vec<String> {
     } let mut out = vec![]; visit(root, "", 0, &|r| roots.iter().any(|x| under(r, x)), &mut HashSet::new(), &mut out); out
 }
 /// Size and both times a change moves, as the index keeps them.
+#[cfg(windows)]
 fn raw_sig(f: &str) -> Option<(String, f64)> {
     use std::os::windows::{fs::OpenOptionsExt as _, io::AsRawHandle as _}; use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::{FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx}};
     let h = fs::OpenOptions::new().access_mode(0x80).custom_flags(0x0200_0000).open(f).ok()?; let size = h.metadata().ok()?.len(); let mut b = FILE_BASIC_INFO::default(); unsafe { GetFileInformationByHandleEx(HANDLE(h.as_raw_handle()), FileBasicInfo, (&raw mut b).cast(), size_of::<FILE_BASIC_INFO>() as u32) }.ok()?;
     let ms = |t: i64| { let t = t - 116_444_736_000_000_000; (t.div_euclid(10_000_000) * 1000) as f64 + (t.rem_euclid(10_000_000) * 100) as f64 / 1e6 }; let (m, c) = (ms(b.LastWriteTime), ms(b.ChangeTime)); Some((format!("{size}:{m}:{c}"), m))
+}
+#[cfg(not(windows))]
+fn raw_sig(f: &str) -> Option<(String, f64)> {
+    use std::os::unix::fs::MetadataExt as _; let m = fs::metadata(f).ok()?; let ms = |s: i64, n: i64| (s * 1000) as f64 + n as f64 / 1e6;
+    let (w, c) = (ms(m.mtime(), m.mtime_nsec()), ms(m.ctime(), m.ctime_nsec())); Some((format!("{}:{w}:{c}", m.len()), w))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -196,11 +202,11 @@ impl Vault {
     /// that exists, links followed) in the vault's real folder or a trusted link's.
     pub fn guard(&self, p: &str, shown: &str) -> Result<String> {
         let p = full(p); if !under(&p, &self.root) { bail!("Path \"{shown}\" is outside the vault.") } let ci = case_insensitive(&self.root); let (mut probe, mut tail) = (p.clone(), vec![]);
-        while !exists(&probe) && !same(&probe, &self.root, ci) { let up = js::dirname(&probe); if up == probe { break } tail.insert(0, probe[up.len()..].trim_start_matches('\\').to_string()); probe = up; }
+        while !exists(&probe) && !same(&probe, &self.root, ci) { let up = js::dirname(&probe); if up == probe { break } tail.insert(0, probe[up.len()..].trim_start_matches(js::SEP).to_string()); probe = up; }
         let real = js::real(&probe).or_else(|| same(&probe, &self.root, ci).then(|| self.root.clone())).map(|r| tail.iter().fold(r, |r, t| js::join(&r, t))); if !real.is_some_and(|r| trusted_roots(&self.root).iter().any(|x| under(&r, x))) { bail!("Path \"{shown}\" leads outside the vault through a folder link the vault does not trust.") } Ok(p)
     }
     pub fn note_path(&self, rel: &str) -> Result<String> { if !is_md(rel) { bail!("Notes are Markdown files: the path must end in .md.") } self.abs(rel) }
-    pub fn rel_of(&self, f: &str) -> String { f.get(self.root.len()..).unwrap_or(f).trim_start_matches('\\').replace('\\', "/") }
+    pub fn rel_of(&self, f: &str) -> String { f.get(self.root.len()..).unwrap_or(f).trim_start_matches(js::SEP).replace('\\', "/") }
     fn reachable(&self, rel: &str) -> bool { self.abs(rel).is_ok() }
     fn sig_now(&self, rel: &str) -> Option<String> { raw_sig(&at(&self.root, rel)).map(|s| s.0) }
     fn entry(&self, rel: &str) -> Option<Put> {

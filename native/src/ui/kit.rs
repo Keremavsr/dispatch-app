@@ -4,6 +4,10 @@ use crate::theme::t; pub use crate::lang::tr;
 use crate::motion::Soft as _;
 use gpui_kit::{base::{ObservedElement, TestSupportExt as _}, prelude::FluentBuilder as _, *};
 
+/// The modifiers as the app's shortcuts read them: Cmd on the mac is what Ctrl is on Windows.
+pub fn app_keys(m: Modifiers) -> Modifiers { if cfg!(target_os = "macos") && m.platform { Modifiers { control: true, platform: false, ..m } } else { m } }
+/// An app shortcut as it is written on screen: Cmd (⌘) on the mac where Windows says Ctrl.
+pub fn keys(s: &str) -> String { if cfg!(target_os = "macos") { s.replace("Ctrl", "⌘") } else { s.to_string() } }
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg { svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(color) }
 pub fn row() -> Div { div().flex().items_center() }
 pub fn col() -> Div { div().flex().flex_col() }

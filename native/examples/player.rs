@@ -1,8 +1,8 @@
 //! A muted player with two songs and two covers, for testing the music panel without touching the user's own music:
 //! cargo run --example player -- <folder with s1.wav c1.png s2.wav c2.png>
-use std::time::{Duration, Instant, SystemTime};
-use windows::{Media::{Core::MediaSource, MediaPlaybackType, Playback::{MediaPlaybackItem, MediaPlaybackList, MediaPlayer}}, Storage::{StorageFile, Streams::RandomAccessStreamReference}, core::HSTRING};
-fn main() -> windows::core::Result<()> {
+#[cfg(windows)] use std::time::{Duration, Instant, SystemTime};
+#[cfg(windows)] use windows::{Media::{Core::MediaSource, MediaPlaybackType, Playback::{MediaPlaybackItem, MediaPlaybackList, MediaPlayer}}, Storage::{StorageFile, Streams::RandomAccessStreamReference}, core::HSTRING};
+#[cfg(windows)] fn main() -> windows::core::Result<()> {
     let dir = std::fs::canonicalize(std::env::args().nth(1).expect("a folder")).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string(); let list = MediaPlaybackList::new()?;
     for n in 1..=2 {
         let file = |x: String| StorageFile::GetFileFromPathAsync(&HSTRING::from(format!("{dir}\\{x}")))?.join(); let i = MediaPlaybackItem::Create(&MediaSource::CreateFromStorageFile(&file(format!("s{n}.wav"))?)?)?;
@@ -14,3 +14,5 @@ fn main() -> windows::core::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(not(windows))] fn main() { eprintln!("Windows only."); }

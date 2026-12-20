@@ -10,7 +10,7 @@ re!(AUTH, r"(?i)authentication failed|could not read (username|password)|permiss
 re!(WEB, r"(?i)^https?://"); re!(WHO, r"(?i)^(https?://)[^@/]+@"); re!(LONG, r"(?i)^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::[0-9]+)?/(.+)$"); re!(SHORT, r"^(?:[^@/\s]+@)?([^/:\s\\]+):([^\\/].*)$"); re!(SAYS, r"(?i)^(fatal|error|remote):\s*");
 struct Said { ok: bool, out: String, err: String }
 fn git(args: &[&str], cwd: Option<&Path>, limit: Duration, ssh: bool) -> Said {
-    use std::{io::Read as _, os::windows::process::CommandExt as _}; let mut c = Command::new("git"); c.args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000); if let Some(d) = cwd { c.current_dir(d); }
+    use crate::back::js::Quiet as _; use std::{io::Read as _}; let mut c = Command::new("git"); c.args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000); if let Some(d) = cwd { c.current_dir(d); }
     // No questions: a host seen for the first time is accepted, a key that needs typing fails instead of hanging.
     if ssh && std::env::var_os("GIT_SSH_COMMAND").is_none() { c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"); }
     let mut p = match c.spawn() { Ok(p) => p, Err(e) => return Said { ok: false, out: String::new(), err: e.to_string() } }; let (mut o, mut e) = (p.stdout.take().unwrap(), p.stderr.take().unwrap()); let a = std::thread::spawn(move || { let mut b = vec![]; let _ = o.read_to_end(&mut b); b }); let b = std::thread::spawn(move || { let mut b = vec![]; let _ = e.read_to_end(&mut b); b });

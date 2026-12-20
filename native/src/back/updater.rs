@@ -1,14 +1,22 @@
 //! Self-update from GitHub Releases (fatihacan1/dispatch-app), as updater.cjs. Only in the installed app: checks 8 s after
 //! start, every 30 minutes and when the window gets focus (at most every 10 minutes), downloads in the background; the
 //! version label turns into an Update button when it is ready. Installing restarts Dispatch.
+//! Windows runs the release's installer. The Mac takes the zipped app of latest-mac.yml and puts it in the place of this one.
 use super::js;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use sha2::Digest as _;
 use std::{io::{Read as _, Write as _}, path::{Path, PathBuf}, sync::{Arc, Mutex, Weak}, time::Duration};
 
-pub const FEED: &str = "https://github.com/fatihacan1/dispatch-app/releases/latest/download/";
+/// Windows reads the latest release; the Mac has a feed of its own, the release tagged mac-latest, so neither release carries the
+/// other's files and a Mac release never hides the Windows one (each version also stays under mac-vX.Y.Z).
+pub const FEED: &str = if cfg!(target_os = "macos") { "https://github.com/fatihacan1/dispatch-app/releases/download/mac-latest/" } else { "https://github.com/fatihacan1/dispatch-app/releases/latest/download/" };
 pub type Notify = dyn Fn(&str, Value) + Send + Sync;
+/// The update list of this system, and what the file it names must look like.
+const LIST: &str = if cfg!(target_os = "macos") { "latest-mac.yml" } else { "latest.yml" };
+const FILE: &str = if cfg!(target_os = "macos") { r"^[\w. -]+\.zip$" } else { r"^[\w. -]+\.exe$" };
+/// The name a download is kept under.
+fn kept(version: &str) -> String { if cfg!(target_os = "macos") { format!("Dispatch-{version}-arm64.zip") } else { format!("Dispatch-Setup-{version}.exe") } }
 
 pub fn newer(a: &str, b: &str) -> bool { let p = |s: &str| s.split('.').map(|x| x.parse::<f64>().unwrap_or(f64::NAN)).collect::<Vec<_>>(); let (x, y) = (p(a), p(b)); for i in 0..3 { let (u, v) = (x.get(i).copied().filter(|n| !n.is_nan()).unwrap_or(0.), y.get(i).copied().filter(|n| !n.is_nan()).unwrap_or(0.)); if u != v { return u > v } } false }
 /// What changed, when the release carries a note.
@@ -28,7 +36,7 @@ pub fn read_feed(text: &str) -> Result<Value> {
     }
     let g = |m: &serde_json::Map<String, Value>, k: &str| m.get(k).map(js::text).unwrap_or_default();
     let f = if file.contains_key("url") { g(&file, "url") } else { g(&out, "path") }; let sha = if file.contains_key("sha512") { g(&file, "sha512") } else { g(&out, "sha512") };
-    if !regex::Regex::new(r"^\d+\.\d+\.\d+").unwrap().is_match(&g(&out, "version")) || !regex::Regex::new(r"^[\w. -]+\.exe$").unwrap().is_match(&f) || sha.is_empty() { bail!("The update list could not be read.") }
+    if !regex::Regex::new(r"^\d+\.\d+\.\d+").unwrap().is_match(&g(&out, "version")) || !regex::Regex::new(FILE).unwrap().is_match(&f) || sha.is_empty() { bail!("The update list could not be read.") }
     Ok(json!({ "version": g(&out, "version"), "file": f, "sha512": sha, "size": g(&file, "size").parse::<f64>().unwrap_or(0.), "releaseNotes": g(&out, "releaseNotes") }))
 }
 fn sum_of(file: &Path) -> Option<String> { let mut h = sha2::Sha512::new(); let mut f = std::fs::File::open(file).ok()?; let mut b = vec![0; 1 << 16]; loop { let n = f.read(&mut b).ok()?; if n == 0 { break } h.update(&b[..n]); } use base64::Engine as _; Some(base64::engine::general_purpose::STANDARD.encode(h.finalize())) }
@@ -44,7 +52,9 @@ impl Updater {
         let enabled = packaged && !test;
         if !enabled && let Ok(t) = std::env::var("DISPATCH_TEST_UPDATE") && let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&t) { for (k, v) in m { state[k] = v; } }
         if enabled { state["enabled"] = json!(true); }
-        let dir = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("Dispatch").join("update");
+        #[cfg(windows)] let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
+        #[cfg(target_os = "macos")] let base = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Library").join("Application Support");
+        let dir = base.join("Dispatch").join("update");
         Arc::new_cyclic(|me| Self { me: me.clone(), state: Mutex::new(state), inner: Default::default(), notify, feed: std::env::var("DISPATCH_UPDATE_FEED").unwrap_or_else(|_| FEED.into()), dir, enabled, waits: [2000, 5000] })
     }
     pub fn status(&self) -> Value { self.state.lock().unwrap().clone() }
@@ -68,7 +78,7 @@ impl Updater {
         let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).tls_config(super::net::tls()).build().new_agent();
         // Right after a release GitHub may still lead to the one before it, which is gone by then (404): every question is a new address
         // for its cache, and one bad answer is not the end of the check.
-        let ask = || -> Result<Value> { let mut r = agent.get(format!("{}latest.yml?t={}", self.feed, js::now())).header("cache-control", "no-cache").call()?; if r.status() != 200 { bail!("Update check failed ({}).", r.status().as_u16()) } read_feed(&r.body_mut().read_to_string()?) };
+        let ask = || -> Result<Value> { let mut r = agent.get(format!("{}{LIST}?t={}", self.feed, js::now())).header("cache-control", "no-cache").call()?; if r.status() != 200 { bail!("Update check failed ({}).", r.status().as_u16()) } read_feed(&r.body_mut().read_to_string()?) };
         let mut i = ask(); for wait in self.waits { if i.is_ok() { break } std::thread::sleep(Duration::from_millis(wait)); i = ask(); } let i = i?; let version = js::text(&i["version"]); let current = js::text(&self.status()["current"]);
         if !newer(&version, &current) { self.inner.lock().unwrap().staged.clear(); self.set(json!({ "available": "", "ready": false, "error": "" })); return Ok(()) }
         let s = self.status(); if s["ready"] == json!(true) && js::text(&s["available"]) == version { return Ok(()) }
@@ -78,10 +88,10 @@ impl Updater {
         Ok(())
     }
     fn load(&self, i: &Value) -> Result<PathBuf> {
-        std::fs::create_dir_all(&self.dir)?; let file = self.dir.join(format!("Dispatch-Setup-{}.exe", js::text(&i["version"]))); let part = PathBuf::from(format!("{}.part", file.display())); let want = js::text(&i["sha512"]);
+        std::fs::create_dir_all(&self.dir)?; let file = self.dir.join(kept(&js::text(&i["version"]))); let part = PathBuf::from(format!("{}.part", file.display())); let want = js::text(&i["sha512"]);
         if file.exists() && sum_of(&file).as_deref() == Some(&want) { return Ok(file) }
         // The file of exactly this version, not of whatever is the latest by now.
-        let url = format!("{}{}", self.feed.replace("/latest/download/", &format!("/download/v{}/", js::text(&i["version"]))), url::form_urlencoded::byte_serialize(js::text(&i["file"]).as_bytes()).collect::<String>().replace('+', "%20"));
+        let v = js::text(&i["version"]); let url = format!("{}{}", self.feed.replace("/latest/download/", &format!("/download/v{v}/")).replace("/download/mac-latest/", &format!("/download/mac-v{v}/")), url::form_urlencoded::byte_serialize(js::text(&i["file"]).as_bytes()).collect::<String>().replace('+', "%20"));
         let agent = ureq::Agent::config_builder().http_status_as_error(false).tls_config(super::net::tls()).build().new_agent(); let mut r = agent.get(&url).call()?;
         if r.status() != 200 { bail!("Download failed ({}).", r.status().as_u16()) }
         let total = i["size"].as_f64().filter(|n| *n > 0.).or_else(|| r.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse().ok())).unwrap_or(0.);
@@ -92,19 +102,62 @@ impl Updater {
         let _ = std::fs::remove_file(&file); std::fs::rename(&part, &file)?; Ok(file)
     }
     /// The installer asks nothing and waits until this Dispatch is closed. --force-run opens the new one afterwards.
+    #[cfg(windows)]
     fn launch(&self, again: bool) -> Result<()> {
         let staged = { let mut i = self.inner.lock().unwrap(); if i.started || i.staged.is_empty() { return Ok(()) } i.started = true; i.staged.clone() };
         let mut c = std::process::Command::new(&staged); c.args(["--updated", "/S"]); if again { c.arg("--force-run"); }
         { use std::os::windows::process::CommandExt as _; c.creation_flags(0x0000_0008 | 0x0000_0200); } // detached, own group
         c.spawn().map(|_| ()).map_err(|e| anyhow!("{e}"))
     }
+    /// Unpacks the new app now, so that what is wrong is said while Dispatch is still open; a small script of its own then waits
+    /// until this Dispatch is closed, puts the new app where this one is and, when asked, opens it.
+    #[cfg(target_os = "macos")]
+    fn launch(&self, again: bool) -> Result<()> {
+        let staged = { let i = self.inner.lock().unwrap(); if i.started || i.staged.is_empty() { return Ok(()) } i.staged.clone() };
+        let app = bundle_of(&std::env::current_exe()?)?;
+        let fresh = unpack(Path::new(&staged), &self.dir.join("unpacked"))?;
+        if std::mem::replace(&mut self.inner.lock().unwrap().started, true) { return Ok(()) }
+        swap(&app, &fresh, std::process::id(), again).map(|_| ()).inspect_err(|_| self.inner.lock().unwrap().started = false)
+    }
     pub fn install(&self) -> bool {
         if !self.enabled { let s = self.status(); if s["ready"] != json!(true) { return false } self.set(json!({ "current": s["available"], "available": "", "ready": false })); return true }
         let staged = self.inner.lock().unwrap().staged.clone(); if self.status()["ready"] != json!(true) || staged.is_empty() || !Path::new(&staged).exists() { return false }
-        if let Err(e) = self.launch(true) { eprintln!("[update] {e}"); } true
+        // On the Mac Dispatch closes only when the swap is under way; else it stays and says why.
+        if let Err(e) = self.launch(true) { eprintln!("[update] {e}"); if cfg!(target_os = "macos") { self.set(json!({ "error": e.to_string() })); return false } } true
     }
     /// Closed with an update waiting: it is installed then, and the next start is the new version.
     pub fn quitting(&self) { if self.enabled && self.status()["ready"] == json!(true) { let _ = self.launch(false); } }
+}
+
+/// The app this program runs in. It can only be replaced where it may be written: not from the disk image, nor from the
+/// read-only place macOS runs a downloaded app from until it has been moved.
+#[cfg(target_os = "macos")]
+fn bundle_of(exe: &Path) -> Result<PathBuf> {
+    let app = exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|e| e == "app")).ok_or_else(|| anyhow!("Dispatch does not run from its app, so it cannot update itself."))?;
+    let parent = app.parent().ok_or_else(|| anyhow!("Dispatch cannot find its own folder."))?; let probe = parent.join(format!(".dispatch-update-{}", js::hex(4)));
+    if app.to_string_lossy().contains("/AppTranslocation/") || std::fs::create_dir(&probe).is_err() { bail!("Move Dispatch to the Applications folder, open it from there and update again.") }
+    let _ = std::fs::remove_dir(&probe); Ok(app.into())
+}
+#[cfg(target_os = "macos")]
+fn unpack(zip: &Path, to: &Path) -> Result<PathBuf> {
+    let _ = std::fs::remove_dir_all(to); std::fs::create_dir_all(to)?;
+    let done = std::process::Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(zip).arg(to).status()?; let app = to.join("Dispatch.app");
+    if !done.success() || !app.join("Contents/MacOS/Dispatch").is_file() { bail!("The update could not be unpacked.") }
+    Ok(app)
+}
+/// $1 the running Dispatch, $2 its app, $3 the new one, $4 whether to open it. The old app is kept aside until the new one is in place.
+#[cfg(target_os = "macos")]
+const SWAP: &str = r#"n=0; while kill -0 "$1" 2>/dev/null; do sleep 0.2; n=$((n+1)); [ $n -gt 600 ] && exit 1; done
+old="$2.old"; rm -rf "$old"; mv "$2" "$old" || exit 1
+if /usr/bin/ditto "$3" "$2"; then rm -rf "$old" "$3"; else rm -rf "$2"; mv "$old" "$2"; fi
+/usr/bin/xattr -dr com.apple.quarantine "$2" 2>/dev/null
+[ "$4" = 1 ] && /usr/bin/open "$2"
+exit 0"#;
+#[cfg(target_os = "macos")]
+fn swap(app: &Path, fresh: &Path, pid: u32, again: bool) -> Result<std::process::Child> {
+    use std::{os::unix::process::CommandExt as _, process::Stdio};
+    let mut c = std::process::Command::new("/bin/sh"); c.args(["-c", SWAP, "dispatch-update"]).arg(pid.to_string()).arg(app).arg(fresh).arg(if again { "1" } else { "0" });
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().map_err(|e| anyhow!("{e}")) // its own group: it outlives Dispatch
 }
 
 #[cfg(test)]
@@ -116,7 +169,7 @@ mod tests {
         std::thread::spawn(move || for s in l.incoming() {
             let mut s = s.unwrap(); let mut r = BufReader::new(s.try_clone().unwrap()); let mut first = String::new(); r.read_line(&mut first).unwrap(); loop { let mut h = String::new(); if r.read_line(&mut h).unwrap_or(0) < 3 { break } }
             let path = first.split(' ').nth(1).unwrap_or("").to_string(); let n = { let mut a = seen.lock().unwrap(); a.push(path.clone()); a.len() };
-            let body = if path.contains("latest.yml") { use base64::Engine as _; format!("version: {version}\nfiles:\n  - url: Dispatch-Setup-{version}.exe\n    sha512: {}\n    size: 5\n", base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(b"setup"))) } else { "setup".into() };
+            let body = if path.contains(LIST) { use base64::Engine as _; format!("version: {version}\nfiles:\n  - url: {}\n    sha512: {}\n    size: 5\n", kept(version), base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(b"setup"))) } else { "setup".into() };
             let _ = s.write_all(format!("HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", if n <= gone { "404 Not Found" } else { "200 OK" }, body.len()).as_bytes());
         }); (at, asked)
     }
@@ -124,9 +177,20 @@ mod tests {
     #[test] fn a_release_that_just_changed_does_not_fail_the_check() {
         let (at, asked) = feed(2, "0.2.6"); let u = updater(at, "new"); u.look(); let s = u.status();
         assert_eq!((s["error"].as_str(), s["available"].as_str(), s["ready"].as_bool()), (Some(""), Some("0.2.6"), Some(true)));
-        let a = asked.lock().unwrap(); assert_eq!(a.len(), 4); assert_ne!(a[1], a[0], "GitHub's cache must not answer for it"); assert_eq!(a[3], "/releases/download/v0.2.6/Dispatch-Setup-0.2.6.exe"); let _ = std::fs::remove_dir_all(&u.dir);
+        let a = asked.lock().unwrap(); assert_eq!(a.len(), 4); assert_ne!(a[1], a[0], "GitHub's cache must not answer for it"); assert_eq!(a[3], format!("/releases/download/v0.2.6/{}", kept("0.2.6"))); let _ = std::fs::remove_dir_all(&u.dir);
     }
     #[test] fn no_answer_at_all_is_said_and_the_next_check_clears_it() {
         let (at, _) = feed(3, "0.2.5"); let u = updater(at, "gone"); u.look(); assert_eq!(u.status()["error"], "Update check failed (404)."); u.look(); assert_eq!(u.status()["error"], "");
+    }
+    #[cfg(target_os = "macos")]
+    #[test] fn the_new_app_takes_the_place_of_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("dispatch update swap {}", js::hex(4))); // spaces in the path, on purpose
+        let make = |at: &Path, says: &str| { std::fs::create_dir_all(at.join("Contents/MacOS")).unwrap(); std::fs::write(at.join("Contents/MacOS/Dispatch"), says).unwrap(); };
+        let (app, new, zip) = (dir.join("Apps/Dispatch.app"), dir.join("new/Dispatch.app"), dir.join("new.zip")); make(&app, "old"); make(&new, "new");
+        assert!(std::process::Command::new("/usr/bin/ditto").args(["-c", "-k", "--keepParent"]).arg(&new).arg(&zip).status().unwrap().success());
+        assert_eq!(bundle_of(&app.join("Contents/MacOS/Dispatch")).unwrap(), app); assert!(bundle_of(&dir.join("target/release/dispatch-native")).is_err());
+        let fresh = unpack(&zip, &dir.join("unpacked")).unwrap();
+        let mut old = std::process::Command::new("sleep").arg("0.6").spawn().unwrap(); let mut s = swap(&app, &fresh, old.id(), false).unwrap(); old.wait().unwrap(); assert!(s.wait().unwrap().success());
+        assert_eq!(std::fs::read_to_string(app.join("Contents/MacOS/Dispatch")).unwrap(), "new"); assert!(!dir.join("Apps/Dispatch.app.old").exists() && !fresh.exists()); let _ = std::fs::remove_dir_all(&dir);
     }
 }

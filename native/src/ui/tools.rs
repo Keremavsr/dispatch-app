@@ -129,8 +129,8 @@ impl Tools {
         if !self.opening.insert(id.to_string()) { return }
         let html = HOST.replace("PAGE", &address(&g(&x, "pageUrl"))); let (a, b, name) = (self.send.clone(), self.send.clone(), id.to_string()); let at = super::web::number(window); let id = id.to_string();
         cx.spawn_in(window, async move |this, cx| {
-            let made = super::web::make(at, move |w| { use wry::WebViewBuilderExtWindows as _; w.with_custom_protocol("dispatch-tool".into(), move |_, _| wry::http::Response::builder().header("content-type", "text/html; charset=utf-8").body(html.clone().into_bytes().into()).unwrap_or_default())
-                .with_url("dispatch-tool://localhost/").with_background_color((16, 16, 17, 255)).with_focused(false).with_theme(wry::Theme::Dark).with_permission_handler(|_| wry::PermissionResponse::Allow)
+            let made = super::web::make(at, move |w| { super::web::dark(w).with_custom_protocol("dispatch-tool".into(), move |_, _| wry::http::Response::builder().header("content-type", "text/html; charset=utf-8").body(html.clone().into_bytes().into()).unwrap_or_default())
+                .with_url("dispatch-tool://localhost/").with_background_color((16, 16, 17, 255)).with_focused(false).with_permission_handler(|_| wry::PermissionResponse::Allow)
                 .with_ipc_handler(move |r| if let Ok(v) = serde_json::from_str(r.body()) { let _ = a.unbounded_send(News::Status(name.clone(), v)); })
                 .with_new_window_req_handler(move |url, _| if url.starts_with("http") { let _ = b.unbounded_send(News::Link(url)); wry::NewWindowResponse::Deny } else { wry::NewWindowResponse::Allow }) }).await;
             let _ = this.update_in(cx, |s, window, cx| { s.opening.remove(&id); match made {

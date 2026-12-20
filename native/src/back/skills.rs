@@ -58,7 +58,7 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() { fs::create_dir_all(to)?; for e in fs::read_dir(from)?.flatten() { copy(&e.path(), &to.join(e.file_name()))?; } } else { fs::copy(from, to)?; } Ok(())
 }
 fn tar(args: &[String]) -> Result<Vec<u8>> {
-    use std::os::windows::process::CommandExt as _; let exe = j(&std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()), "System32\\tar.exe");
+    use crate::back::js::Quiet as _; let exe = if cfg!(windows) { j(&std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()), "System32\\tar.exe") } else { "/usr/bin/tar".into() };
     let o = std::process::Command::new(exe).args(args).stdin(std::process::Stdio::null()).creation_flags(0x0800_0000).output()?; if !o.status.success() { bail!("{}", trim(&String::from_utf8_lossy(&o.stderr))) } Ok(o.stdout)
 }
 /// A downloaded repository, kept packed: only the SKILL.md files come out at first, and a skill's folder when it is installed.

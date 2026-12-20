@@ -31,7 +31,7 @@ pub fn args_for(provider: &str, a: &Value) -> Vec<String> { if provider == "qode
 fn share(src: &Path, dst: &Path) {
     if !src.is_dir() || dst.exists() { return }
     if let Some(p) = dst.parent() { let _ = fs::create_dir_all(p); }
-    if junction::create(src, dst).is_err() { let _ = fs::remove_dir(dst); let _ = copy_dir(src, dst); }
+    if super::js::link_dir(src, dst).is_err() { let _ = fs::remove_dir(dst); let _ = copy_dir(src, dst); }
 }
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
@@ -60,7 +60,7 @@ pub fn has_login(provider: &str, dir: &str) -> Option<bool> {
     if dir.is_empty() { return Some(false) }
     let read = |f: &str| read_json(&Path::new(dir).join(f)).unwrap_or_default();
     match provider {
-        "claude" => Some(truthy(&read(".credentials.json")["claudeAiOauth"]["accessToken"])),
+        "claude" => Some(truthy(&super::usage::claude_credentials(dir, false).unwrap_or_default()["claudeAiOauth"]["accessToken"])),
         "codex" => { let a = read("auth.json"); Some(truthy(&a["tokens"]["access_token"]) || truthy(&a["tokens"]["id_token"]) || truthy(&a["OPENAI_API_KEY"])) }
         _ => None,
     }
@@ -70,7 +70,7 @@ pub fn meta(provider: &str, dir: &str) -> (String, String) {
     let none = Default::default(); if dir.is_empty() { return none }
     let read = |f: &str| read_json(&Path::new(dir).join(f)).unwrap_or_default();
     match provider {
-        "claude" => (text(&read(".claude.json")["oauthAccount"]["emailAddress"]), text(&read(".credentials.json")["claudeAiOauth"]["subscriptionType"])),
+        "claude" => (text(&read(".claude.json")["oauthAccount"]["emailAddress"]), text(&super::usage::claude_credentials(dir, false).unwrap_or_default()["claudeAiOauth"]["subscriptionType"])),
         "codex" => {
             use base64::Engine as _;
             let a = read("auth.json"); let Some(part) = a["tokens"]["id_token"].as_str().and_then(|t| t.split('.').nth(1)) else { return none };

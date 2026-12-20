@@ -5,7 +5,8 @@ use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fs, io::Read as _, net::{TcpListener, TcpStream, ToSocketAddrs}, os::windows::process::CommandExt as _, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Arc, LazyLock, Mutex}, time::{Duration, Instant}};
+use crate::back::js::Quiet as _;
+use std::{collections::HashMap, fs, io::Read as _, net::{TcpListener, TcpStream, ToSocketAddrs}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Arc, LazyLock, Mutex}, time::{Duration, Instant}};
 
 pub const VPN_TYPES: [&str; 3] = ["wireguard", "proxy", "jump"];
 pub const PROXY_PROTOCOLS: [&str; 2] = ["socks5", "http"];
@@ -22,7 +23,7 @@ struct Active { child: Child, conf: PathBuf, tunnels: HashMap<String, u16>, used
 static ACTIVE: LazyLock<Mutex<HashMap<String, Active>>> = LazyLock::new(|| { std::thread::spawn(|| loop { std::thread::sleep(Duration::from_secs(15)); let old: Vec<String> = ACTIVE.lock().unwrap().iter().filter(|(_, a)| a.used.elapsed() >= IDLE).map(|(k, _)| k.clone()).collect(); for id in old { stop_vpn(&id); } }); Default::default() });
 static DOWNLOADING: Mutex<()> = Mutex::new(());
 
-pub fn wireproxy_asset() -> (&'static str, &'static str) { (if cfg!(target_arch = "x86") { "wireproxy_windows_386.tar.gz" } else { "wireproxy_windows_amd64.tar.gz" }, "wireproxy.exe") }
+pub fn wireproxy_asset() -> (&'static str, &'static str) { if cfg!(target_os = "macos") { return ("wireproxy_darwin_arm64.tar.gz", "wireproxy") } (if cfg!(target_arch = "x86") { "wireproxy_windows_386.tar.gz" } else { "wireproxy_windows_amd64.tar.gz" }, "wireproxy.exe") }
 /// One named file from a .tar.gz, without other programs.
 pub fn extract_tar_gz_file(gz: &[u8], name: &str) -> Result<Vec<u8>> {
     let mut tar = vec![]; flate2::read::GzDecoder::new(gz).read_to_end(&mut tar)?; let mut off = 0;

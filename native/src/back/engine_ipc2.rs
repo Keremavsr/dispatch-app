@@ -144,7 +144,7 @@ impl Engine {
             // ── UI settings ──
             "ui:get" => { let mut u = self.ui(); u.insert("material".into(), self.host.material()); u.into() }
             "ui:set" => self.ui_set(&arg(a, 0))?,
-            "mcp:status" => { let belly = self.host.bellyflop().map(|b| b.exe.lock().unwrap().clone()).unwrap_or_default(); let belly = if belly.is_empty() { self.bin().with_file_name("bellyflop.exe").to_string_lossy().into_owned() } else { belly };
+            "mcp:status" => { let belly = self.host.bellyflop().map(|b| b.exe.lock().unwrap().clone()).unwrap_or_default(); let belly = if belly.is_empty() { self.bin().with_file_name(super::bellyflop_update::EXE).to_string_lossy().into_owned() } else { belly };
                 super::mcp_presets::presets().iter().map(|(id, p)| (id.clone(), Value::Bool(if js::truthy(&p["remote"]) { true } else if js::truthy(&p["builtin"]) { match id.as_str() { "blender" => !super::tools::blender_exe().is_empty(), _ => true } } else if id == "bellyflop" { std::path::Path::new(&belly).is_file() || providers::resolve_command(&s(&p["command"])).is_ok() } else { providers::resolve_command(&s(&p["command"])).is_ok() }))).collect::<Map<_, _>>() }.into(), // later (tools): blender, comfyui, voicestudio, unreal look for their programs
             _ => return Err(anyhow!("\u{0}")),
         }))();
@@ -280,7 +280,7 @@ impl Engine {
         self.shell_seq += 1; let name = format!("shell-{}", self.shell_seq);
         let cwd = format!("{}{}", if js::truthy(&x["user"]) { format!("{}@", s(&x["user"])) } else { String::new() }, s(&x["host"]));
         let answer = sec.map(servers::Answerer::new);
-        self.side_terminal(&name, "ssh.exe", servers::ssh_args(&x, false, false, &way), &js::home().to_string_lossy(), way.env.clone(), true, &s(&x["name"]), Some(s(&x["id"])), |e, _| e.notify("shells-changed", Value::Null), answer)?;
+        self.side_terminal(&name, if cfg!(windows) { "ssh.exe" } else { "/usr/bin/ssh" }, servers::ssh_args(&x, false, false, &way), &js::home().to_string_lossy(), way.env.clone(), true, &s(&x["name"]), Some(s(&x["id"])), |e, _| e.notify("shells-changed", Value::Null), answer)?;
         if let Some(sh) = self.shells.get_mut(&name) { sh.cwd = cwd; }
         self.notify("shells-changed", Value::Null); Ok(name)
     }
@@ -344,13 +344,33 @@ static SKILL_PREVIEW: Mutex<Option<skills::Skills>> = Mutex::new(None);
 pub static PROVIDER_CHECKS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (i64, Value)>>> = std::sync::LazyLock::new(Default::default);
 static USAGE: std::sync::OnceLock<usage::Usage> = std::sync::OnceLock::new();
 
-fn on_path(exe: &str) -> Option<String> { std::env::var("PATH").ok()?.split(';').filter(|d| !d.is_empty()).map(|d| Path::new(d).join(exe)).find(|f| f.is_file()).map(|f| f.to_string_lossy().into_owned()) }
+fn on_path(exe: &str) -> Option<String> { std::env::split_paths(&std::env::var_os("PATH")?).filter(|d| !d.as_os_str().is_empty()).map(|d| d.join(exe)).find(|f| f.is_file()).map(|f| f.to_string_lossy().into_owned()) }
+#[cfg(windows)]
 fn git_bash() -> Option<String> {
     let mut roots = vec![]; if let Some(g) = on_path("git.exe") { let d = Path::new(&g).parent().unwrap().to_path_buf(); roots.push(d.join("..")); roots.push(d.join("..").join("..")); }
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     roots.push(Path::new(&if env("ProgramFiles").is_empty() { "C:/Program Files".into() } else { env("ProgramFiles") }).join("Git")); roots.push(Path::new(&env("LOCALAPPDATA")).join("Programs").join("Git")); roots.push(Path::new(&env("ProgramFiles(x86)")).join("Git"));
     roots.into_iter().map(|r| r.join("bin").join("bash.exe")).find(|f| f.is_file()).map(|f| js::full(&f.to_string_lossy()))
 }
+#[cfg(not(windows))]
+fn shell_choices() -> Vec<Value> {
+    // the mac: the user's own login shell first, then the others it has
+    let mut l = vec![]; let mine = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    for (id, label, path) in [("zsh", "zsh", "/bin/zsh"), ("bash", "bash", "/bin/bash")] { if Path::new(path).exists() { l.push(json!({ "id": id, "label": label, "path": path })); } }
+    for (id, label) in [("fish", "fish"), ("nu", "Nushell")] { if let Some(p) = on_path(id) { l.push(json!({ "id": id, "label": label, "path": p })); } }
+    if let Some(i) = l.iter().position(|c| c["path"] == mine.as_str()) { let c = l.remove(i); l.insert(0, c); }
+    l.push(json!({ "id": "custom", "label": "Custom…", "path": "" })); l
+}
+#[cfg(not(windows))]
+fn shell_spec(ui: &Map<String, Value>) -> (String, Vec<String>, Vec<(String, String)>) {
+    let id = ui.get("terminalShell").map(s).filter(|x| !x.is_empty()).unwrap_or_default();
+    let path = ui.get("terminalPath").map(s).unwrap_or_default();
+    if id == "custom" && !path.is_empty() { let a = ui.get("terminalArgs").map(s).unwrap_or_default(); let args = regex::Regex::new(r#""[^"]*"|\S+"#).unwrap().find_iter(&a).map(|m| m.as_str().trim_matches('"').to_string()).collect(); return (path, args, vec![]) }
+    let l = shell_choices(); let hit = l.iter().find(|c| c["id"] == id.as_str()).or(l.first()).cloned().unwrap_or_else(|| json!({ "path": "/bin/zsh" }));
+    // a login shell, as Terminal opens one, so the user's PATH and prompt are there
+    (s(&hit["path"]), vec!["-l".into()], vec![("TERM_PROGRAM".into(), "Dispatch".into())])
+}
+#[cfg(windows)]
 fn shell_choices() -> Vec<Value> {
     let mut l = vec![json!({ "id": "powershell", "label": "Windows PowerShell", "path": "powershell.exe" })];
     if let Some(p) = on_path("pwsh.exe") { l.push(json!({ "id": "pwsh", "label": "PowerShell 7", "path": p })); }
@@ -359,6 +379,7 @@ fn shell_choices() -> Vec<Value> {
     if let Some(w) = on_path("wsl.exe") { l.push(json!({ "id": "wsl", "label": "WSL", "path": w })); }
     l.push(json!({ "id": "custom", "label": "Custom…", "path": "" })); l
 }
+#[cfg(windows)]
 fn shell_spec(ui: &Map<String, Value>) -> (String, Vec<String>, Vec<(String, String)>) {
     let id = ui.get("terminalShell").map(s).filter(|x| !x.is_empty()).unwrap_or_else(|| "powershell".into());
     let path = ui.get("terminalPath").map(s).unwrap_or_default();
