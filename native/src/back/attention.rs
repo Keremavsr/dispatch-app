@@ -36,6 +36,14 @@ fn sign_in(t: &str, provider: &str, had_turn: bool) -> bool {
 }
 /// The form Claude Code shows when a plugin asks for input.
 fn plugin_question(t: &str) -> bool { has(t, r#"mcp server ["“][^"”\n]{1,80}["”] requests your input"#) && t.contains("esc to cancel") && (has(t, r"accept\s+decline") || t.contains("↑/↓ to navigate")) }
+/// Claude's question menu (2.1.35x) on its screen: the line "Ask", numbered answers, and the keys on the very last line. Talk about such a
+/// menu has other lines below it.
+pub fn claude_asks(lines: &[String]) -> bool {
+    let l: Vec<&str> = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect(); let Some(a) = l.iter().rposition(|l| has(l, r"^Ask(?:\s+·)?\s+\S")) else { return false };
+    let keys = l[l.len().saturating_sub(3)..].join(" "); l[l.len() - 1].ends_with("esc to cancel") && keys.contains("↑/↓ to navigate") && l[a..].iter().any(|l| has(l, r"^(?:[❯>]\s*)?1\.\s"))
+}
+/// The last step of several questions, or of several choices: Enter sends the answers.
+pub fn claude_review(lines: &[String]) -> bool { claude_asks(lines) && lines.iter().any(|l| has(l, r"^\s*[❯>]\s*1\.\s*Submit answers\s*$")) }
 /// What the agent waits for, if anything.
 pub fn from(text: &str, provider: &str, had_turn: bool) -> Option<&'static str> {
     // Antigravity greets with this and then signs in by itself; a real logout makes it quit.
@@ -103,4 +111,15 @@ pub fn plugin_question_keys(q: &Value, answer: &Value) -> String {
             if f["kind"] == "boolean" { if truthy(next) != truthy(&f["value"]) { keys.push(' '); } } else { let s = re(r"[\r\n\t\x1b]+").replace_all(&say(next), " ").into_owned(); let s = trim(&s); if s != say(&f["value"]) { if truthy(&f["hasValue"]) { keys.push('\x7f'); } keys.push_str(s); } }
         } keys.push_str(DOWN);
     } keys + "\r"
+}
+
+#[cfg(test)] mod claude_question {
+    fn l(t: &str) -> Vec<String> { t.lines().map(String::from).collect() }
+    const ONE: &str = "────────\n  Ask  Hesap köprüsü   Başlangıç   Submit\n\n  │ Nasıl davransın?\n  > 1. Hepsini bağla\n       Önerilen.\n    2. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n";
+    #[test] fn its_menu_is_seen() {
+        assert!(super::claude_asks(&l(ONE))); assert!(super::claude_asks(&l("  Ask · Renk\n\n  Hangi renk?\n  ❯ 1. Mavi\n    2. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel")));
+        assert!(super::claude_asks(&l("  Ask  Renk ✔   Boy   Submit\n  Hangi boy?\n    1. Kucuk\n  ❯ 2. Mor\n  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Notepad · esc to cancel"))); assert!(!super::claude_review(&l(ONE)));
+    }
+    #[test] fn the_last_step_is_seen() { let t = "  Ask  Renk ✔   Boy ✔   Submit\n  Renk:  Mavi\n  ❯ 1. Submit answers\n    2. Cancel\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"; assert!(super::claude_review(&l(t))); }
+    #[test] fn talk_about_one_is_not_one() { assert!(!super::claude_asks(&l(&format!("{ONE}\n● Düzelttim.\n────\n❯ \n────\n  ⏵⏵ bypass permissions on")))); }
 }

@@ -605,6 +605,20 @@ func main() {
 				}
 			}
 		}
+	case "asks":
+		// Claude Code's hook before a question to the user: keeps the question, so the app can show it in the chat. It says nothing, so
+		// Claude goes on as always.
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		agent := envName("DISPATCH_AGENT", "MYARMY_AGENT")
+		if err == nil && len(data) > 0 && agent != "" && !strings.ContainsAny(agent, "/\\.:") {
+			dir := filepath.Join(b.Root, "status")
+			if os.MkdirAll(dir, 0o755) == nil {
+				tmp := filepath.Join(dir, agent+".ask.tmp")
+				if os.WriteFile(tmp, data, 0o644) == nil {
+					_ = os.Rename(tmp, filepath.Join(dir, agent+".ask"))
+				}
+			}
+		}
 	case "tasks":
 		// The task board of the current operation (kept by the app in tasks.json): open cards, one per line.
 		fatal(printTasks(filepath.Join(b.Root, "tasks.json"), len(args) > 1 && args[1] == "--all", time.Now(), os.Stdout))

@@ -29,7 +29,7 @@ pub struct Agent {
     pub timer: Option<TimerId>, pub scan_timer: Option<TimerId>, pub trust_timer: Option<TimerId>, pub watch: Option<activity::Watch>, pub watch_timer: Option<TimerId>,
     /// Claude's own word for what it is doing ("Thundering") and its token count, as last told to the window.
     pub status_line: Option<(String, String)>, pub attention: Option<String>, pub blocked: bool, pub held: bool, pub awaiting_answer: bool, pub answered_at: i64, pub answered_sig: String, pub trust_interacted: bool, pub prompt_buffer: String, pub menu: Option<screen::Menu>,
-    pub question: Option<Value>, pub answering: bool, pub submitting: bool, pub in_flight: Option<Item>, pub ready: bool, pub setup: Option<String>, pub typed_at: i64, pub codex_state_known: bool,
+    pub question: Option<Value>, pub asked_id: String, pub answering: bool, pub submitting: bool, pub in_flight: Option<Item>, pub ready: bool, pub setup: Option<String>, pub typed_at: i64, pub codex_state_known: bool,
     pub server_check: bool, pub server_up_at: i64, pub server_told: String, pub screen_state: String, pub screen_at: i64, pub saw_box: bool, pub box_gone_at: i64, pub busy_at: i64, pub spin_at: i64, pub starting: bool,
     pub turn: bool, pub turn_known: bool, pub had_turn: bool, pub told_you: bool, pub turn_at: i64, pub turn_end_at: i64, pub last_text: String, pub tools_open: i64, pub stall_nudged: bool, pub owes: Option<(String, i64)>, pub compacting: bool,
     pub event_at: i64, pub delivered_at: i64, pub last_from: String, pub unread: String, pub saw_output: bool, pub nudged_at: i64, pub limit_told: bool, pub approve_told_at: i64, pub signin_told: bool, pub gone_at: i64,
@@ -199,9 +199,12 @@ impl Engine {
         }
         if provider == "claude" && !args.iter().any(|a| a == "--dangerously-skip-permissions" || a == "--allow-dangerously-skip-permissions") { args.push("--allow-dangerously-skip-permissions".into()); }
         if provider == "claude" && !self.demo { let sk = self.skills(); if name == "boss" || js::truthy(&sk.settings().get("claudeAgents").cloned().unwrap_or_default()) { for d in sk.plugin_dirs().unwrap_or_default() { args.extend(["--plugin-dir".into(), d]); } } }
-        if provider == "claude" && !self.demo && !self.own_status_line(account_dir.as_deref()) {
-            let file = dot.join("claude-statusline.json"); let _ = fs::create_dir_all(&dot);
-            if fs::write(&file, json!({ "statusLine": { "type": "command", "command": "dispatch statusline", "padding": 0 } }).to_string()).is_ok() { let _ = fs::remove_file(self.status_path(name)); args.extend(["--settings".into(), file.to_string_lossy().into_owned()]); }
+        if provider == "claude" && !self.demo {
+            let own = self.own_status_line(account_dir.as_deref()); let file = dot.join(if own { "claude-hooks.json" } else { "claude-statusline.json" }); let _ = fs::create_dir_all(&dot);
+            // Started directly, not through a shell: a hook whose shell fails would block the question.
+            let mut set = json!({ "hooks": { "PreToolUse": [{ "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": self.bin().to_string_lossy(), "args": ["asks"], "timeout": 5 }] }] } });
+            if !own { set["statusLine"] = json!({ "type": "command", "command": "dispatch statusline", "padding": 0 }); }
+            if fs::write(&file, set.to_string()).is_ok() { if !own { let _ = fs::remove_file(self.status_path(name)); } let _ = fs::remove_file(self.ask_path(name)); args.extend(["--settings".into(), file.to_string_lossy().into_owned()]); }
         }
         if provider == "claude" {
             let mut prompt_args = vec!["--append-system-prompt".to_string(), prompt.clone()];
@@ -231,7 +234,7 @@ impl Engine {
         let agent = Agent { serial, terminal, queue: VecDeque::new(), output: String::new(), last_output: t, at_prompt: false, template: template.clone(), session: session.clone(), enlisted_by: enlisted_by.map(String::from), command: command.clone(), args: args.clone(), prompt: prompt.clone(),
             tracks_turns: direct, account_id: account.as_ref().map(|a| s(&a["id"])), account_dir: account_dir.clone(), started_at: t, view: screen::Screen::new(100, 30, self.demo), local_model: local_config.as_ref().map(|c| s(&c["model"])), engine: cli.clone(),
             provider: provider.clone(), direct, open_code, resume, timer: None, scan_timer: None, trust_timer: None, watch: None, watch_timer: None, status_line: None, attention: None, blocked: false, held: false, awaiting_answer: false, answered_at: 0, answered_sig: String::new(), trust_interacted: false,
-            prompt_buffer: String::new(), menu: None, question: None, answering: false, submitting: false, in_flight: None, ready: false, setup: None, typed_at: 0, codex_state_known: false, server_check: false, server_up_at: 0, server_told: String::new(), screen_state: String::new(), screen_at: 0,
+            prompt_buffer: String::new(), menu: None, question: None, asked_id: String::new(), answering: false, submitting: false, in_flight: None, ready: false, setup: None, typed_at: 0, codex_state_known: false, server_check: false, server_up_at: 0, server_told: String::new(), screen_state: String::new(), screen_at: 0,
             saw_box: false, box_gone_at: 0, busy_at: 0, spin_at: 0, starting: false, turn: false, turn_known: false, had_turn: false, told_you: false, turn_at: 0, turn_end_at: 0, last_text: String::new(), tools_open: 0, stall_nudged: false, owes: None, compacting: false, event_at: 0, delivered_at: 0,
             last_from: String::new(), unread: String::new(), saw_output: false, nudged_at: 0, limit_told: false, approve_told_at: 0, signin_told: false, gone_at: 0, tg_approval: None, tg_sig: String::new(), tg_sig_at: 0, seen_keys: VecDeque::new(), progress_at: 0, stall_told_at: 0, held_end: None, nudges: 0,
             start_told: false, context: None, status_at: None, account_asked_at: 0, pending_switches: None, switch_timer: None, ended: false };
@@ -363,6 +366,7 @@ impl Engine {
         { let a = self.agent_mut(name).unwrap(); if !a.had_turn && (a.turn_known || working) { a.had_turn = true; } }
         let (buffer, had_turn) = { let a = self.agent(name).unwrap(); (a.prompt_buffer.clone(), a.had_turn) };
         let mut detected = attention::from(&buffer, &cli, had_turn).map(String::from);
+        if cli == "claude" && attention::claude_asks(&lines) { detected = Some("Question".into()); self.read_ask(name); }
         if agy {
             if detected.as_deref().is_some_and(|d| ["Trust folder", "Approve command", "Question", "Plugin question"].contains(&d)) { detected = None; }
             if let Some(m) = &menu && (m != "Question" || self.agent(name).unwrap().turn) { detected = Some(m.clone()); }
@@ -386,7 +390,7 @@ impl Engine {
         if detected.as_deref() == Some("Sign in") && !self.agent(name).unwrap().signin_told { self.agent_mut(name).unwrap().signin_told = true; self.tell_sign_in(name, &provider, false); }
         if detected.is_some() { self.agent_mut(name).unwrap().gone_at = 0; }
         // A program redraws its screen in pieces: a menu that is missing for a moment has not gone.
-        let flicker = { let a = self.agent_mut(name).unwrap(); (agy || a.question.as_ref().is_some_and(|q| q["kind"] == "menu")) && detected.is_none() && (a.awaiting_answer || a.attention.is_some() || a.held) && { if a.gone_at == 0 { a.gone_at = t; } t - a.gone_at < 350 } };
+        let flicker = { let a = self.agent_mut(name).unwrap(); (agy || (cli == "claude" && a.attention.as_deref() == Some("Question")) || a.question.as_ref().is_some_and(|q| q["kind"] == "menu")) && detected.is_none() && (a.awaiting_answer || a.attention.is_some() || a.held) && { if a.gone_at == 0 { a.gone_at = t; } t - a.gone_at < 350 } };
         if flicker { self.scan_soon(name, serial, 400); }
         else if detected.is_none() && { let a = self.agent(name).unwrap(); a.awaiting_answer || a.attention.is_some() || a.held } {
             let trust = { let a = self.agent_mut(name).unwrap(); a.gone_at = 0; a.awaiting_answer = false; a.held = false; a.trust_timer.take() }; self.clear(trust);
@@ -528,6 +532,16 @@ impl Engine {
         for (i, k) in parts.iter().enumerate() { let n = name.to_string(); let k = k.clone(); self.later(first + i as i64 * 250, move |e| { if let Some(a) = e.agent(&n).filter(|a| a.serial == serial) { a.terminal.write(&k); } }); }
         let n = name.to_string(); self.later(first + parts.len() as i64 * 250 + 300, move |e| { let Some(a) = e.agent_mut(&n).filter(|a| a.serial == serial) else { return }; a.answering = false; if a.ready && !a.blocked && !a.queue.is_empty() { e.deliver(&n); } });
     }
+    /// Claude's question, from the hook that runs before its menu opens or from the transcript, which newer versions write only once it
+    /// is answered: the one that comes first shows it, the other one is the same question again.
+    fn asked(&mut self, name: &str, ask: Value) {
+        let Some(a) = self.agent_mut(name) else { return }; let id = s(&ask["id"]); if !id.is_empty() && a.asked_id == id { return } a.asked_id = id; self.show_question(name, ask);
+    }
+    fn ask_path(&self, name: &str) -> PathBuf { self.dot().join("status").join(format!("{name}.ask")) }
+    fn read_ask(&mut self, name: &str) {
+        let file = self.ask_path(name); let Some(v) = js::read_json(&file) else { return }; let _ = fs::remove_file(&file);
+        if let Some(ask) = activity::ask_from(&json!({ "id": v["tool_use_id"], "input": v["tool_input"] })) { self.asked(name, ask); }
+    }
     pub fn show_question(&mut self, name: &str, mut ask: Value) {
         if ask["kind"] == "plugin" { ask["tgNonce"] = js::hex(5).into(); }
         ask["at"] = js::iso(now()).into();
@@ -589,7 +603,7 @@ impl Engine {
     fn review_submit(&mut self, name: String, serial: u64, tries: u32, then: Box<dyn FnOnce(&mut Engine) + Send>) {
         let Some(a) = self.agent(&name).filter(|a| a.serial == serial) else { return then(self) };
         let tail = attention::normalize(js::last(&a.prompt_buffer, 3000));
-        if re!(r"ready to submit your answers\?|review your answers[\s\S]*submit answers").is_match(&tail) { a.terminal.write("\r"); return then(self) }
+        if re!(r"ready to submit your answers\?|review your answers[\s\S]*submit answers").is_match(&tail) || attention::claude_review(&a.view.lines()) { a.terminal.write("\r"); return then(self) }
         if tries >= 15 { return then(self) }
         self.later(150, move |e| e.review_submit(name, serial, tries + 1, then));
     }
@@ -732,7 +746,7 @@ impl Engine {
           if turn == Some(true) { a.turn = true; a.turn_known = true; a.had_turn = true; a.told_you = false; a.turn_at = now(); a.last_text.clear(); }
           if let Some(t) = steps.iter().filter(|x| x["kind"] == "text").last() { a.last_text = s(&t["text"]); }
           if !steps.is_empty() { a.had_turn = true; } }
-        if js::truthy(&e["ask"]) { self.show_question(name, e["ask"].clone()); }
+        if js::truthy(&e["ask"]) { self.asked(name, e["ask"].clone()); }
         if let Some(q) = self.agent(name).and_then(|a| a.question.clone()) && e["answered"].as_array().is_some_and(|l| l.contains(&q["id"])) { self.clear_question(name); }
         let mut drop_last = false;
         if turn == Some(false) {
@@ -824,7 +838,7 @@ impl Engine {
     }
     pub fn start_intervals(&mut self) {
         let ids = [
-            self.every(1500, |e| { for n in e.processes.keys() { if e.agent(&n).is_some_and(|a| a.provider == "claude" && a.watch.is_some()) { e.read_status(&n); } } }),
+            self.every(1500, |e| { for n in e.processes.keys() { if e.agent(&n).is_some_and(|a| a.provider == "claude" && a.watch.is_some()) { e.read_status(&n); e.read_ask(&n); } } }),
             self.every(400, |e| { for n in e.processes.keys() { e.settle(&n); } }),
             self.every(20000, |e| e.stall_watch()),
             self.every(20000, |e| { e.board_open(); let due = e.board.due_notices(3 * 60000, now()); if !due.is_empty() { e.board_changed(); } for n in due { let l = s(&n["lead"]); if e.processes.has(&l) { e.send_message(&l, &s(&n["text"]), "dispatch", "", |_, _| {}); } } }),

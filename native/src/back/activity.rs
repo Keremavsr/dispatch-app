@@ -200,7 +200,7 @@ fn codex_result(call_id: &Value, output: &Value) -> Value {
 }
 
 /// Claude's AskUserQuestion: the questions and options it shows in its terminal, so the chat can show them too.
-fn ask_from(b: &Value) -> Option<Value> {
+pub fn ask_from(b: &Value) -> Option<Value> {
     let input = match &b["input"] { Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null), v => v.clone() };
     let questions: Vec<Value> = input["questions"].as_array().into_iter().flatten().map(|q| {
         let options: Vec<Value> = q["options"].as_array().into_iter().flatten().map(|o| {

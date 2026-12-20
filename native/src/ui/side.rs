@@ -29,6 +29,8 @@ impl Render for Column { fn render(&mut self, window: &mut Window, cx: &mut Cont
 fn start_of(x: &str) -> String { x.char_indices().nth(260).map_or_else(|| x.to_string(), |(i, _)| format!("{}…", &x[..i])) }
 pub fn full() -> StyleRefinement { StyleRefinement::default().size_full() }
 
+/// How much an agent's card grows for its helpers: rows of 22 with 2 between them, and a little room below.
+fn helpers_height(n: usize) -> f32 { if n == 0 { 0. } else { n as f32 * 24. + 4. } }
 pub fn render(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
     let th = t(cx); let s = shell.store.clone(); let s = s.read(cx);
     let fold = |k: &'static str| shell.folded.contains(k); let hover = th.hover;
@@ -37,23 +39,24 @@ pub fn render(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEle
         let (label, c) = match &need { Some(r) => (r.clone(), th.waiting), None if a.stopped => ("Stopped".into(), th.idle), None if busy => ("Working".into(), th.working), None => ("Idle".into(), th.idle) };
         let dot = div().size(px(8.)).rounded_full().bg(c).border_1().border_color(th.card_ink.opacity(0.5)); let dot = if busy || need.is_some() { motion::pulse(dot, ("dot", i), 0.35, 1300).into_any_element() } else { dot.into_any_element() };
         let name = a.name.clone(); let (own, front) = (th.cards[i % th.cards.len()], th.card_front); let paper = div().absolute().inset_0().rounded(px(18.)).with_spring(("paper", i), SpringAnimation::new(SpringConfig::new(200., 28., 1.)).to(if on { 1f32 } else { 0f32 }), move |e, v| e.bg(motion::mix(own, front, v)));
-        let card = row().id(("agent", i)).control(a.name.clone()).items_start().w_full().min_h(px(66.)).pt(px(11.)).px(px(14.)).gap(px(10.)).rounded(px(18.)).text_color(th.card_ink).cursor_pointer().shadow(vec![BoxShadow { color: black().opacity(0.45), offset: point(px(0.), px(-8.)), blur_radius: px(22.), spread_radius: px(0.), inset: false }]).child(paper)
-            .child(div().relative().pt(px(2.)).child(provider(&a.provider, 18.))).child(col().relative().flex_1().min_w_0().child(display(a.name.clone(), 19., cx)).child(row().min_w_0().child(mono(a.model.clone(), 11., cx).min_w_0().text_color(th.card_ink.opacity(0.8)).truncate()).children(super::picker::small_window(&s.templates, &a.provider, &a.model, ("ctx", i)))))
-            .child(row().relative().gap(px(6.)).h(px(22.)).child(dot).child(mono(label, 11., cx)).child(row().id(("agent-more", i)).control("Agent menu").size(px(22.)).justify_center().rounded(px(7.)).soft(dark).child(icon("ellipsis", 14., th.card_ink)).on_click(cx.listener(move |s, e: &ClickEvent, _, cx| { cx.stop_propagation(); s.agent_menu(menu_a.clone(), e.position(), cx); }))))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |s, e: &MouseDownEvent, _, cx| s.agent_menu(menu_b.clone(), e.position, cx))).on_click(cx.listener(move |s, _, w, cx| s.select(name.clone(), w, cx)));
-        // Its own helpers under it: the kind, what it was asked, and whether it still runs.
-        let helpers = s.helpers(&a.name); let (ok_c, bad_c, run_c) = (th.idle, th.waiting, th.working);
-        let subs = (!helpers.is_empty()).then(|| col().w_full().pt(px(16.)).pb(px(2.)).pl(px(30.)).pr(px(8.)).gap(px(2.)).children(helpers.into_iter().enumerate().map(|(k, (kind, what, ok))| {
-            let c = match ok { None => run_c, Some(true) => ok_c, Some(false) => bad_c }; let dot = div().flex_none().size(px(6.)).rounded_full().bg(c);
+        // The helpers its CLI started lie on its own card, above the strip the next card covers: the kind, what it was asked, and whether it still runs.
+        let helpers = s.helpers(&a.name); let tall = helpers_height(helpers.len()); let ink = th.card_ink;
+        let subs = col().relative().w_full().overflow_hidden().pl(px(28.)).gap(px(2.)).children(helpers.into_iter().enumerate().map(|(k, (kind, what, ok))| {
+            let dot = div().flex_none().size(px(6.)).rounded_full().bg(match ok { None => th.working, Some(true) => th.idle, Some(false) => th.waiting }).border_1().border_color(ink.opacity(0.5));
             let dot = if ok.is_none() { motion::pulse(dot, ("sub-dot", i * 8 + k), 0.35, 1300).into_any_element() } else { dot.into_any_element() };
-            row().id(("sub", i * 8 + k)).control(format!("{kind}: {what}")).h(px(22.)).gap(px(8.)).min_w_0().child(dot).child(mono(kind, 11., cx).flex_none().text_color(th.text_2)).child(div().min_w_0().truncate().text_size(px(12.)).text_color(th.text_3).child(what))
-        })));
-        motion::rise(div().w_full().when(i > 0, |d| d.mt(px(-10.))).child(motion::lift(card, ("agent-lift", i), div().w_full(), (0., -3.))).children(subs), ("card", i), 22., 60 * i as u64, cx)
+            row().id(("sub", i * 8 + k)).control(format!("{kind}: {what}")).flex_none().h(px(22.)).gap(px(8.)).min_w_0().when(ok.is_some(), |d| d.opacity(0.7)).child(dot).child(mono(kind, 11., cx).flex_none().text_color(ink)).child(div().min_w_0().truncate().text_size(px(12.)).text_color(ink.opacity(0.8)).child(what))
+        })).with_spring(("subs", i), SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(tall), |e, v| e.h(px(v.max(0.))));
+        let top = row().relative().items_start().w_full().min_h(px(45.)).gap(px(10.))
+            .child(div().relative().pt(px(2.)).child(provider(&a.provider, 18.))).child(col().relative().flex_1().min_w_0().child(display(a.name.clone(), 19., cx)).child(row().min_w_0().child(mono(a.model.clone(), 11., cx).min_w_0().text_color(th.card_ink.opacity(0.8)).truncate()).children(super::picker::small_window(&s.templates, &a.provider, &a.model, ("ctx", i)))))
+            .child(row().relative().gap(px(6.)).h(px(22.)).child(dot).child(mono(label, 11., cx)).child(row().id(("agent-more", i)).control("Agent menu").size(px(22.)).justify_center().rounded(px(7.)).soft(dark).child(icon("ellipsis", 14., th.card_ink)).on_click(cx.listener(move |s, e: &ClickEvent, _, cx| { cx.stop_propagation(); s.agent_menu(menu_a.clone(), e.position(), cx); }))));
+        let card = col().id(("agent", i)).control(a.name.clone()).w_full().min_h(px(66.)).pt(px(11.)).pb(px(10.)).px(px(14.)).rounded(px(18.)).text_color(th.card_ink).cursor_pointer().shadow(vec![BoxShadow { color: black().opacity(0.45), offset: point(px(0.), px(-8.)), blur_radius: px(22.), spread_radius: px(0.), inset: false }]).child(paper).child(top).child(subs)
+            .on_mouse_down(MouseButton::Right, cx.listener(move |s, e: &MouseDownEvent, _, cx| s.agent_menu(menu_b.clone(), e.position, cx))).on_click(cx.listener(move |s, _, w, cx| s.select(name.clone(), w, cx)));
+        motion::rise(div().w_full().when(i > 0, |d| d.mt(px(-10.))).child(motion::lift(card, ("agent-lift", i), div().w_full(), (0., -3.))), ("card", i), 22., 60 * i as u64, cx)
     }).collect::<Vec<_>>();
     let team = div().child(head("Team", Some(s.agents.len()), fold("Team"), cx).child(row().id("enlist").control("Add an agent").size(px(24.)).justify_center().rounded(px(8.)).cursor_pointer().soft(hover).child(icon("plus", 14., th.text_2)).on_click(cx.listener(|s, _, w, cx| s.open_enlist(w, cx)))));
     let keep = s.agents.len() > 1 && s.agents.iter().any(|a| a.name == "boss"); let more = if keep { 40. } else { 0. };
     let save = keep.then(|| row().id("save-team").control("Save as team template").mt(px(10.)).h(px(30.)).px(px(8.)).gap(px(8.)).rounded(px(th.shape.sm)).cursor_pointer().soft(hover).text_size(px(13.)).text_color(th.text_2).child(icon("bookmark", 15., th.text_3)).child("Save as team template").on_click(cx.listener(|s, _, w, cx| s.open_sheet(super::windows::Kind::Team, String::new(), w, cx))));
-    let subs: usize = s.agents.iter().map(|a| { let n = s.helpers(&a.name).len(); if n > 0 { n * 24 + 18 } else { 0 } }).sum(); let tall = (4. + s.agents.len() as f32 * 56. + subs as f32 + if s.agents.is_empty() { 0. } else { 10. }).min(330.).min((f32::from(window.viewport_size().height) - 420.).max(120.)); let team = panel(cx).flex_none().p(px(16.)).child(team).child(motion::fold(div().overflow_hidden().child(div().id("team").pt(px(6.)).h(px(tall + 6.)).overflow_y_scroll().child(col().pt(px(4.)).children(cards))).children(save), "team-fold", !fold("Team"), move |e, v| e.h(px((tall + 6. + more) * v)).opacity(v)));
+    let subs: f32 = s.agents.iter().map(|a| helpers_height(s.helpers(&a.name).len())).sum(); let tall = (4. + s.agents.len() as f32 * 56. + subs + if s.agents.is_empty() { 0. } else { 10. }).min(330.).min((f32::from(window.viewport_size().height) - 420.).max(120.)); let team = panel(cx).flex_none().p(px(16.)).child(team).child(motion::fold(div().overflow_hidden().child(div().id("team").pt(px(6.)).h(px(tall + 6.)).overflow_y_scroll().child(col().pt(px(4.)).children(cards))).children(save), "team-fold", !fold("Team"), move |e, v| e.h(px((tall + 6. + more) * v)).opacity(v)));
 
     let feed: Vec<_> = s.messages.iter().filter(|m| m.from != "you" && m.to != "you").rev().take(30).collect();
     let talk = if feed.is_empty() { div().text_size(px(12.5)).text_color(th.text_3).child("Messages between agents show up here.").into_any_element() } else {

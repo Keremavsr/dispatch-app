@@ -146,10 +146,10 @@ impl Store {
     fn end_turn(&mut self, name: &str) { if let Some(t) = self.trails.get_mut(name) && t.live { t.live = false; t.took = Some(t.since.elapsed()); } }
 
     /// The helpers an agent's own CLI started (Claude Code's sub-agents, Codex's spawned agents): kind, what it does, how it ended
-    /// (None while it runs), newest last.
+    /// (None while it runs), newest last. They belong to the turn: when it is over they are gone, they do not stay until the next one.
     pub fn helpers(&self, name: &str) -> Vec<(String, String, Option<bool>)> {
-        let Some(t) = self.trails.get(name) else { return vec![] };
-        let l: Vec<_> = t.steps.iter().filter(|s| s.act == "agent").map(|s| { let kind = s.detail["agent"].as_str().filter(|k| !k.is_empty()).unwrap_or("sub-agent").to_string(); (kind, s.target.clone(), if t.live { s.ok } else { s.ok.or(Some(true)) }) }).collect();
+        let Some(t) = self.trails.get(name).filter(|t| t.live) else { return vec![] };
+        let l: Vec<_> = t.steps.iter().filter(|s| s.act == "agent").map(|s| { let kind = s.detail["agent"].as_str().filter(|k| !k.is_empty()).unwrap_or("sub-agent").to_string(); (kind, s.target.clone(), s.ok) }).collect();
         let skip = l.len().saturating_sub(5); l.into_iter().skip(skip).collect()
     }
     /// Keeps each agent's provider after the agent is dismissed or the team changes: a message of an agent that has left must not
