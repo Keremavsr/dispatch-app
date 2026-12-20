@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type observedUsage struct {
@@ -411,18 +413,7 @@ func printResults(boardFile, logFile string, opt taskOptions, now time.Time, out
 		}
 		if opt.Brief {
 			r := list[len(list)-1]
-			preview := strings.TrimSpace(r.Text)
-			clipped := false
-			// Bound the preview in Unicode code points, without copying a large log.
-			count := 0
-			for i := range preview {
-				if count == 480 {
-					preview = preview[:i] + "?"
-					clipped = true
-					break
-				}
-				count++
-			}
+			preview, clipped := reportPreview(r.Text)
 			fmt.Fprintf(out, "--- latest %s (%d total), id %s\n%s\n", r.label(), len(list), r.ID, preview)
 			if clipped || len(list) > 1 {
 				fmt.Fprintf(out, "Full reports: dispatch tasks --results --id %s\n", c.ID)
@@ -449,4 +440,39 @@ func elapsed(d time.Duration) string {
 		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+var failureLine = regexp.MustCompile(`(?im)^[ \t]*(?:--- FAIL:|FAIL(?:ED)?\b|error(?:\[|:| )|fatal:|panic:|traceback \(|hata:|engel:)`)
+
+func previewPrefix(text string, limit int) string {
+	for i := range text {
+		if limit == 0 {
+			return text[:i]
+		}
+		limit--
+	}
+	return text
+}
+
+// Prefer an explicit diagnostic over a long run of successful steps.
+func reportPreview(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	head := previewPrefix(text, 480)
+	if len(head) == len(text) {
+		return text, false
+	}
+	if loc := failureLine.FindStringIndex(text); loc != nil && loc[0] >= len(previewPrefix(head, 160)) {
+		intro := previewPrefix(head, 140)
+		start := loc[0]
+		for n := 0; n < 80 && start > len(intro); n++ {
+			_, size := utf8.DecodeLastRuneInString(text[:start])
+			start -= size
+		}
+		context := previewPrefix(text[start:], 334)
+		if start+len(context) < len(text) {
+			context += "\u2026"
+		}
+		return intro + "\n\u2026\n" + context, true
+	}
+	return previewPrefix(head, 479) + "\u2026", true
 }
