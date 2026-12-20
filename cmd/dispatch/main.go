@@ -625,16 +625,17 @@ func main() {
 		f := flag.NewFlagSet("tasks", flag.ExitOnError)
 		var opt taskOptions
 		f.BoolVar(&opt.All, "all", false, "also list the last 10 done or stopped tasks")
+		f.BoolVar(&opt.Brief, "brief", false, "show a short preview of the latest report per task (implies --results)")
 		f.BoolVar(&opt.Results, "results", false, "show the reports the workers sent back to you on the tasks you handed out")
 		f.StringVar(&opt.ID, "id", "", "only this task (its id, or a unique prefix of at least 4 characters)")
 		f.StringVar(&opt.Agent, "agent", "", "only the tasks of this agent")
 		_ = f.Parse(args[1:])
 		if f.NArg() > 0 {
-			fatal(fmt.Errorf("unexpected argument %q. Usage: dispatch tasks [--all] [--results] [--id ID] [--agent NAME]", f.Arg(0)))
+			fatal(fmt.Errorf("unexpected argument %q. Usage: dispatch tasks [--all] [--results] [--brief] [--id ID] [--agent NAME]", f.Arg(0)))
 		}
 		opt.Caller = envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		board := filepath.Join(b.Root, "tasks.json")
-		if opt.Results {
+		if opt.Results || opt.Brief {
 			fatal(printResults(board, filepath.Join(b.Root, "log.jsonl"), opt, time.Now(), os.Stdout))
 		} else {
 			fatal(printTasks(board, opt, time.Now(), os.Stdout))

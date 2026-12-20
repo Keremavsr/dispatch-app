@@ -18,7 +18,6 @@ fn first(i: &Value, keys: &[&str]) -> Value { keys.iter().map(|k| &i[*k]).find(|
 fn some(i: &Value, keys: &[&str]) -> Value { keys.iter().map(|k| &i[*k]).find(|v| !v.is_null()).cloned().unwrap_or_else(|| "".into()) }
 /// A JavaScript number as JSON: whole numbers without a fraction.
 pub fn num(x: f64) -> Value { if x.fract() == 0. && x.abs() < 9e15 { (x as i64).into() } else { json!(x) } }
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(0.) }
 /// `x || 0` for a number field.
 fn n0(v: &Value) -> f64 { if js::truthy(v) { v.as_f64().unwrap_or(0.) } else { 0. } }
 /// Array join: null and undefined give ''.
@@ -250,6 +249,16 @@ pub fn last_live(file: &Path) -> Option<Value> {
 }
 
 /// One Claude transcript line → { steps, usage?, ask?, turn?, final?, answered?, results? }
+// Claude excludes both cache buckets from input_tokens. Keep fresh inclusive
+// of writes for existing consumers, but expose the two parts separately.
+pub(super) fn claude_usage(u: &Value) -> Value {
+    let input = n0(&u["input_tokens"]);
+    let read = n0(&u["cache_read_input_tokens"]);
+    let write = n0(&u["cache_creation_input_tokens"]);
+    json!({"used":num(input + read + write), "cached":num(read), "fresh":num(input + write),
+           "uncachedInput":num(input), "cacheWrite":num(write), "output":num(n0(&u["output_tokens"]))})
+}
+
 pub fn parse_claude(o: &Value) -> Value {
     let mut out = Map::new(); out.insert("steps".into(), json!([]));
     let c = &o["message"]["content"];
@@ -275,8 +284,11 @@ pub fn parse_claude(o: &Value) -> Value {
     let Some(blocks) = c.as_array().filter(|_| o["type"] == "assistant") else { return out.into() };
     let msg = &o["message"]; let u = &msg["usage"];
     if js::truthy(u) && msg["model"] != "<synthetic>" && u["input_tokens"].as_f64().is_some_and(f64::is_finite) {
-        let cached = n0(&u["cache_read_input_tokens"]); let fresh = f(&u["input_tokens"]) + n0(&u["cache_creation_input_tokens"]);
-        if cached + fresh != 0. { out.insert("usage".into(), json!({ "used": num(cached + fresh), "cached": num(cached), "fresh": num(fresh), "output": num(n0(&u["output_tokens"])), "model": js::text(&msg["model"]) })); }
+        let mut usage = claude_usage(u);
+        if n0(&usage["used"]) > 0. {
+            usage["model"] = js::text(&msg["model"]).into();
+            out.insert("usage".into(), usage);
+        }
     }
     let done = msg["stop_reason"] == "end_turn" || msg["stop_reason"] == "stop_sequence";
     let mut steps = vec![]; let mut ask = None;
@@ -741,6 +753,18 @@ pub fn read_steps(provider: &str, cwd: &str, session: &str, account_dir: Option<
     let keep = limit.max(1); if out.len() > keep { out.drain(..out.len() - keep); }
     out
 }
+#[test]
+fn provider_usage_keeps_cache_writes_separate() {
+    let event = parse_claude(&json!({"type":"assistant","message":{"model":"test","content":[],
+        "usage":{"input_tokens":11,"cache_creation_input_tokens":5,"cache_read_input_tokens":24,"output_tokens":7,"private":"ignored"}}}));
+    let u = &event["usage"];
+    assert_eq!(u, &json!({"model":"test","used":40,"fresh":16,"uncachedInput":11,"cacheWrite":5,"cached":24,"output":7}));
+    let event = parse_codex(&json!({"type":"event_msg","payload":{"type":"token_count",
+        "info":{"last_token_usage":{"input_tokens":40,"cached_input_tokens":24,"output_tokens":7}}}}));
+    assert_eq!(event["usage"]["fresh"], 16);
+    assert!(event["usage"]["cacheWrite"].is_null());
+}
+
 #[cfg(test)] mod turns {
     #[test] fn a_summary_claude_makes_by_itself_does_not_end_the_turn() {
         let l = |by: &str| super::parse_claude(&serde_json::json!({ "type": "system", "subtype": "compact_boundary", "compactMetadata": { "trigger": by } }));

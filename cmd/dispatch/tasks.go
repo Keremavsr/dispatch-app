@@ -27,6 +27,7 @@ type taskCard struct {
 type taskOptions struct {
 	All     bool
 	Results bool
+	Brief   bool
 	ID      string
 	Agent   string
 	Caller  string
@@ -303,6 +304,26 @@ func printResults(boardFile, logFile string, opt taskOptions, now time.Time, out
 		list := reports[c.ID]
 		if len(list) == 0 {
 			fmt.Fprintln(out, "(no report yet)")
+			continue
+		}
+		if opt.Brief {
+			r := list[len(list)-1]
+			preview := strings.TrimSpace(r.Text)
+			clipped := false
+			// Bound the preview in Unicode code points, without copying a large log.
+			count := 0
+			for i := range preview {
+				if count == 480 {
+					preview = preview[:i] + "?"
+					clipped = true
+					break
+				}
+				count++
+			}
+			fmt.Fprintf(out, "--- latest report (%d total), id %s\n%s\n", len(list), r.ID, preview)
+			if clipped || len(list) > 1 {
+				fmt.Fprintf(out, "Full reports: dispatch tasks --results --id %s\n", c.ID)
+			}
 			continue
 		}
 		for j, r := range list {

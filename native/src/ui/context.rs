@@ -46,15 +46,22 @@ impl Shell {
         let (green, pale) = (th.working, Hsla::from(motion::mix(surface, th.working, 0.55)));
         d = d.child(row().items_baseline().gap(px(5.)).text_color(th.text_2).child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(th.text).child(exact(used))).child(size.map_or("tokens".into(), |w| format!("of {} tokens", exact(w)))).child(div().flex_1()).when_some(p, |d, p| d.child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(if p < 10. { format!("{p:.1}%") } else { format!("{p:.0}%") }))))
             .child(bar(10., vec![(part(cached), dim), (part((used - cached).max(0.)), color)], "ctx-bar"));
-        let mut l = vec![line(Some(pale), "From cache", exact(cached)), line(Some(green), "New input", exact(used - cached))]; if let Some(w) = size { l.push(line(Some(th.line_strong), "Free", exact(w - used))); } l.push(line(None, "Last reply", format!("{} out", exact(n(&c, "output")))));
+        let mut l = vec![line(Some(pale), "Cache read", exact(cached))];
+        if let (Some(input), Some(write)) = (c["uncachedInput"].as_f64(), c["cacheWrite"].as_f64()) {
+            l.push(line(Some(green), "Input", exact(input)));
+            l.push(line(None, "Cache write", exact(write)));
+        } else {
+            l.push(line(Some(green), "New input", exact(used - cached)));
+        }
+        if let Some(w) = size { l.push(line(Some(th.line_strong), "Free", exact((w - used).max(0.)))); } l.push(line(None, "Last reply", format!("{} out", exact(n(&c, "output")))));
         if let Some(h) = c["cacheHit"].as_f64() { let warm = c["cacheUntil"].as_str().filter(|x| when(x).is_some_and(|x| x > now)).map(|x| format!(", warm for {}", reset_in(x, now))).unwrap_or_default(); l.push(line(None, "Cache hits", format!("{h:.0}%{warm}"))); }
-        let s = &c["session"]; if n(s, "input") > 0. || n(s, "output") > 0. { l.push(line(None, "Session", format!("{} in, {} out", tokens(n(s, "input")), tokens(n(s, "output"))))); } if n(&c, "cost") > 0. { l.push(line(None, "Session cost (API price)", format!("${:.2}", n(&c, "cost")))); }
+        let s = &c["session"]; if n(s, "input") > 0. || n(s, "output") > 0. { l.push(line(None, "Session", format!("{} in, {} out", tokens(n(s, "input")), tokens(n(s, "output"))))); } if n(&c, "cost") > 0. { l.push(line(None, "API equivalent", format!("${:.2}", n(&c, "cost")))); }
         if n(&c, "durationMs") > 0. { let api = n(&c, "apiMs"); l.push(line(None, "Session time", format!("{}{}", span(n(&c, "durationMs")), if api > 0. { format!(", model {}", span(api)) } else { String::new() }))); }
         if n(&c, "linesAdded") + n(&c, "linesRemoved") > 0. { l.push(line(None, "Lines changed", format!("+{} −{}", exact(n(&c, "linesAdded")), exact(n(&c, "linesRemoved"))))); }
         d = d.child(col().gap(px(5.)).children(l)); let limits = c["limits"].as_array().cloned().unwrap_or_default();
         if !limits.is_empty() {
             d = d.child(col().gap(px(8.)).pt(px(10.)).border_t_1().border_color(th.line).children(limits.iter().zip(["ctx-l0", "ctx-l1", "ctx-l2", "ctx-l3"]).map(|(x, id)| { let p = n(x, "usedPercent"); let r = x["resetsAt"].as_str().unwrap_or("").to_string();
-                col().gap(px(4.)).child(row().justify_between().text_color(th.text_2).child(x["label"].as_str().unwrap_or("").to_string()).child(div().text_color(th.text).font_weight(FontWeight::MEDIUM).child(format!("{p:.0}%")))).child(bar(5., vec![(p, tone(Some(p), cx))], id)).when(!r.is_empty(), |d| d.child(small(format!("resets in {}", reset_in(&r, now))))) }).collect::<Vec<_>>()));
+                col().gap(px(4.)).child(row().justify_between().text_color(th.text_2).child(x["label"].as_str().unwrap_or("").to_string()).child(div().text_color(th.text).font_weight(FontWeight::MEDIUM).child(format!("{p:.0}% used")))).child(bar(5., vec![(p, tone(Some(p), cx))], id)).when(!r.is_empty(), |d| d.child(small(format!("resets in {}", reset_in(&r, now))))) }).collect::<Vec<_>>()));
         }
         if c["guessed"] == json!(true) { d = d.child(small("The size of the window is assumed; this CLI did not report it.".into())); }
         if matches!(a.provider.as_str(), "claude" | "codex") { d = d.child(row().justify_end().child(button("ctx-compact", "Compact conversation", false, busy, cx).when(!busy, |b| b.on_click(cx.listener(move |s, _, _, cx| { s.ctx = false; let n = name.clone(); s.store.update(cx, |s, cx| s.act("context:compact", json!([n]), cx)); cx.notify(); }))))); }
