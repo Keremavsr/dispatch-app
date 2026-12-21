@@ -22,7 +22,7 @@
 "Model selection": "Model seçimi",
 "Priority": "Öncelik",
 "Track my live usage": "Canlı kullanımımı izle",
-"Only new workers in this project are eligible. The boss keeps its model and chat.": "Yalnızca bu projede yeni başlatılan ajanları kapsar. Yöneticinin modeli ve sohbeti değişmez.",
+"Only new workers in this project are eligible. The boss keeps its model and chat. A model or provider you name, and custom providers, are never changed.": "Yalnızca bu projede yeni başlatılan ajanları kapsar. Boss'un modeli ve sohbeti değişmez. Senin söylediğin model ya da sağlayıcı ve custom provider'lar hiç değiştirilmez.",
 "Suggestions and automatic selection pause when live usage is off.": "Canlı kullanım takibi kapalıyken öneriler ve otomatik seçim duraklar.",
 "Balanced meets the task level. Save quota allows one tier lower. Prioritize quality uses the top tier.": "Dengeli seçim görev düzeyini karşılar. Kota tasarrufu bir alt kademeye izin verir. Kalite önceliği en üst kademeyi kullanır.",
 "Include in model selection": "Model seçimine dahil et",

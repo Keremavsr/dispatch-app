@@ -1049,7 +1049,7 @@ impl Engine {
                 if self.routing_config["coordination"]!=true {bail!("{}",crate::lang::literal("Task coordination is off"))}
                 if task.trim().is_empty() || self.saved(&name).is_some() || name=="boss" { bail!("{}",crate::lang::literal("A routine needs a fresh name and a task")) }
             }
-            let route = name != "boss" && self.routing_enabled() && self.usage_tracking();
+            let route = name != "boss" && self.routing_enabled() && self.usage_tracking() && routable(&tname, &template);
             let template = if route { self.route_worker(template) } else { template };
             let first_member = !["boss", "you", "user"].contains(&from.as_str()) && !self.roster().iter().any(|a| a["enlistedBy"] == from.as_str());
             self.start_agent(&name, &template, Some(&from), false, true)?;
@@ -1242,4 +1242,26 @@ fn all_off_prompts_match_285fee5_bytes() {
         );
         assert!(agent_prompt(parts(), true, false).contains("--claim"));
     }
+}
+
+/// Model selection only picks for a worker nobody chose a model for: a spawn that names its provider or model
+/// (the user asked for it) and any provider outside the three it ranks (Evren, OpenCode, Gemini and the rest) stay as asked.
+fn routable(reference: &str, template: &Value) -> bool {
+    let named = if reference.starts_with('{') {
+        serde_json::from_str::<Value>(reference).is_ok_and(|i| js::truthy(&i["provider"]) || js::truthy(&i["model"]))
+    } else { reference.split('+').skip(1).any(|p| p.starts_with("provider=") || p.starts_with("model=")) };
+    !named && matches!(template["provider"].as_str(), Some("claude" | "codex" | "antigravity"))
+}
+
+#[test]
+fn routing_leaves_chosen_and_custom_providers_alone() {
+    let t = |p: &str| json!({ "provider": p });
+    assert!(routable("project:coder", &t("codex")));
+    assert!(routable(r#"{"name":"x","prompt":"role"}"#, &t("claude")));
+    assert!(!routable("project:coder+provider=codex", &t("codex")));
+    assert!(!routable("project:coder+model=gpt-5.6-terra", &t("codex")));
+    assert!(!routable(r#"{"provider":"local","model":"deepseek-v4.1-flash"}"#, &t("local")));
+    assert!(!routable(r#"{"model":"claude-opus-5-5"}"#, &t("claude")));
+    assert!(!routable("project:helper", &t("local")));
+    assert!(!routable("project:helper", &t("opencode")));
 }
