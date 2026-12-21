@@ -191,8 +191,9 @@ impl Engine {
         else if local { args.extend(["--model".into(), format!("dispatch-local/{}", s(&local_config.as_ref().unwrap()["model"]))]); }
         else if js::truthy(&template["model"]) && template["model"] != "default" { args.extend([if provider == "codex" { "-m" } else { "--model" }.into(), s(&template["model"])]); }
         let effort = s(&template["effort"]);
-        if !local && !effort.is_empty() && listed(&providers::efforts(), &provider, &effort) {
-            match provider.as_str() { "codex" => args.extend(["-c".into(), format!("model_reasoning_effort={effort}")]), "qoder" | "copilot" => args.extend(["--reasoning-effort".into(), effort.clone()]), _ => args.extend(["--effort".into(), effort.clone()]) }
+        if !local && !effort.is_empty() {
+            let table = super::effort::catalog(&provider, account_dir.as_deref());
+            if super::effort::levels(&table, &provider, &s(&template["model"])).contains(&effort) { args.extend(super::effort::args(&provider, &effort)); }
         }
         if provider == "codex" && template["extra"]["codex_fast"] == "on" { args.extend(["-c".into(), "service_tier=\"fast\"".into()]); } else if provider == "codex" && template["extra"]["codex_fast"] == "ultra" { args.extend(["-c".into(), "service_tier=\"ultrafast\"".into()]); }
         let permission = s(&template["permission"]);

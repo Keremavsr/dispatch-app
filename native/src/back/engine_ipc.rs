@@ -286,12 +286,15 @@ impl Engine {
         let name = s(&arg(&a, 0));
         let Some(sv) = self.saved(&name).cloned() else { return reply(Err(anyhow!("Agent not found"))) };
         let p = s(&sv["template"]["provider"]);
+        let account_dir = self.agent(&name).and_then(|a| a.account_dir.clone()).or_else(|| self.account_for(&p, sv["accountId"].as_str()).map(|a| s(&a["dir"])));
+        let allowed = |model: &str, level: &str| level.is_empty() || super::effort::levels(&super::effort::catalog(&p, account_dir.as_deref()), &p, model).iter().any(|v| v == level);
         let (field, value) = match channel {
             "agent:set-model" => { let m = js::trim(&s(&arg(&a, 1))).to_string(); if m.is_empty() || m.contains(['\r', '\n']) { return reply(Err(anyhow!("Invalid model"))) } ("model", m) }
-            "agent:set-effort" => { let e = s(&arg(&a, 1)); if !e.is_empty() && !listed(&providers::efforts(), &p, &e) { return reply(Err(anyhow!("This provider does not take that effort level"))) } ("effort", e) }
+            "agent:set-effort" => { let e = s(&arg(&a, 1)); if !allowed(&s(&sv["template"]["model"]), &e) { return reply(Err(anyhow!("This model does not take that effort level"))) } ("effort", e) }
             _ => { let e = s(&arg(&a, 1)); if !e.is_empty() && !listed(&providers::permissions(), &p, &e) { return reply(Err(anyhow!("This provider does not take that permission mode"))) } ("permission", e) }
         };
-        if let Some(sv) = self.saved_mut(&name) { sv["template"][field] = value.clone().into(); if field == "model" { sv["model"] = value.clone().into(); } } self.save_operation();
+        let reset = field == "model" && !allowed(&value, &s(&sv["template"]["effort"]));
+        if let Some(sv) = self.saved_mut(&name) { if reset { sv["template"]["effort"] = "".into(); } sv["template"][field] = value.clone().into(); if field == "model" { sv["model"] = value.clone().into(); } } self.save_operation();
         self.agent_switch(&name, field, &value, reply);
     }
     fn agent_switch(&mut self, name: &str, field: &str, value: &str, reply: Reply) {

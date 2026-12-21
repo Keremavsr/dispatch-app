@@ -18,7 +18,7 @@ pub const ALL: [Provider; 7] = [
     Provider { id: "copilot", name: "GitHub Copilot", bin: "copilot", pkg: Some("@github/copilot"), update: Some("npm install -g @github/copilot@latest"), status: None, login: &["login"], logout: None, models: None, install: "npm install -g @github/copilot", uninstall: "npm uninstall -g @github/copilot", known: &["default"] },
 ];
 /// Reasoning effort levels each CLI accepts at launch.
-pub fn efforts() -> Value { json!({ "claude": ["low", "medium", "high", "xhigh", "max"], "codex": ["minimal", "low", "medium", "high", "xhigh"], "qoder": ["low", "medium", "high"], "copilot": ["minimal", "low", "medium", "high", "xhigh", "max"] }) }
+pub fn efforts() -> Value { json!({ "claude": ["low", "medium", "high", "xhigh", "max"], "codex": ["minimal", "low", "medium", "high", "xhigh", "max"], "qoder": ["low", "medium", "high"], "copilot": ["minimal", "low", "medium", "high", "xhigh", "max"] }) }
 /// Permission / approval modes each CLI accepts at launch ('' leaves the CLI's own setting).
 pub fn permissions() -> Value { json!({ "claude": ["acceptEdits", "auto", "plan", "bypassPermissions"], "codex": ["read-only", "workspace-write", "danger-full-access", "never", "bypass"], "antigravity": ["accept-edits", "auto", "plan", "bypass"], "copilot": ["plan", "autopilot", "bypass"] }) }
 pub fn find(id: &str) -> Result<&'static Provider> { ALL.iter().find(|p| p.id == id).ok_or_else(|| anyhow::anyhow!("Cannot read properties of undefined (reading 'bin')")) }
