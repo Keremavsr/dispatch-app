@@ -1,3 +1,4 @@
-0.2.21
-- **Choose Codex's context window.** Click the context ring on a Codex agent and pick 272k (default), 400k, 600k or 872k, up to what the model supports. The choice is kept, so the boss starts with the same size next time; changing it restarts the agent in the same chat.
-- **Track my live usage moved to General.** It drives the limits in the top bar, not only model selection; its note now says so.
+0.2.22
+- **New chat gives a fresh boss.** The boss starts from its template as it is now, not from the last chat's copy. Other agents keep what their chats built up.
+- **Codex agents start working again.** Codex 0.179 opens a "2026 Codex Recap" choice at start, which held agents in their terminal; Dispatch now starts them past it.
+- **Dispatch's notices show its logo** instead of a terminal icon.
