@@ -35,6 +35,26 @@ func browserProbe(endpoint string, relay bool) string {
 	}
 	return "unrecognized endpoint"
 }
+
+// This is a recommendation only. A listening port does not establish access
+// to a signed-in profile and an unavailable host does not disable other clients.
+func browserRoute(host, direct, relay, chrome string) string {
+	switch {
+	case host == "available":
+		return "Computer Use (confirm the requested browser is listed)"
+	case direct == "available":
+		return "Direct Chrome connector (same client session)"
+	case strings.HasPrefix(relay, "extension attached,"):
+		return "Dispatch extension (check pause state first)"
+	case direct == "unknown":
+		return "Check the direct Chrome connector before switching profiles"
+	case chrome == "Chrome endpoint responding":
+		return "Dispatch Chrome (separate profile, verify sign-in before use)"
+	default:
+		return "No confirmed route. Check the selected client's browser connection"
+	}
+}
+
 func browserStatus(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("browser status", flag.ContinueOnError)
 	f.SetOutput(out)
@@ -53,8 +73,11 @@ func browserStatus(args []string, out io.Writer) error {
 		return fmt.Errorf("invalid client observation")
 	}
 
-	fmt.Fprintln(out, "Dispatch extension:", browserProbe("http://127.0.0.1:9556/json/version", true))
-	fmt.Fprintln(out, "Dispatch Chrome:", browserProbe("http://127.0.0.1:9555/json/version", false))
+	relay := browserProbe("http://127.0.0.1:9556/json/version", true)
+	chrome := browserProbe("http://127.0.0.1:9555/json/version", false)
+	fmt.Fprintln(out, "Dispatch extension:", relay)
+	fmt.Fprintln(out, "Dispatch Chrome:", chrome)
+	fmt.Fprintln(out, "Suggested route:", browserRoute(*host, *direct, relay, chrome))
 	fmt.Fprintln(out, "Computer Use browser host (client report):", *host)
 	fmt.Fprintln(out, "Direct Chrome connector (client report):", *direct)
 	if *host == "unavailable" {
