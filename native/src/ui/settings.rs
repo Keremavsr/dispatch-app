@@ -225,22 +225,24 @@ impl Render for Settings {
             let track = switch("set-tracking","Track my live usage",tracking,cx)
                 .on_click(cx.listener(move |s,_,_,cx| s.set(json!({"usageTracking":!tracking}),cx))).into_any_element();
             let mut rows = vec![
-                self.line("Model selection","Only new workers in this project are eligible. The boss keeps its model and chat. A model or provider you name, and custom providers, are never changed.",choice,cx),
-                self.line("Track my live usage","Suggestions and automatic selection pause when live usage is off.",track,cx),
-                self.line("Priority","Balanced meets the task level. Save quota allows one tier lower. Prioritize quality uses the top tier.",policy,cx),
+                self.line("Model selection","Manual by default, and then nothing changes. Suggest only shows which model fits a new agent's task; Automatic picks it from how hard the task is and what is left of your Claude, Codex and Antigravity limits. The boss keeps its model. A model or provider you name, and custom providers, are never changed.",choice,cx),
+                self.line("Track my live usage","Reads how much of each plan is left. Model selection needs it and pauses without it.",track,cx),
+                self.line("Priority","Balanced: the cheapest model that fits the task. Save quota: one step cheaper. Prioritize quality: the strongest model.",policy,cx),
             ];
+            let mut coord = vec![];
             for (key,title,note) in [
-                ("coordination","Task coordination","Enable file claims, isolated workspaces, reviews, retries, routines, summaries, calculations and four-line reports."),
-                ("claude","Claude","Include in model selection"),
-                ("codex","Codex","Include in model selection"),
-                ("antigravity","Antigravity","Refresh manually. Each reading lasts until the quota resets."),
+                ("coordination","Task coordination","Off by default. For several agents coding at once: each claims the files it changes, can work in its own copy of the project, and the lead accepts or sends back the work. While it is off, agents get no extra instructions and none of it runs."),
+                ("claude","Claude","Model selection may pick it."),
+                ("codex","Codex","Model selection may pick it."),
+                ("antigravity","Antigravity","Model selection may pick it. Its limits are read only when you refresh them, and stay valid until they reset."),
             ] {
                 let on = if key == "coordination" { cfg[key] == true } else { cfg[key] != false };
                 let control = switch(format!("set-route-{key}"),title,on,cx)
                     .on_click(cx.listener(move |s,_,_,cx| s.route(json!({(key):!on}),cx))).into_any_element();
-                rows.push(self.line(title,note,control,cx));
+                if key == "coordination" { coord.push(self.line(title,note,control,cx)); } else { rows.push(self.line(title,note,control,cx)); }
             }
             groups.push(("Model routing",rows));
+            groups.push(("Task coordination",coord));
         }
 
         let d = if g(&ui, "bossDelegation").is_empty() { "balanced".into() } else { g(&ui, "bossDelegation") };

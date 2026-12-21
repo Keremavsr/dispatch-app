@@ -49,9 +49,9 @@ mod tests {
     fn newer_builds_replace_older_ones_only() {
         assert!(older("0.1.65", "1.0.0")); assert!(older("1.0.9", "1.0.10")); assert!(!older("1.0.1", "1.0.1")); assert!(!older("1.1.0", "1.0.9"));
         assert_eq!(build_in("export const BUILD = '1.0.1';").as_deref(), Some("1.0.1"));
-        let d = std::env::temp_dir().join(js::uuid());
+        let root = std::env::temp_dir().join(js::uuid()); let d = root.join("extension");
         write_all(&d, &[("build.js".into(), b"export const BUILD = '1.0.5';".to_vec()), ("icons/a.png".into(), vec![1]), ("../x".into(), vec![1])]).unwrap();
-        assert_eq!(build_of(&d).as_deref(), Some("1.0.5")); assert!(d.join("icons/a.png").exists()); assert!(!d.parent().unwrap().join("x").exists());
-        fs::remove_dir_all(d).unwrap();
+        assert_eq!(build_of(&d).as_deref(), Some("1.0.5")); assert!(d.join("icons/a.png").exists()); assert!(!root.join("x").exists(), "a name that climbs out of the folder is never written");
+        fs::remove_dir_all(root).unwrap();
     }
 }
