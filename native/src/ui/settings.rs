@@ -220,7 +220,7 @@ impl Render for Settings {
             let track = switch("set-tracking","Track my live usage",tracking,cx)
                 .on_click(cx.listener(move |s,_,_,cx| s.set(json!({"usageTracking":!tracking}),cx))).into_any_element();
             let mut rows = vec![
-                self.line("Model selection","Only new workers in this project are eligible. The boss keeps its model and chat.",choice,cx),
+                self.line("Model selection","Only new workers in this project are eligible. The boss keeps its model and chat. A model or provider you name, and custom providers, are never changed.",choice,cx),
                 self.line("Track my live usage","Suggestions and automatic selection pause when live usage is off.",track,cx),
                 self.line("Priority","Balanced meets the task level. Save quota allows one tier lower. Prioritize quality uses the top tier.",policy,cx),
             ];
