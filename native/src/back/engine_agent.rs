@@ -202,8 +202,7 @@ impl Engine {
             if !mcp["copilotConfig"].is_null() { let _ = fs::create_dir_all(&dot); if fs::write(&file, mcp["copilotConfig"].to_string()).is_ok() { args.extend(["--additional-mcp-config".into(), format!("@{}", file.display())]); } } else { let _ = fs::remove_file(&file); }
             if let Some(sid) = &session { args.extend(["--session-id".into(), sid.clone()]); }
         }
-        // Codex 0.179 opens a "2026 Codex Recap" choice at start; an agent left on it takes no task, so it is marked as seen.
-        if cli == "codex" { args.extend(["--no-daemon".into(), "-c".into(), "tui.recap_2026_seen=true".into()]); }
+        if cli == "codex" { args.push("--no-daemon".into()); }
         if provider == "antigravity" && resume && !self.demo && let Some(sid) = &session { args.extend(["--conversation".into(), sid.clone()]); } else if provider == "antigravity" { resume = false; }
         if open_code && direct && resume && let Some(sid) = &session { args.extend(["--session".into(), sid.clone()]); } else if open_code { resume = false; }
         if cli == "codex" && resume && let Some(sid) = &session { args.extend(["resume".into(), sid.clone()]); }
