@@ -30,6 +30,8 @@ function connect() {
   ws = sock;
   sock.onopen = () => {
     retry = 0;
+    // a fresh Dispatch decides again whether this build is outdated; an old notice must not outlive the Dispatch that sent it
+    outdated = null; broadcast();
     send({ type: 'hello', browser: browserName(), extVersion: VERSION, build: BUILD, paused });
     setState('online');
   };
