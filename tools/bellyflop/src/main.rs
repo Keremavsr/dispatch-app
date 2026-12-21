@@ -26,18 +26,16 @@ use uia::{Res, Snapshot, Uia};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const INSTRUCTIONS: &str = "Bellyflop controls this Windows computer for the user. It shows the screen as a numbered list of elements (buttons, fields, menu items, list items) read from Windows itself, not as pictures, so it is exact and cheap.\n\
-How to work:\n\
-1. Call look first. Act on elements by their [number] with click, type, scroll. Numbers stay the same for the same element between calls.\n\
-2. Every action answers with only what changed: '+' new, '-' gone, '~' changed, or '(no visible change)'. Read it to confirm the action worked before the next step. If a new window came to the front you get its full list.\n\
-3. Prefer the fastest sure path: open apps with open, use keyboard shortcuts with key (ctrl+s, ctrl+l, alt+f4, win+r), type into fields with type. The keyboard is often one step where clicking is many: type '37*23=' into Calculator instead of clicking each key.\n\
-4. When you already know the next few steps, send them in one do call (click 5, type into 9, press enter): one answer for all of them, much faster. Look again only when you need to see the result.\n\
-5. To reach something that is not on screen (further down a page, deep in a long list), call look with find: 'its words', then click its number: Bellyflop scrolls to it. No need to scroll and look again and again.\n\
-6. Use see only when the list lacks what you need (a canvas, a game, an image, unlabeled icons), with a precise question. Crop it to an element with id when you can.\n\
-7. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.\n\
-8. If a call answers PAUSED, the user used the mouse or keyboard and has let go: call look, check, and carry on. If it answers STOPPED, the user pressed Esc: stop and wait for the user. Do not repeat the action.\n\
-Elements shown as '(no label)' have no name; call see with their id if you need to know what they are.\n\
-When the user set Bellyflop to use a helper agent, call task with the whole job in one message instead (what to do and what to report back); a cheaper model does the steps and answers with the result.";
+// Kept short: the server instructions reach every session in full, tool descriptions load only when an agent uses the tools.
+const INSTRUCTIONS: &str = "Bellyflop controls this Windows computer for the user. Call look first: its description says how to work. Before anything that cannot be undone or that reaches other people (deleting files, sending messages or email, buying, submitting forms, changing account or security settings), ask the user first.";
+
+const LOOK: &str = "Read the window in front as a numbered list of elements (buttons, fields, menu items, list items) read from Windows itself, not a picture: exact and cheap. Call this first, and whenever you are unsure what is on screen. \
+How to work: act on elements by their [number] with click, type, scroll; numbers stay the same for the same element. Every action answers with only what changed ('+' new, '-' gone, '~' changed, or '(no visible change)'): read it before the next step. \
+Prefer the fastest sure path: open apps with open, shortcuts with key (ctrl+l, alt+f4, win+r), fields with type. When you know the next few steps, send them in one do call. \
+To reach something off screen (further down a page, deep in a long list), call look with find: 'its words', then click its number: Bellyflop scrolls to it. \
+In a browser only the page and the address bar are listed; all: true adds tabs, bookmarks and toolbar buttons. \
+Use see only when the list lacks what you need (a canvas, an image, icons marked '(no label)'), with a precise question. \
+PAUSED means the user used the mouse or keyboard and let go: look, check, carry on. STOPPED means stop and wait for the user; do not repeat the action.";
 
 struct Shot { area: RECT, w: u32, h: u32 }
 
@@ -663,7 +661,7 @@ fn text(s: String) -> Value { json!({ "content": [{ "type": "text", "text": s }]
 fn tools() -> Value {
     let id = json!({ "type": "integer", "description": "Element number from the list" });
     json!([
-        { "name": "look", "description": "Read the window in front as a numbered list of elements. Call this first, and whenever you are unsure what is on screen. In a browser only the page and the address bar are listed; all: true adds tabs, bookmarks and toolbar buttons. find: 'words' lists only what matches them anywhere in the window, also further down a page or a long list; click one and Bellyflop scrolls to it.",
+        { "name": "look", "description": LOOK,
           "inputSchema": { "type": "object", "properties": { "all": { "type": "boolean" }, "find": { "type": "string", "description": "Words of the element you are looking for, e.g. 'Pricing' or 'Save'" }, "window": { "type": "string", "description": "Optional: bring this window to the front first (w2, or part of its title)" } } } },
         { "name": "click", "description": "Click an element by its number. Answers with what changed. x and y are only for spots in the last screenshot.",
           "inputSchema": { "type": "object", "properties": { "id": id, "button": { "type": "string", "enum": ["left", "right", "middle"] }, "double": { "type": "boolean" }, "x": { "type": "number" }, "y": { "type": "number" } } } },
@@ -684,7 +682,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "id": id, "max_chars": { "type": "integer" } }, "required": ["id"] } },
         { "name": "see", "description": "Look at the screen when the list lacks what you need (a canvas, a video, an image, unlabeled icons). Ask a precise question. When the user chose an image model in Dispatch, that model looks and you get its text answer with x,y spots to click; otherwise you get the picture. With id, only that element (much cheaper). screen=true for all monitors.",
           "inputSchema": { "type": "object", "properties": { "question": { "type": "string", "description": "What you need to know, e.g. 'Where is the play button?'" }, "id": id, "screen": { "type": "boolean" } }, "required": ["question"] } },
-        { "name": "task", "description": "Hand a whole computer job to Bellyflop's helper agent (a cheaper model the user chose) and get its short report. Describe the goal and what to report back. Only works when the user set Bellyflop to use a helper; otherwise do the steps yourself.",
+        { "name": "task", "description": "Hand a whole computer job to Bellyflop's helper agent (a cheaper model the user chose) and get its short report. Describe the goal and what to report back. When the user set Bellyflop to use a helper, use this with the whole job in one message instead of doing the steps; otherwise do the steps yourself.",
           "inputSchema": { "type": "object", "properties": { "task": { "type": "string", "description": "The whole job, e.g. 'Open Notepad in a new tab, type the poem below, save it as poem.txt on the Desktop, report the path.'" } }, "required": ["task"] } },
         { "name": "do", "description": "Run several steps in one call when you already know them, e.g. click a field, type, press enter. Much faster than one call per step. Each step is {\"tool\": click|type|key|scroll|drag|focus|open|wait, ...that tool's own fields}. Ids come from the list you last read. Stops at the first step that fails; answers once with what changed.",
           "inputSchema": { "type": "object", "properties": { "steps": { "type": "array", "items": { "type": "object", "properties": { "tool": { "type": "string", "enum": ["click", "type", "key", "scroll", "drag", "focus", "open", "wait"] } }, "required": ["tool"] } } }, "required": ["steps"] } },
