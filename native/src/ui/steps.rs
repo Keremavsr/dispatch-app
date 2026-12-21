@@ -90,7 +90,7 @@ impl Chat {
         row().id(("step-line", k)).control(format!("{verb} {target}").trim().to_string()).group(hot.clone()).gap(px(7.)).h(px(22.)).w_full().min_w_0().text_size(px(13.)).text_color(th.text_3).when(can, |d| d.cursor_pointer().on_click(move |_, _, cx| m.update(cx, |s, cx| s.flip(k, cx))))
             .child(icon(glyph, 13., if st == State::Failed { th.danger } else { th.text_3 })).child(div().flex_none().max_w(relative(0.8)).truncate().font_weight(FontWeight::MEDIUM).text_color(if st == State::Running { th.text } else { th.text_2 }).when(can, |d| d.group_hover(hot.clone(), |s| s.text_color(th.text))).child(verb))
             .when(!target.is_empty(), |d| d.child(mono(target, 12., cx).min_w_0().truncate())).when_some(count, |d, (a, b)| d.child(mono(format!("+{a}"), 12., cx).flex_none().text_color(th.diff_add)).child(mono(format!("−{b}"), 12., cx).flex_none().text_color(th.diff_del)))
-            .when(st == State::Running, |d| d.child(turning(k, th.text_2))).when(st == State::Failed, |d| d.child(div().flex_none().text_size(px(12.)).text_color(th.danger).child("Failed")))
+            .when(st == State::Running, |d| d.child(turning(k, th.text_2))).when(st == State::Failed, |d| d.child(div().flex_none().text_size(px(12.)).text_color(th.danger).child(crate::lang::literal("Failed"))))
             .when(can, |d| d.child(div().flex_1()).child(div().flex_none().when(!open, |d| d.opacity(0.).group_hover(hot, |s| s.opacity(1.))).child(chev))).into_any_element()
     }
     fn call(&self, k: u64, s: &Step, st: State, me: &Entity<Self>, cx: &App) -> AnyElement {

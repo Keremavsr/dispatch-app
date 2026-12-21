@@ -36,7 +36,7 @@ impl Share {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut line = |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let (name, author) = (line(""), line("Optional")); let finds: HashMap<&'static str, Entity<InputState>> = [("agents", line("Filter agents")), ("teams", line("Filter teams")), ("skills", line("Filter skills"))].into();
-        let about = cx.new(|cx| TextareaState::new(window, cx).placeholder("What this setup does and how to use it, for example: makes one YouTube video a day in my format.").auto_grow(3, 8));
+        let about = cx.new(|cx| TextareaState::new(window, cx).placeholder(crate::lang::literal("What this setup does and how to use it, for example: makes one YouTube video a day in my format.")).auto_grow(3, 8));
         let mut subs = vec![cx.observe(&name, |_, _, cx| cx.notify()), cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, v) = e && c == "pack-open" { if let Some(f) = v.as_str().or(v["file"].as_str()).map(String::from) { s.open(f, w, cx); cx.emit(Ask::Go("share")); } })];
         for f in finds.values() { subs.push(cx.observe(f, |_, _, cx| cx.notify())); }
         Self { store, import: false, inv: Value::Null, read: false, picked: HashSet::new(), memory: HashSet::new(), settings: true, outputs: false, busy: false, error: String::new(), done: None, name, author, about, finds, at: None, turn: 0,
@@ -165,10 +165,10 @@ impl Share {
         let th = t(cx);
         let Some(p) = self.pack.clone() else {
             let mut out = vec![motion::rise(self.lead("Open a ", " file someone shared. You see everything inside before anything is added.", cx), ("share-lead", self.turn), 10., 0, cx).into_any_element()];
-            if let Some(r) = &self.result { out.push(motion::rise(col().gap(px(2.)).mb(px(16.)).px(px(14.)).py(px(12.)).rounded(px(22.)).border_1().border_color(th.line_strong).text_size(px(13.)).child(div().font_weight(FontWeight::SEMIBOLD).child("Imported")).child(div().text_size(px(12.)).text_color(th.text_2).child(brought(r))), ("share-result", self.turn), 10., 0, cx).into_any_element()); }
+            if let Some(r) = &self.result { out.push(motion::rise(col().gap(px(2.)).mb(px(16.)).px(px(14.)).py(px(12.)).rounded(px(22.)).border_1().border_color(th.line_strong).text_size(px(13.)).child(div().font_weight(FontWeight::SEMIBOLD).child(crate::lang::literal("Imported"))).child(div().text_size(px(12.)).text_color(th.text_2).child(brought(r))), ("share-result", self.turn), 10., 0, cx).into_any_element()); }
             let (over, line) = (th.hover, th.text_3);
             out.push(motion::rise(col().id("pack-drop").items_center().justify_center().gap(px(4.)).min_h(px(260.)).p(px(32.)).rounded(px(22.)).border_1().border_color(th.line_strong).bg(th.surface).text_center().drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over).border_color(line)).on_drop(cx.listener(|s, p: &ExternalPaths, w, cx| if let Some(p) = p.paths().first().cloned() { s.error.clear(); s.take(&p, w, cx); }))
-                .child(div().mb(px(6.)).child(icon("download", 22., th.text_3))).child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Drop a .dispatch file here")).child(div().mb(px(14.)).text_size(px(12.)).text_color(th.text_3).child("or double-click one in your folders, it opens here too"))
+                .child(div().mb(px(6.)).child(icon("download", 22., th.text_3))).child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(crate::lang::literal("Drop a .dispatch file here"))).child(div().mb(px(14.)).text_size(px(12.)).text_color(th.text_3).child(crate::lang::literal("or double-click one in your folders, it opens here too")))
                 .child(button("pack-choose", "Choose a file…", true, false, cx).on_click(cx.listener(|s, _, w, cx| { s.error.clear(); s.choose(w, cx); }))).when(!self.error.is_empty(), |d| d.child(div().mt(px(10.)).text_size(px(12.5)).text_color(th.danger).child(self.error.clone()))), ("pack-drop-in", self.turn), 10., 60, cx).into_any_element());
             return (out, None)
         };

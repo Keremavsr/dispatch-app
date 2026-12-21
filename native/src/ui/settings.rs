@@ -6,6 +6,11 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 pub struct Settings { pub remote: Entity<super::remote::Remote>, store: Entity<Store>, skip: Entity<InputState>, cwd: Entity<InputState>, program: Entity<InputState>, args: Entity<InputState>, budget: Entity<InputState>, vault: [Entity<InputState>; 4], plan: Option<String>, vault_note: String, mics: Vec<String>, test: Option<crate::mic::Mic>, levels: Vec<f32>, keys: FocusHandle, waits: bool, odd: bool, moving: Entity<super::moving::Moving>, filled: bool, scroll: ScrollHandle, _subs: Vec<Subscription> }
+macro_rules! localized {
+    ($en:literal, $tr:literal $(, $value:expr)* $(,)?) => {
+        if crate::lang::turkish() { format!($tr $(, $value)*) } else { format!($en $(, $value)*) }
+    }
+}
 impl EventEmitter<Ask> for Settings {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 const DELEGATION: [(&str, &str); 3] = [("balanced", "Balanced: small jobs itself"), ("solo", "Boss works alone"), ("team", "Delegate freely")];
@@ -33,13 +38,13 @@ fn pretty(k: &str) -> String { k.replace("Control", "Ctrl").replace("Super", if 
 
 /// Why a folder is skipped, in words.
 pub fn reason(r: &str) -> String {
-    match r { "always" => "always skipped".into(), "gitignore" => "in .gitignore".into(), "user" => "your rule".into(), r => r.strip_prefix("marker:").map(|f| format!("build output ({f})")).unwrap_or_else(|| r.into()) }
+    match r { "always" => "always skipped".into(), "gitignore" => "in .gitignore".into(), "user" => "your rule".into(), r => r.strip_prefix("marker:").map(|f| localized!("build output ({f})", "derleme çıktısı ({f})")).unwrap_or_else(|| r.into()) }
 }
 fn fixed(path: &str) -> bool { matches!(path.rsplit('/').next().unwrap_or("").to_lowercase().as_str(), ".git" | ".dispatch") }
 
 impl Settings {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut field = |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let mut field = |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal(hint)));
         let (skip, cwd, program, args, budget) = (field("Folder name or path (e.g. build, apps/web/dist)"), field("Project folder"), field("Path to the program"), field("Arguments, e.g. --login -i"), field("1500"));
         let vault = [field("C:\\Users\\you\\Beyin"), field("not mapped"), field("3000"), field("800")];
         let mut subs = vec![cx.observe_in(&store, window, |s: &mut Self, _, w, cx| { s.fill(w, cx); cx.notify(); }), cx.observe(&skip, |_, _, cx| cx.notify())];
@@ -85,7 +90,7 @@ impl Settings {
     }
     fn shortcut(&self, v: &Value, cx: &mut Context<Self>) -> AnyElement {
         const USUAL: &str = "Control+Alt+Space"; let th = t(cx); let now = if g(v, "shortcut").is_empty() { USUAL.to_string() } else { g(v, "shortcut") }; let waits = self.waits; let single = !now.contains('+') && (now.chars().count() == 1 || ["Space", "Tab", "Backspace", "Delete", "Return", "Up", "Down", "Left", "Right"].contains(&now.as_str()));
-        let words = if self.odd { "That key cannot be a shortcut. Try another one.".to_string() } else if waits { "Press the key or combination you want. Esc cancels.".into() } else if v["shortcutOk"] == json!(false) { format!("Another app already uses {}. Pick a different key.", pretty(&now)) } else if single { "Works everywhere, also when Dispatch is not in front. In other apps this key no longer types its own character.".into() } else { "Works everywhere, also when Dispatch is not in front: press to start, press again to insert the text.".into() };
+        let words = if self.odd { "That key cannot be a shortcut. Try another one.".to_string() } else if waits { "Press the key or combination you want. Esc cancels.".into() } else if v["shortcutOk"] == json!(false) { localized!("Another app already uses {}. Pick a different key.", "{} başka bir uygulamada kullanılıyor. Başka bir tuş seç.", pretty(&now)) } else if single { "Works everywhere, also when Dispatch is not in front. In other apps this key no longer types its own character.".into() } else { "Works everywhere, also when Dispatch is not in front: press to start, press again to insert the text.".into() };
         let key = button("voice-key", if waits { "Press a key".into() } else { pretty(&now) }, waits, false, cx).when(!waits, |b| b.bg(th.raised)).on_click(cx.listener(|s, _, w, cx| { s.odd = false; let on = !s.waits; if on { w.focus(&s.keys.clone(), cx); } s.hear(on, cx); }));
         let c = row().gap(px(8.)).track_focus(&self.keys).on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| s.heard_key(e, cx))).child(key).when(now != USUAL && !waits, |d| d.child(button("voice-reset", "Reset", false, false, cx).on_click(cx.listener(|s, _, _, cx| s.set(json!({ "voiceShortcut": USUAL }), cx))))).into_any_element();
         self.line("Shortcut", &words, c, cx)
@@ -117,7 +122,7 @@ impl Settings {
         self.test = None; self.levels.clear(); let open = cx.background_spawn(async move { crate::mic::Mic::open(&name) });
         cx.spawn(async move |this, cx| { match open.await {
             Ok(m) => { let _ = this.update(cx, |s, cx| { s.test = Some(m); cx.notify(); }); loop { cx.background_executor().timer(std::time::Duration::from_millis(50)).await; let on = this.update(cx, |s, cx| { let Some(m) = &s.test else { return false }; let v = m.level(); s.levels.push(v); if s.levels.len() > 48 { s.levels.remove(0); } cx.notify(); true }); if !matches!(on, Ok(true)) { break } } }
-            Err(e) => { let _ = this.update(cx, |s, cx| s.store.update(cx, |s, cx| { s.error = Some(format!("Microphone: {e}")); cx.notify(); })); }
+            Err(e) => { let _ = this.update(cx, |s, cx| s.store.update(cx, |s, cx| { s.error = Some(localized!("Microphone: {e}", "Mikrofon hatası: {e}")); cx.notify(); })); }
         } }).detach();
     }
     pub fn quiet(&mut self) { self.test = None; }
@@ -125,17 +130,17 @@ impl Settings {
         let Some(core) = self.store.read(cx).core.clone() else { return }; let job = cx.background_spawn(async move { core.invoke(channel, args) });
         cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { match r { Ok(v) => done(s, v), Err(e) => s.store.update(cx, |s, cx| { s.error = Some(e.to_string()); cx.notify(); }) } s.store.update(cx, |s, cx| s.load_page("memory:get", cx)); cx.notify(); }); }).detach();
     }
-    pub fn vault_apply(&mut self, cx: &mut Context<Self>) { let p = self.vault[0].read(cx).value().to_string(); self.vault_call("memory:vault-apply", json!([p]), cx, |s, v| { s.plan = None; s.vault_note = format!("Done. Backup and undo list: {}", g(&v, "manifest")); }); }
+    pub fn vault_apply(&mut self, cx: &mut Context<Self>) { let p = self.vault[0].read(cx).value().to_string(); self.vault_call("memory:vault-apply", json!([p]), cx, |s, v| { s.plan = None; s.vault_note = localized!("Done. Backup and undo list: {}", "Tamamlandı. Yedek ve geri alma listesi: {}", g(&v, "manifest")); }); }
     pub fn vault_undo(&mut self, cx: &mut Context<Self>) { self.vault_call("memory:vault-rollback", json!([]), cx, |s, _| s.vault_note = "Undone.".into()); }
     fn vault_rows(&self, m: &Value, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let th = t(cx); let data = self.page("memory:get", cx); let v = data["vault"].clone(); let path = self.vault[0].read(cx).value().trim().to_string(); let tokens = |e: &Entity<InputState>, s: &Self, cx: &App| row().gap(px(8.)).child(s.text(e, 96., cx)).child(div().text_size(px(13.)).text_color(th.text_2).child(tr("tokens"))).into_any_element();
-        let one = if v.is_null() { "The boss reads and writes the vault instead of this workspace's memory file.".to_string() } else { format!("{} notes, {} projects. {}", v["notes"].as_u64().unwrap_or(0), v["projects"].as_array().map_or(0, |a| a.len()), if g(&v, "project").is_empty() { "This workspace is not mapped to a vault project yet.".into() } else { format!("This workspace is \"{}\".", g(&v, "project")) }) };
+        let one = if v.is_null() { "The boss reads and writes the vault instead of this workspace's memory file.".to_string() } else { localized!("{} notes, {} projects. {}", "{} not, {} proje. {}", v["notes"].as_u64().unwrap_or(0), v["projects"].as_array().map_or(0, |a| a.len()), if g(&v, "project").is_empty() { "This workspace is not mapped to a vault project yet.".into() } else { localized!("This workspace is \"{}\".", "Bu çalışma alanı “{}”.", g(&v, "project")) }) };
         let flip = |id: &'static str, name: &'static str, key: &'static str, on: bool, off: bool, cx: &mut Context<Self>| switch(id, name, on, cx).when(off, |d| d.opacity(0.4)).when(!off, |d| d.on_click(cx.listener(move |s, _, _, cx| s.memory(json!({ key: !on }), cx)))).into_any_element();
         let use_c = flip("vault-use", "Use one vault for every project", "vaultEnabled", m["vaultEnabled"] == json!(true), g(m, "vaultPath").is_empty(), cx); let safe_c = flip("vault-safe", "Refuse secrets", "secretFilter", m["secretFilter"] != json!(false), false, cx); let point_c = flip("vault-point", "Point CLAUDE.md and AGENTS.md at the vault", "instructionBlock", m["instructionBlock"] == json!(true), v.is_null(), cx);
         let undo = (!g(m, "vaultLastManifest").is_empty()).then(|| button("vault-undo", "Undo move", false, false, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Confirm(Confirm { title: "Undo the move into the vault?".into(), text: "Folders go back where they were, with every change made since. Notes the move created and you edited later are kept in the vault's Arsiv folder.".into(), button: "Undo", danger: true, act: Rc::new(|s, _, cx| s.settings.update(cx, |p, cx| p.vault_undo(cx))) })))));
         let show = button("vault-plan", "Show plan", false, path.is_empty(), cx).bg(th.raised).when(!path.is_empty(), |b| b.on_click(cx.listener(move |s, _, _, cx| { s.vault_note.clear(); s.vault_call("memory:vault-plan", json!([path]), cx, |s, v| s.plan = Some(g(&v, "text"))); })));
         let move_c = row().gap(px(8.)).children(undo).child(show).into_any_element(); let (a, b) = (self.text(&self.vault[0], 300., cx), self.text(&self.vault[1], 300., cx)); let (c, d) = (tokens(&self.vault[2], self, cx), tokens(&self.vault[3], self, cx));
-        let mut out = vec![div().pt(px(16.)).text_size(px(12.5)).line_height(relative(1.5)).text_color(th.text_3).child("One folder of Markdown notes holds the memory of every project, and you can open it in Obsidian. Off keeps memory as it is.").into_any_element(),
+        let mut out = vec![div().pt(px(16.)).text_size(px(12.5)).line_height(relative(1.5)).text_color(th.text_3).child(crate::lang::literal("One folder of Markdown notes holds the memory of every project, and you can open it in Obsidian. Off keeps memory as it is.")).into_any_element(),
             self.line("Use one vault for every project", one, use_c, cx), self.line("Vault folder", "A folder outside your projects, for example Beyin in your home folder.", a, cx), self.line("This workspace in the vault", "Folder name under projeler/. Empty leaves the workspace unmapped: the boss sees only the main notes and other projects.", b, cx),
             self.line("Opening budget", "Most tokens of main and project notes the boss starts with. A cut part names its file.", c, cx), self.line("Lessons from other projects", "Most tokens for lessons and patterns other projects saved. 0 leaves them out.", d, cx),
             self.line("Refuse secrets", "A note, outcome or task that looks like a password, token or key is not written.", safe_c, cx), self.line("Point CLAUDE.md and AGENTS.md at the vault", "Adds a marked block with the vault paths to this workspace's files, for sessions outside Dispatch. Your own lines stay as they are.", point_c, cx),
@@ -281,12 +286,12 @@ impl Render for Settings {
 
         let m = self.page("memory:get", cx)["settings"].clone();
         if !m.is_null() {
-            let mut rows = vec![div().pt(px(16.)).text_size(px(12.5)).text_color(th.text_3).child("Only the boss uses memory. Other agents get the facts they need inside their task.").into_any_element()];
+            let mut rows = vec![div().pt(px(16.)).text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("Only the boss uses memory. Other agents get the facts they need inside their task.")).into_any_element()];
             for (k, name, note) in MEMORY { let on = m[k] == json!(true); let c = switch(k, name, on, cx).on_click(cx.listener(move |s, _, _, cx| s.memory(json!({ k: !on }), cx))).into_any_element(); rows.push(self.line(name, note, c, cx)); }
             let b = row().gap(px(8.)).child(self.text(&self.budget, 96., cx)).child(div().text_size(px(13.)).text_color(th.text_2).child(tr("tokens"))).into_any_element();
             rows.push(self.line("Index budget", "Most tokens the start index may use. Pinned entries come first.", b, cx));
             let d = self.page("memory:get", cx); let o = &d["overview"]; let many = |k: &str| d["scopes"][k]["entities"].as_array().map_or(0, |a| a.len()); let num = |k: &str| o[k].as_u64().unwrap_or(0);
-            let text = if num("total") > 0 { format!("{} project and {} global entries. The boss starts with {} of {} entries, about {} tokens.", many("project"), many("global"), num("shown"), num("total"), num("tokens")) } else { "Memory is empty. The boss fills it while it works, or add entries yourself.".into() };
+            let text = if num("total") > 0 { localized!("{} project and {} global entries. The boss starts with {} of {} entries, about {} tokens.", "{} proje kaydı ve {} ortak kayıt. Yönetici başlangıçta {3} kaydın {2} tanesini okur (yaklaşık {4} belirteç).", many("project"), many("global"), num("shown"), num("total"), num("tokens")) } else { "Memory is empty. The boss fills it while it works, or add entries yourself.".into() };
             let go = button("mem-open", "Open memory", false, false, cx).bg(th.raised).on_click(cx.listener(|_, _, _, cx| cx.emit(Ask::Go("memory")))).into_any_element(); rows.push(self.line("Now", text, go, cx));
             groups.push(("Memory", rows)); let rows = self.vault_rows(&m, cx); groups.push(("Vault", rows));
         }
@@ -294,11 +299,11 @@ impl Render for Settings {
         let shells: Vec<Value> = self.page("terminal:shells", cx).as_array().cloned().unwrap_or_default(); let now = g(&ui, "terminalShell");
         let now = if shells.iter().any(|s| g(s, "id") == now) { now } else { shells.first().map(|s| g(s, "id")).unwrap_or_default() };
         let path = shells.iter().find(|s| g(s, "id") == now).map(|s| g(s, "path")).unwrap_or_default();
-        let note = if now == "custom" { "Any program, with its arguments.".into() } else if path.is_empty() { "The shell new terminals in the side panel open with.".into() } else { format!("New terminals run {path}. Open terminals keep their shell.") };
+        let note = if now == "custom" { "Any program, with its arguments.".into() } else if path.is_empty() { "The shell new terminals in the side panel open with.".into() } else { localized!("New terminals run {path}. Open terminals keep their shell.", "Yeni terminaller {path} ile açılır. Açık terminallerin kabuğu değişmez.") };
         let pick = select("set-shell", "Shell", now.clone(), shells.iter().map(|s| (g(s, "id"), g(s, "label"))).collect(), Some(300.), |s: &mut Self, v, _, cx| s.set(json!({ "terminalShell": v }), cx), cx);
         let mut term = vec![self.line("Shell", note, pick, cx)];
         if now == "custom" { let c = col().gap(px(6.)).child(self.text(&self.program, 300., cx)).child(self.text(&self.args, 300., cx)).into_any_element(); term.push(self.line("Program", "Full path, for example C:\\Program Files\\Git\\bin\\bash.exe", c, cx)); }
-        let cwd = self.text(&self.cwd, 300., cx); term.push(self.line("Start in", format!("Empty starts in the project folder ({project})."), cwd, cx));
+        let cwd = self.text(&self.cwd, 300., cx); term.push(self.line("Start in", localized!("Empty starts in the project folder ({project}).", "Boş bırakırsan proje klasöründe başlar ({project})."), cwd, cx));
         groups.push(("Terminal", term));
 
         groups.push(("Keyboard shortcuts", KEYS.iter().map(|(a, k)| row().py(px(8.)).border_b_1().border_color(th.line).text_size(px(13.5)).text_color(th.text_2).child(div().flex_1().child(*a)).child(mono(super::kit::keys(k), 11.5, cx).px(px(8.)).py(px(3.)).rounded(px(7.)).bg(th.raised).text_color(th.text_2)).into_any_element()).collect()));

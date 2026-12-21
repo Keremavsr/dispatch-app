@@ -73,7 +73,7 @@ impl Overview {
             col().flex_1().min_w(px(200.)).h_full().rounded(px(22.)).bg(th.raised).overflow_hidden().child(row().px(px(16.)).pt(px(16.)).pb(px(10.)).child(display(c.name, 17., cx).text_color(th.text_3)).child(div().flex_1()).child(mono(total.to_string(), 11., cx).text_color(th.text_3)))
                 .child(div().id(("task-list", ci)).flex_1().min_h_0().overflow_y_scroll().child(col().gap(px(6.)).px(px(8.)).pb(px(8.)).children(list)))
         }).collect::<Vec<_>>();
-        col().size_full().child(div().px(px(32.)).pt(px(24.)).pb(px(14.)).child(display("Tasks", 46., cx))).child(div().px(px(32.)).mb(px(12.)).text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).child("This board is how the boss keeps track of its agents; it is shown here so you can follow along. A card moves to Done when the agent reports back to its lead."))
+        col().size_full().child(div().px(px(32.)).pt(px(24.)).pb(px(14.)).child(display("Tasks", 46., cx))).child(div().px(px(32.)).mb(px(12.)).text_size(px(13.5)).line_height(relative(1.5)).text_color(th.text_2).child(crate::lang::literal("This board is how the boss keeps track of its agents; it is shown here so you can follow along. A card moves to Done when the agent reports back to its lead.")))
             .child(div().flex().flex_1().min_h_0().gap(px(14.)).px(px(24.)).pt(px(8.)).pb(px(24.)).children(board)).into_any_element()
     }
     fn messages(&self, cx: &mut Context<Self>) -> AnyElement {

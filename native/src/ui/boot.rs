@@ -41,7 +41,7 @@ impl Boot {
 pub fn gate(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let th = t(cx);
     div().absolute().top(px(54.)).left_0().right_0().bottom_0().occlude().flex().items_center().justify_center().p(px(16.)).bg(th.bg).child(motion::rise(col().items_center().gap(px(12.)).child(img("logo-dispatch.png").size(px(64.)))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(tr("Open a folder"))).child(div().max_w(px(420.)).mb(px(8.)).text_center().text_size(px(14.)).line_height(relative(1.5)).text_color(th.text_2).child("Choose the project folder your agents will work in. You can switch folders later from the top bar."))
+        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(tr("Open a folder"))).child(div().max_w(px(420.)).mb(px(8.)).text_center().text_size(px(14.)).line_height(relative(1.5)).text_color(th.text_2).child(crate::lang::literal("Choose the project folder your agents will work in. You can switch folders later from the top bar.")))
         .child(button("gate-open", "Open folder", true, false, cx).on_click(cx.listener(|s, _, _, cx| s.open_project(cx)))).child(button("gate-blank", "Start without a folder", false, false, cx).on_click(cx.listener(|s, _, _, cx| s.tab_call("tabs:open-blank", serde_json::json!([]), cx)))), "gate", 8., 0, cx))
 }
 

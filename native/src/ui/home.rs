@@ -75,9 +75,9 @@ impl Home {
         let th = t(cx); let ui = self.page("ui:get", cx); if ui.is_null() { return None } let on = ui["usageTracking"] == json!(true);
         let chip = |id: &'static str, n: u32, warn: bool| row().h(px(26.)).pl(px(6.)).pr(px(9.)).gap(px(6.)).rounded_full().bg(th.raised).border_1().border_color(if warn { th.waiting } else { th.line_strong }).text_color(if warn { th.waiting } else { th.text }).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(provider(id, 16.)).child(format!("{n}%"));
         Some(row().mt(px(20.)).max_w(px(640.)).px(px(14.)).py(px(12.)).gap(px(16.)).rounded(px(18.)).bg(th.raised).border_1().border_color(th.line)
-            .child(col().flex_1().min_w_0().gap(px(3.)).child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child("Track my live usage"))
-                .child(div().text_size(px(12.5)).line_height(relative(1.45)).text_color(th.text_2).child("Show Claude Code and Codex limits and the remaining credits on GitHub Copilot. Antigravity's limit is read only when you press Refresh in its section, because reading it spends one model turn. For Claude, Dispatch asks Anthropic with your Claude Code sign-in. Off until you turn it on."))
-                .child(row().mt(px(6.)).gap(px(6.)).child(chip("claude", 38, false)).child(chip("codex", 78, true)).child(chip("antigravity", 12, false)).child(div().text_size(px(12.)).text_color(th.text_2).child("Example"))))
+            .child(col().flex_1().min_w_0().gap(px(3.)).child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(crate::lang::literal("Track my live usage")))
+                .child(div().text_size(px(12.5)).line_height(relative(1.45)).text_color(th.text_2).child(crate::lang::literal("Show Claude Code and Codex limits and the remaining credits on GitHub Copilot. Antigravity's limit is read only when you press Refresh in its section, because reading it spends one model turn. For Claude, Dispatch asks Anthropic with your Claude Code sign-in. Off until you turn it on.")))
+                .child(row().mt(px(6.)).gap(px(6.)).child(chip("claude", 38, false)).child(chip("codex", 78, true)).child(chip("antigravity", 12, false)).child(div().text_size(px(12.)).text_color(th.text_2).child(crate::lang::literal("Example")))))
             .child(switch("usage-switch", "Track my live usage", on, cx).on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |s, cx| s.call("ui:set", json!([{ "usageTracking": !on }]), cx, |s, _, cx| { s.load_page("ui:get", cx); s.act("usage:refresh", json!([]), cx); }))))).into_any_element())
     }
 }
@@ -98,7 +98,7 @@ impl Render for Home {
         }).collect::<Vec<_>>();
         let places = spaces.iter().enumerate().map(|(i, w)| { let (dir, name) = w.rsplit_once(['/', '\\']).unwrap_or(("", w)); let w2 = w.clone(); motion::rise(line(("ws", i).into(), name.to_string()).child(icon("folder", 16., th.text_3)).child(words(name.into(), dir.into())).on_click(cx.listener(move |_, _, _, cx| cx.emit(HomeEvent::Project(Some(w2.clone()))))), ("ws-in", i), 8., 90 + 24 * i.min(12) as u64, cx) }).collect::<Vec<_>>();
         let lists = div().flex().items_start().gap(px(32.)).mt(px(40.))
-            .child(col().flex_1().min_w_0().child(label("Recent operations", cx)).when(rows.is_empty(), |d| d.child(div().px(px(8.)).text_size(px(12.5)).text_color(th.text_3).child("No operations yet."))).children(rows))
+            .child(col().flex_1().min_w_0().child(label("Recent operations", cx)).when(rows.is_empty(), |d| d.child(div().px(px(8.)).text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("No operations yet.")))).children(rows))
             .child(col().flex_1().min_w_0().child(label("Recent workspaces", cx)).children(places).child(line("open-folder".into(), "Open folder".into()).child(icon("plus", 16., th.text_3)).child(words("Open folder…".into(), String::new())).on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Project(None))))));
         div().id("home").size_full().overflow_y_scroll().child(col().w_full().max_w(px(1080.)).mx_auto().px(px(24.)).pt(px(24.)).pb(px(40.)).child(motion::rise(div().w_full().child(hero), "home-hero", 14., 0, cx)).child(lists))
     }

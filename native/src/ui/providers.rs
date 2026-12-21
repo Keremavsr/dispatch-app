@@ -24,7 +24,7 @@ fn tightest(u: &Value) -> Option<Value> { u["windows"].as_array()?.iter().max_by
 impl Providers {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let custom = { let s = store.clone(); cx.new(|cx| super::custom_ai::Custom::new(s, window, cx)) };
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Work"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal("Name, e.g. Work")));
         let subs = vec![cx.subscribe(&name, |s: &mut Self, _, e: &InputEvent, cx| match e { InputEvent::PressEnter { .. } => s.named(cx), _ => cx.notify() }), cx.observe(&custom, |_, _, cx| cx.notify()), cx.subscribe(&custom, |_, _, e: &Ask, cx| cx.emit(e.clone())), cx.observe(&store, |_, _, cx| cx.notify()), cx.subscribe(&store, |s: &mut Self, _, e: &Feed, cx| match e { Feed::ProviderDone(v) => s.done(v.clone(), cx), Feed::Accounts => s.load_accounts(cx), _ => {} })];
         Self { store, custom, rows: vec![], busy: HashSet::new(), accounts: Value::Null, sel: String::new(), shown: 0, task: None, naming: None, name, _subs: subs }
     }

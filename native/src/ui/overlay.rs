@@ -98,7 +98,7 @@ impl EventEmitter<AsideEvent> for Aside {}
 impl Aside {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         store.update(cx, |s, cx| s.load_side(cx));
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder("Ask a quick question…"));
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder(crate::lang::literal("Ask a quick question…")));
         let subs = vec![
             cx.observe(&store, |s: &mut Self, _, cx| { s.sync(cx); cx.notify(); }),
             cx.subscribe_in(&input, window, |s: &mut Self, _, e: &InputEvent, w, cx| match e { InputEvent::PressEnter { shift: false, .. } => s.ask(w, cx), InputEvent::Change => cx.notify(), _ => {} }),
@@ -142,7 +142,7 @@ impl Render for Aside {
         let busy = msgs.iter().any(|m| m["pending"] == json!(true)); let has = !self.input.read(cx).value().trim().is_empty(); let hover = th.selected;
         let list: AnyElement = if msgs.is_empty() {
             col().flex_1().justify_center().px(px(22.)).gap(px(6.)).child(display("Ask anything.", 26., cx))
-                .child(div().max_w(px(240.)).text_size(px(12.)).line_height(relative(1.5)).text_color(th.text_3).child("A command you forgot, what an error means, a word for a commit message. The answer stays here.")).into_any_element()
+                .child(div().max_w(px(240.)).text_size(px(12.)).line_height(relative(1.5)).text_color(th.text_3).child(crate::lang::literal("A command you forgot, what an error means, a word for a commit message. The answer stays here."))).into_any_element()
         } else {
             div().id("aside-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(col().px(px(18.)).py(px(12.)).gap(px(14.)).children(msgs.iter().enumerate().map(|(i, m)| self.message(i, m, cx)).collect::<Vec<_>>())).into_any_element()
         };
@@ -150,7 +150,7 @@ impl Render for Aside {
         let send = row().id("aside-send").control(if busy { "Stop answer" } else { "Send question" }).size(px(32.)).flex_none().justify_center().rounded_full().bg(th.text).cursor_pointer().opacity(if has || busy { 1. } else { 0.3 }).child(icon(if busy { "stop" } else { "arrow-up" }, if busy { 14. } else { 15. }, th.bg))
             .on_click(cx.listener(move |s, _, w, cx| if busy { s.store.update(cx, |s, cx| s.act("side:stop", json!([]), cx)) } else { s.ask(w, cx) }));
         let head = row().items_start().pl(px(18.)).pr(px(12.)).pt(px(20.)).pb(px(12.)).gap(px(4.))
-            .child(col().flex_1().min_w_0().gap(px(3.)).child(display("Ask aside", 21., cx)).child(div().text_size(px(11.)).line_height(relative(1.45)).text_color(th.text_3).child("Starts with no project context. Reads files only when a question needs it; changes nothing.")))
+            .child(col().flex_1().min_w_0().gap(px(3.)).child(display("Ask aside", 21., cx)).child(div().text_size(px(11.)).line_height(relative(1.45)).text_color(th.text_3).child(crate::lang::literal("Starts with no project context. Reads files only when a question needs it; changes nothing."))))
             .child(round("aside-new", "plus", "New conversation", cx).on_click(cx.listener(|s, _, _, cx| { s.texts.clear(); s.store.update(cx, |s, cx| s.call("side:reset", json!([]), cx, |s, v, _| s.side = v)); })))
             .child(round("aside-close", "x", "Close side chat", cx).on_click(cx.listener(|_, _, _, cx| cx.emit(AsideEvent::Close))));
         let model = row().id("aside-model").control("Side chat model").h(px(46.)).px(px(12.)).gap(px(11.)).rounded_full().bg(th.bg).border_1().border_color(th.line_strong).cursor_pointer().soft(hover).child(provider(&provider_id, 22.))
@@ -178,8 +178,8 @@ fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 impl Automations {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         store.update(cx, |s, cx| s.load_page("schedules:list", cx));
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Morning summary"));
-        let task = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 8).placeholder("What the agent gets each time, as you would write it in chat."));
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal("Morning summary")));
+        let task = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 8).placeholder(crate::lang::literal("What the agent gets each time, as you would write it in chat.")));
         let at = cx.new(|cx| InputState::new(window, cx).default_value("09:00")); let date = cx.new(|cx| InputState::new(window, cx).placeholder("2026-12-31 09:00"));
         let subs = vec![cx.observe(&store, |_, _, cx| cx.notify()), cx.observe(&title, |_, _, cx| cx.notify()), cx.observe(&task, |_, _, cx| cx.notify()), cx.observe(&date, |_, _, cx| cx.notify())];
         Self { store, title, task, at, date, to: "boss".into(), every: "1d", once: false, sel: None, _subs: subs }
@@ -222,7 +222,7 @@ impl Automations {
         let to = row().id("auto-to").control("Send to").h(px(34.)).px(px(12.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(div().flex_1().child(self.to.clone())).child(icon("chevron-down", 13., th.text_3)).on_click(cx.listener(move |s, _, _, cx| { s.to = next.clone(); cx.notify(); }));
         let repeat = row().h(px(34.)).p(px(3.)).rounded_full().bg(th.bg).border_1().border_color(th.line_strong).child(self.half("Repeats", false, cx)).child(self.half("Once", true, cx));
         let create = row().id("auto-create").control("Create").h(px(32.)).px(px(16.)).rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).bg(if ready { th.primary } else { th.raised }).text_color(if ready { th.on_primary } else { th.text_3 }).child(tr("Create")).on_click(cx.listener(|s, _, w, cx| s.create(w, cx)));
-        col().gap(px(16.)).child(row().gap(px(7.)).child(div().pr(px(3.)).text_size(px(11.)).text_color(th.text_3).child("START FROM")).children(presets))
+        col().gap(px(16.)).child(row().gap(px(7.)).child(div().pr(px(3.)).text_size(px(11.)).text_color(th.text_3).child(crate::lang::literal("START FROM"))).children(presets))
             .child(col().gap(px(7.)).child(label("Name")).child(field().child(Input::new(&self.title).appearance(false).bordered(false))))
             .child(col().gap(px(7.)).child(label("Task")).child(field().child(Textarea::new(&self.task).appearance(false).bordered(false))))
             .child(row().gap(px(12.)).child(col().flex_1().gap(px(7.)).child(label("Send to")).child(to)).child(col().flex_1().gap(px(7.)).child(label("Repeat")).child(repeat)))
@@ -241,13 +241,13 @@ impl Render for Automations {
             motion::rise(r, ("auto-in", i), 8., 24 * i as u64, cx)
         }).collect::<Vec<_>>();
         let left = col().id("auto-list").w(px(258.)).h_full().flex_none().gap(px(6.)).overflow_y_scroll()
-            .child(row().id("auto-new").control("New automation").h(px(42.)).flex_none().px(px(16.)).gap(px(10.)).rounded(px(14.)).cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).bg(if fresh { th.primary } else { th.raised }).text_color(ink).child(icon("plus", 14., ink)).child("New automation").on_click(cx.listener(|s, _, _, cx| { s.sel = None; cx.notify(); })))
-            .when(rows.is_empty(), |d| d.child(div().pt(px(8.)).text_size(px(12.)).line_height(relative(1.5)).text_color(th.text_3).child("Nothing runs on a timer yet. Start from a preset, or ask the boss: \"every morning, summarise yesterday\"."))).children(rows);
+            .child(row().id("auto-new").control("New automation").h(px(42.)).flex_none().px(px(16.)).gap(px(10.)).rounded(px(14.)).cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).bg(if fresh { th.primary } else { th.raised }).text_color(ink).child(icon("plus", 14., ink)).child(crate::lang::literal("New automation")).on_click(cx.listener(|s, _, _, cx| { s.sel = None; cx.notify(); })))
+            .when(rows.is_empty(), |d| d.child(div().pt(px(8.)).text_size(px(12.)).line_height(relative(1.5)).text_color(th.text_3).child(crate::lang::literal("Nothing runs on a timer yet. Start from a preset, or ask the boss: \"every morning, summarise yesterday\".")))).children(rows);
         let right = match &current { Some(s) => self.detail(s, cx), None => self.form(agents, cx) };
         let card = col().w(px(920.)).h(px(690.)).max_h(relative(0.9)).px(px(18.)).pt(px(14.)).pb(px(18.)).gap(px(10.)).rounded(px(th.shape.lg)).bg(th.surface).border_1().border_color(th.line_strong).shadow_lg().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(row().child(display("Automations", 24., cx)).child(div().flex_1()).child(round("auto-close", "x", "Close automations", cx).on_click(cx.listener(|_, _, _, cx| cx.emit(Closed)))))
             .child(row().items_start().flex_1().min_h_0().gap(px(24.)).child(left).child(div().id("auto-form").flex_1().min_w_0().h_full().overflow_y_scroll().child(right)))
-            .child(div().px(px(18.)).text_size(px(11.)).line_height(relative(1.5)).text_color(th.text_3).child("Automations send the task to an agent of the open team, with nobody at the keyboard. Check your providers' terms: unattended runs may expect an API key rather than a personal subscription."));
+            .child(div().px(px(18.)).text_size(px(11.)).line_height(relative(1.5)).text_color(th.text_3).child(crate::lang::literal("Automations send the task to an agent of the open team, with nobody at the keyboard. Check your providers' terms: unattended runs may expect an API key rather than a personal subscription.")));
         scrim("auto-scrim", 0.6).flex().items_center().justify_center().on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(Closed))).child(motion::rise(card, "auto-card", 16., 0, cx))
     }
 }

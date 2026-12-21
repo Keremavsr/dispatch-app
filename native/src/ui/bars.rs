@@ -120,7 +120,7 @@ impl Shell {
     pub fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let th = t(cx); let me = cx.entity().downgrade(); let servers = self.servers.update(cx, |s, cx| s.bar(move |id, w, cx| { let _ = me.update(cx, |s, cx| { s.go("servers", w, cx); s.servers.update(cx, |s, cx| s.open(id, w, cx)); }); }, cx));
         row().h(px(40.)).flex_none().px(px(18.)).gap(px(18.)).child(servers).child(div().flex_1())
-            .child(row().id("site").control("Visit site").cursor_pointer().child(mono("Visit site", 11., cx).text_color(th.text_3)).hover(|s| s.opacity(0.7)).on_click(|_, _, cx| cx.open_url(SITE)))
+            .child(row().id("site").control("Visit site").cursor_pointer().child(mono(crate::lang::literal("Visit site"), 11., cx).text_color(th.text_3)).hover(|s| s.opacity(0.7)).on_click(|_, _, cx| cx.open_url(SITE)))
             .children(self.notes_button(cx)).child(self.version(cx))
     }
 }

@@ -34,7 +34,7 @@ pub fn render(id: &str, store: &Store, cx: &App) -> AnyElement {
         let items: AnyElement = match store.pages.get(sec.channel) {
             None => col().gap(px(8.)).children((0..3usize).map(|i| motion::pulse(div().h(px(56.)).rounded(px(th.shape.md)).bg(th.raised), (sec.channel, i), 0.45, 1400))).into_any_element(),
             Some(Err(e)) => div().text_color(th.danger).text_size(px(13.)).child(e.clone()).into_any_element(),
-            Some(Ok(v)) => { let l = (sec.items)(v); if l.is_empty() { div().text_color(th.text_3).text_size(px(13.)).child("Nothing here yet").into_any_element() } else { let rows = l.into_iter().enumerate().map(|(i, x)| {
+            Some(Ok(v)) => { let l = (sec.items)(v); if l.is_empty() { div().text_color(th.text_3).text_size(px(13.)).child(crate::lang::literal("Nothing here yet")).into_any_element() } else { let rows = l.into_iter().enumerate().map(|(i, x)| {
                 let r = row().id((sec.channel, i)).gap(px(14.)).px(px(16.)).py(px(11.)).rounded(px(th.shape.md)).bg(th.raised).soft(th.hover).when_some(x.icon, |d, ic| d.child(provider(&ic, 20.)))
                     .child(col().flex_1().min_w_0().gap(px(2.)).child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(x.title)).when(!x.note.is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(th.text_2).truncate().child(x.note)))).child(mono(x.meta, 11.5, cx).text_color(th.text_3).flex_none());
                 if i < 14 { motion::rise(r, ("in", (n * 1000 + i) as u64), 10., (n * 60 + i * 26) as u64, cx).into_any_element() } else { r.into_any_element() } }).collect::<Vec<_>>(); col().gap(px(6.)).children(rows).into_any_element() } }

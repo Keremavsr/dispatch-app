@@ -40,7 +40,7 @@ impl Remote {
     fn wrong(&self, i: usize, cx: &App) -> Option<AnyElement> { let e = self.error[i].clone(); (!e.is_empty()).then(|| div().pt(px(10.)).text_size(px(12.5)).text_color(t(cx).danger).child(e).into_any_element()) }
 
     pub fn computers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let th = t(cx); let st = &self.status; if st.is_null() { return vec![div().py(px(14.)).text_size(px(12.5)).text_color(th.text_3).child("Reading…").into_any_element()] }
+        let th = t(cx); let st = &self.status; if st.is_null() { return vec![div().py(px(14.)).text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("Reading…")).into_any_element()] }
         let now = self.store.read(cx).remote.clone(); let say = |s: String| div().child(s).into_any_element(); let mut rows = vec![];
         if away(&now) {
             let n = g(&now, "name"); let b = self.press("rm-leave", "Disconnect", false, self.busy, cx).on_click(cx.listener(|s, _, w, cx| s.run(0, "remote:leave", json!([]), w, cx))).into_any_element();
@@ -64,11 +64,11 @@ impl Remote {
     }
 
     pub fn mobile(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let th = t(cx); let st = &self.phone; if st.is_null() { return vec![div().py(px(14.)).text_size(px(12.5)).text_color(th.text_3).child("Reading…").into_any_element()] }
+        let th = t(cx); let st = &self.phone; if st.is_null() { return vec![div().py(px(14.)).text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("Reading…")).into_any_element()] }
         let say = |s: String| div().child(s).into_any_element(); let mut rows = vec![]; let state = g(st, "state"); let busy = self.busy;
         let sql = self.press("mb-sql", if self.copied == "sql" { "Copied" } else { "Copy setup SQL" }, false, false, cx).on_click(cx.listener(|s, _, w, cx| ask(&s.store.clone(), "mobile:setup-sql", json!([]), w, cx, |s, r, _, cx| match r { Ok(v) => s.copy("sql", v.as_str().unwrap_or("").into(), cx), Err(e) => s.error[1] = e.to_string() })));
         if st["configured"] != json!(true) || state == "off" {
-            let note = col().gap(px(8.)).child("Dispatch Mobile reaches this computer through a Supabase project of your own; nothing goes through Dispatch's servers, and messages are end-to-end encrypted. Once: create a free project on supabase.com, run the setup SQL in its SQL editor, and turn on Authentication > Sign In / Providers > Allow anonymous sign-ins.")
+            let note = col().gap(px(8.)).child(crate::lang::literal("Dispatch Mobile reaches this computer through a Supabase project of your own; nothing goes through Dispatch's servers, and messages are end-to-end encrypted. Once: create a free project on supabase.com, run the setup SQL in its SQL editor, and turn on Authentication > Sign In / Providers > Allow anonymous sign-ins."))
                 .child("Push notifications (optional): create an APNs key in your Apple Developer account, deploy the function in Dispatch's source (native/assets/mobile/supabase/functions/dispatch-push) with supabase functions deploy dispatch-push --workdir desktop/electron/mobile, and set the secrets APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID (supabase secrets set ...). Without them the app works the same, only without notifications.").into_any_element();
             rows.push(self.line("Your Supabase project", note, sql.into_any_element(), cx));
             let (u, k) = (self.url.read(cx).value().trim().to_string(), self.key.read(cx).value().trim().to_string()); let off = busy || u.is_empty() || k.is_empty();
@@ -108,7 +108,7 @@ fn fits(a: &Value, name: &str, folder: bool) -> bool {
 fn joined(dir: &Value, name: &str) -> String { format!("{}{}{name}", g(dir, "path").trim_end_matches(['/', '\\']), g(dir, "sep")) }
 impl Picker {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("File name")); cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal("File name"))); cx.observe(&name, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Note(c, v) = e && c == "remote:dialog" {
             s.ask = Some(v.clone()); s.error.clear(); s.copied = false; let d = g(&v["options"], "defaultPath"); let save = v["mode"] == "save"; let n = if save { d.rsplit(['/', '\\']).next().unwrap_or("").to_string() } else { String::new() }; s.name.update(cx, |i, cx| i.set_value(n, w, cx));
             let pick = if v["mode"] == "browse" { g(&v["options"], "select") } else { String::new() }; s.go((!save && !d.is_empty()).then_some(d), pick, w, cx); cx.notify();
