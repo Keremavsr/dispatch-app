@@ -40,14 +40,17 @@ impl Shell {
     }
     pub fn top(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let th = t(cx); let tabs = self.tabs(cx); let badge = self.remote_badge(cx); let s = self.store.read(cx); let need = s.attention.len(); let (h, h2) = (th.raised, th.hover);
-        let usage = ["claude", "codex", "antigravity"].into_iter().filter_map(|p| {
-            let v = s.usage[p]["windows"].as_array()?.iter().filter_map(|w| w["usedPercent"].as_f64()).fold(0f64, f64::max);
-            Some(row().relative().id(p).control(pages::provider_name(p)).h(px(32.)).px(px(10.)).rounded_full().cursor_pointer().soft(h2).child(place(p)).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Usage(p), *h, placed(p), cx))).child(side::meter(p, v as f32, cx)).on_click(cx.listener(|s, _, w, cx| s.go("providers", w, cx))))
+        let usage = ["claude", "codex", "antigravity", "copilot"].into_iter().filter_map(|p| {
+            let windows=s.usage[p]["windows"].as_array()?;
+            if windows.is_empty() && p=="copilot"{return None}
+            let balance=windows.first().and_then(cards::quota_left);
+            let v = windows.iter().filter_map(|w| w["usedPercent"].as_f64()).fold(0f64, f64::max);
+            Some(row().relative().id(p).control(pages::provider_name(p)).h(px(32.)).px(px(10.)).rounded_full().cursor_pointer().soft(h2).child(place(p)).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Usage(p), *h, placed(p), cx))).child(side::meter(p, v as f32, cx)).when_some(balance,|d,q|d.child(div().ml(px(6.)).text_size(px(12.)).text_color(th.text_2).child(format!("{q} left")))).on_click(cx.listener(|s, _, w, cx| s.go("providers", w, cx))))
         }).collect::<Vec<_>>();
         let ctl = |id: &'static str, ic: &'static str, area: WindowControlArea| { let h = if id == "Close" { th.danger } else { h2 }; row().id(id).control(id).w(px(46.)).h(px(34.)).justify_center().window_control_area(area).soft(h).child(icon(ic, if ic == "square" { 11. } else { 15. }, th.text_2)) };
         let on = self.aside_open; let (ask_bg, ask_fg) = if on { (th.primary, th.on_primary) } else { (th.surface, th.text) };
         // What fits: the window's own buttons always do. First the search box gets small, then the limits go, then the words.
-        let wide = |k: &str, or: f32| { let w = f32::from(placed(k).size.width); if w > 0. { w } else { or } }; let limits: f32 = ["claude", "codex", "antigravity"].into_iter().filter(|p| s.usage[*p]["windows"].is_array()).map(|p| wide(p, 90.) + 6.).sum();
+        let wide = |k: &str, or: f32| { let w = f32::from(placed(k).size.width); if w > 0. { w } else { or } }; let limits: f32 = ["claude", "codex", "antigravity", "copilot"].into_iter().filter(|p| s.usage[*p]["windows"].as_array().is_some_and(|v| *p!="copilot" || !v.is_empty())).map(|p| wide(p, if p=="copilot"{178.}else{90.}) + 6.).sum();
         let left = f32::from(window.viewport_size().width) - 140. - wide("ptabs", 120.) - 42. - if badge.is_some() { 170. } else { 0. } - if need > 0 { 182. } else { 0. } - 36. - 80. - 138. - 110.;
         let (roomy, meters, words) = (left > 202. + limits, left > 40. + limits, left > 40.);
         let needs = || motion::rise(row().gap(px(7.)).h(px(30.)).px(px(12.)).flex_none().rounded_full().bg(th.surface).text_size(px(12.5)).child(motion::pulse(div().size(px(7.)).rounded_full().bg(th.waiting), "needs-dot", 0.35, 1200)).child(if words { format!("{need} {} you", if need == 1 { "agent needs" } else { "agents need" }) } else { need.to_string() }), "needs", -8., 0, cx);
