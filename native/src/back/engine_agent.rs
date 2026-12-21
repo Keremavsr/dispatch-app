@@ -51,6 +51,20 @@ pub fn local_model_of(provider: &str, model: &str) -> String { match provider.st
 fn urlencoding_decode(s: &str) -> String { let b = s.as_bytes(); let mut out = vec![]; let mut i = 0; while i < b.len() { if b[i] == b'%' && let Some(h) = s.get(i + 1..i + 3) && let Ok(x) = u8::from_str_radix(h, 16) { out.push(x); i += 3; continue } out.push(b[i]); i += 1; } String::from_utf8(out).unwrap_or_else(|_| s.into()) }
 
 pub const SCHEDULE_HELP: &str = "Schedules: for recurring or later work, run dispatch schedule add --title \"<short name>\" --why \"<one line for the user>\" --task \"<the message to send>\" [--to <agent>] --every <30m|2h|1d|1w> [--at HH:MM], or --at \"YYYY-MM-DD HH:MM\" for a single run. Dispatch sends the task to that agent on time. Manage them with dispatch schedule list|pause|resume|remove <id> (the boss also approves team leads' schedules with dispatch schedule approve <id>). Only create one when the user asks for repeated or timed work; keep the task self-contained, since the agent may start fresh.";
+/// A new chat starts the boss again from the copy the last chat kept, so its text would stay as old as the first chat.
+/// The boss runs with its template file's text as it is now (a built-in one with the text this version ships); what Dispatch
+/// appends after it (the team) stays. Other agents keep the copy their chats built up.
+fn fresh_from_file(t: &Value) -> Option<Value> {
+    let file = s(&t["file"]); if file.is_empty() { return None }
+    let text = if t["scope"] == "built-in" {
+        let stem = std::path::Path::new(&file.replace('\\', "/")).file_stem()?.to_string_lossy().into_owned();
+        js::read_text(&js::shipped(&format!("builtin-agents/{stem}.md")))?
+    } else if matches!(t["scope"].as_str(), Some("project" | "global")) { js::read_text(std::path::Path::new(&file))? } else { return None };
+    let body = js::trim(&re!(r"^---[\s\S]*?---\s*").replace(&text, "")).to_string(); if body.is_empty() { return None }
+    let old = s(&t["body"]); let team = old.find("\n\n## Your team:").map(|i| old[i..].to_string()).unwrap_or_default();
+    if old.starts_with(&body) && (old.len() == body.len() || old[body.len()..].starts_with("\n\n## Your team:")) { return None }
+    let mut n = t.clone(); n["body"] = format!("{body}{team}").into(); Some(n)
+}
 fn boss_delegation(kind: &str) -> &'static str {
     match kind {
         "solo" => "Work alone: this user wants to talk only to you. Do the work yourself and do not spawn agents, unless the user asks for one in this chat. If a job would clearly go much faster with a team, say so in one line and let the user decide.",
@@ -87,6 +101,7 @@ impl Engine {
     /// Starts an agent's CLI. `saved`: its entry on the operation is already there (a restart or a resume).
     pub fn start_agent(&mut self, name: &str, template: &Value, enlisted_by: Option<&str>, saved: bool, mut resume: bool) -> Result<()> {
         if self.operation.is_none() { self.new_operation(); }
+        let current = if name == "boss" { fresh_from_file(template) } else { None }; let template = current.as_ref().unwrap_or(template);
         if !re!(r"^[a-zA-Z0-9_-]+$").is_match(name) || self.processes.has(name) { bail!("Invalid or duplicate agent name") }
         if let Some(i) = self.exited.iter().position(|n| n == name) { self.exited.remove(i); self.notify("attention", json!({ "name": name, "reason": null })); }
         let provider = s(&template["provider"]); let local = provider == "local" || provider.starts_with("local:");
@@ -187,7 +202,8 @@ impl Engine {
             if !mcp["copilotConfig"].is_null() { let _ = fs::create_dir_all(&dot); if fs::write(&file, mcp["copilotConfig"].to_string()).is_ok() { args.extend(["--additional-mcp-config".into(), format!("@{}", file.display())]); } } else { let _ = fs::remove_file(&file); }
             if let Some(sid) = &session { args.extend(["--session-id".into(), sid.clone()]); }
         }
-        if cli == "codex" { args.push("--no-daemon".into()); }
+        // Codex 0.179 opens a "2026 Codex Recap" choice at start; an agent left on it takes no task, so it is marked as seen.
+        if cli == "codex" { args.extend(["--no-daemon".into(), "-c".into(), "tui.recap_2026_seen=true".into()]); }
         if provider == "antigravity" && resume && !self.demo && let Some(sid) = &session { args.extend(["--conversation".into(), sid.clone()]); } else if provider == "antigravity" { resume = false; }
         if open_code && direct && resume && let Some(sid) = &session { args.extend(["--session".into(), sid.clone()]); } else if open_code { resume = false; }
         if cli == "codex" && resume && let Some(sid) = &session { args.extend(["resume".into(), sid.clone()]); }
@@ -1266,4 +1282,16 @@ fn routing_leaves_chosen_and_custom_providers_alone() {
     assert!(!routable(r#"{"model":"claude-opus-5-5"}"#, &t("claude")));
     assert!(!routable("project:helper", &t("local")));
     assert!(!routable("project:helper", &t("opencode")));
+}
+
+#[test]
+fn the_boss_runs_with_its_template_file_text() {
+    let dir = std::env::temp_dir().join(js::uuid()); fs::create_dir_all(&dir).unwrap(); let f = dir.join("lead.md");
+    fs::write(&f, "---\nname: lead\n---\n\nDo small work yourself.\n").unwrap(); let file = f.to_string_lossy().into_owned();
+    let old = json!({ "scope": "project", "file": file, "body": "Split everything into tasks.\n\n## Your team:\n- coder" });
+    assert_eq!(fresh_from_file(&old).unwrap()["body"], "Do small work yourself.\n\n## Your team:\n- coder");
+    let same = json!({ "scope": "project", "file": file, "body": "Do small work yourself." }); assert!(fresh_from_file(&same).is_none());
+    assert!(fresh_from_file(&json!({ "body": "A temporary agent's own role." })).is_none());
+    assert!(fresh_from_file(&json!({ "scope": "project", "file": dir.join("gone.md").to_string_lossy(), "body": "kept" })).is_none());
+    fs::remove_dir_all(dir).unwrap();
 }
