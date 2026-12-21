@@ -1,0 +1,42 @@
+[
+  [
+    "extract",
+    "Only the second ID: R7, Q4, S8.",
+    "Q4"
+  ],
+  [
+    "normalize",
+    "Lowercase and trim '  TeSt-CaSe  '. Output only result.",
+    "test-case"
+  ],
+  [
+    "dedup",
+    "Keep first occurrences: 4,1,4,2,1,8. Output CSV only.",
+    "4,1,2,8"
+  ],
+  [
+    "units",
+    "Convert 135 minutes into hours and minutes, using zero-padded HH:MM. Output only the result.",
+    "02:15"
+  ],
+  [
+    "logic",
+    "A departs after C. B departs before C. D departs after A. Return only the four letters in departure order.",
+    "BCAD"
+  ],
+  [
+    "creative",
+    "Design a 5x5 minimalist plus icon. Use only dots and #. Both strokes span five cells and are one cell thick. Output just five raw lines.",
+    "..#..\n..#..\n#####\n..#..\n..#.."
+  ],
+  [
+    "review",
+    "Debug a regression. A retry loop starts at n=0 and calls the operation while n<=3, incrementing n after every failure. A permanent failure must trigger exactly three calls. Replace only the comparison operator. Return only the operator.",
+    "<"
+  ],
+  [
+    "schedule",
+    "Resolve conflicting constraints. Four jobs A,B,C,D require 2,3,1,4 minutes respectively on two identical workers. C waits for A. D waits for both B and C. With optimal scheduling, return only the minimum total elapsed minutes as an integer.",
+    "7"
+  ]
+]

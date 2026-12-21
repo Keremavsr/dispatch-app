@@ -493,6 +493,19 @@ fn rank(
         if !(0.0..=100.).contains(&used) {
             return None;
         }
+        // Claude may not start its rolling session clock until the first turn.
+        // Ignore only that empty window, and require a dated shared weekly cap.
+        if p == "claude"
+            && id == "session"
+            && used == 0.
+            && w["resetsAt"].is_null()
+            && v["windows"]
+                .as_array()?
+                .iter()
+                .any(|x| x["id"] == "weekly" && x["resetsAt"].is_string())
+        {
+            continue;
+        }
         let remaining = 100. - used;
         let hours = (js::from_iso(w["resetsAt"].as_str()?)? - now_ms) as f64 / 3600_000.;
         if hours <= 0. {
@@ -934,6 +947,81 @@ mod tests {
         json!({"updatedAt":js::iso(at),"windows":[
  {"id":"primary","usedPercent":100.-left,"resetsAt":js::iso(at+(hours*3600000.)as i64),"windowMinutes":300},
  {"id":"secondary","usedPercent":100.-weekly,"resetsAt":js::iso(at+100*3600000),"windowMinutes":10080}]})
+    }
+    #[test]
+    fn claude_idle_session_needs_an_independent_weekly_limit() {
+        let at = now();
+        let mut v = usage(at, 100., 3., 78.);
+        v["windows"][0]["id"] = json!("session");
+        v["windows"][0]["resetsAt"] = Value::Null;
+        v["windows"][1]["id"] = json!("weekly");
+        let pick = |v: &Value| {
+            rank(
+                "claude",
+                "claude-sonnet-5-5",
+                v,
+                at,
+                3,
+                "balanced",
+                false,
+                0,
+            )
+        };
+        assert!(pick(&v).is_some());
+        v["windows"][1]["usedPercent"] = json!(100);
+        assert!(pick(&v).is_none());
+        v["windows"][1]["usedPercent"] = json!(20);
+        v["windows"][0]["usedPercent"] = json!(1);
+        assert!(pick(&v).is_none());
+        v["windows"][0]["usedPercent"] = json!(0);
+        v["windows"].as_array_mut().unwrap().pop();
+        assert!(pick(&v).is_none());
+    }
+    #[test]
+    #[ignore = "fresh temporary DISPATCH_HOME and benchmark fixture required"]
+    fn isolated_workload_matrix() {
+        let root = PathBuf::from(std::env::var_os("DISPATCH_HOME").unwrap());
+        assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+        assert!(
+            root.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("dispatch-bench-")
+        );
+        fs::create_dir(&root).unwrap();
+        let ws = root.join("ws");
+        fs::create_dir(&ws).unwrap();
+        let (mut e, _) = crate::back::engine::isolated_test_engine(&ws, PathBuf::new());
+        e.demo = true;
+        let dir = e.global_dir();
+        assert!(dir.starts_with(&root));
+        write_pretty(&dir.join("ui.json"), &json!({"usageTracking":true})).unwrap();
+        let t = json!({"provider":"codex","model":"gpt-6.3-astra"});
+        let cfg = json!({"mode":"balanced","claude":false,"antigravity":false});
+        let key = e
+            .account_for("codex", None)
+            .map(|v| s(&v["id"]))
+            .unwrap_or("default".into());
+        write_pretty(
+            &dir.join("usage.json"),
+            &json!({(format!("codex:{key}")):usage(now(),80.,2.,60.)}),
+        )
+        .unwrap();
+        write_pretty(
+            &dir.join("providers.json"),
+            &json!({"codex":{"models":["gpt-6.1-terra","gpt-6.2-sol","gpt-6.3-astra"]}}),
+        )
+        .unwrap();
+        let cases: Value =
+            serde_json::from_str(include_str!("../../tools/effort-workload.json")).unwrap();
+        let mut result = vec![];
+        for row in cases.as_array().unwrap() {
+            let choice = e
+                .choose_route(&cfg, &job(row[1].as_str().unwrap()), &t, true)
+                .expect("eligible task");
+            result.push(json!({"case":row[0],"model":choice.model,"effort":choice.effort}));
+        }
+        write_pretty(&root.join("choices.json"), &json!(result)).unwrap();
     }
     #[test]
     fn effort_depends_on_creativity_risk_and_quota() {

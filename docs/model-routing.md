@@ -27,6 +27,12 @@ Only recorded effort levels are compared, within one model and comparable job cl
 
 For an offline transport test set CLAUDE_BIN and CODEX_BIN to the absolute paths of the native CLIs and run `node native/tools/effort-probe.cjs`. The disposable loopback fixture rejects requests once the model and effort fields can be inspected. PROBE_ULTRA=1 adds an optional diagnostic. With Codex 0.179.0 the custom endpoint received xhigh for Ultra. This does not verify how a subscription backend executes the request.
 
+## Optional paired benchmark
+
+The ignored Rust test isolated_workload_matrix uses the actual selector with a synthetic Codex catalog, fixed remaining limits and the eight cases in native/tools/effort-workload.json. Set DISPATCH_HOME to a nonexistent direct child of the temporary folder named dispatch-bench-<unique id> before running it. It writes choices.json in that directory. Restore the original environment afterwards.
+
+The next step spends subscription usage. In an empty directory containing a copy of choices.json, set DISPATCH_REAL_BENCH=1 and CODEX_BIN to an absolute path to a signed-in Codex binary. Run node with the absolute path of native/tools/effort-workload.cjs. It alternates fixed Astra with the selected model and effort. Set REVERSE_ORDER=1 for a second run in a fresh folder with the same choices. Each run makes 16 calls. Results contain timing and usage counters, with exact answer checks. Keep results local.
+
 ## Offline integration check
 
 On Windows, point ROUTING_TEST_CLI at a built Dispatch CLI, set DISPATCH_HOME to a new, nonexistent directory named dispatch-route-<unique id> directly under the temporary folder and run `cargo test --offline isolated_routing -- --ignored` from native. This uses Node terminal fixtures, simulated usage and the actual CLI inbox and task board. No subscription calls are required.
