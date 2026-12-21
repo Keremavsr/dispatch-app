@@ -21,7 +21,7 @@ function fetchAgentBrowser() {
   const url = `https://github.com/vercel-labs/agent-browser/releases/download/${AGENT_BROWSER}/${asset}`;
   console.log(`Downloading agent-browser ${AGENT_BROWSER}...`);
   const dl = spawnSync('curl', ['-fsSL', '-o', out, url], { stdio: 'inherit' });
-  if (dl.status !== 0) { if (process.env.DISPATCH_VERIFY_HELPERS === '1') throw new Error('Agent browser download failed during verification'); console.warn('agent-browser download failed; the build goes on without it.'); try { fs.rmSync(out, { force: true }); } catch {} return; }
+  if (dl.status !== 0) { if (process.env.DISPATCH_REQUIRE_HELPERS === '1') throw new Error('agent-browser download failed: a release must not ship without it.'); console.warn('agent-browser download failed; the build goes on without it.'); try { fs.rmSync(out, { force: true }); } catch {} return; }
   if (process.platform !== 'win32') fs.chmodSync(out, 0o755);
   fs.writeFileSync(stamp, AGENT_BROWSER);
 }
@@ -32,7 +32,7 @@ function buildBellyflop() {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return;
   const src = path.join(root, 'tools/bellyflop');
   const r = spawnSync('cargo', ['build', '--release', '--manifest-path', path.join(src, 'Cargo.toml')], { cwd: process.platform === 'win32' ? path.join(root, 'native') : root, stdio: 'inherit' });
-  if (r.status !== 0 && process.env.DISPATCH_VERIFY_HELPERS === '1') throw new Error('Bellyflop build failed during verification');
+  if (r.status !== 0 && process.env.DISPATCH_REQUIRE_HELPERS === '1') throw new Error('Bellyflop build failed: a release must not ship without it.');
   if (r.status !== 0) { console.warn('Bellyflop build failed (is Rust installed?); the build goes on without it.'); return; }
   const exe = process.platform === 'win32' ? 'bellyflop.exe' : 'bellyflop';
   fs.copyFileSync(path.join(src, 'target/release', exe), path.join(dir, exe));
