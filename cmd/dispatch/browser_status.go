@@ -55,9 +55,44 @@ func browserRoute(host, direct, relay, chrome string) string {
 	}
 }
 
+// A tab connection and an OS window have independent capabilities. Never
+// suggest another profile when the caller selected a particular application.
+func windowRoute(state string) string {
+	switch state {
+	case "controls":
+		return "Computer Use: refresh the target window and use its controls"
+	case "image":
+		return "Computer Use: verify a fresh window image before each action; text controls unavailable"
+	case "minimized":
+		return "Restore the selected window and check it again before input"
+	case "blocked":
+		return "Window unavailable; check the target and permissions before input"
+	default:
+		return "Check the exact window, then controls or a window image"
+	}
+}
+
+func targetRoute(target, desktop, host, direct, relay, chrome string) string {
+	if target == "browser" {
+		if host != "available" && direct != "available" && (desktop == "controls" || desktop == "image") && !strings.HasPrefix(relay, "extension attached,") {
+			return windowRoute(desktop)
+		}
+		return browserRoute(host, direct, relay, chrome)
+	}
+	if target != "app" && host == "available" {
+		return "Computer Use: confirm " + target + " is listed before selecting it; otherwise check its window"
+	}
+	if target == "chrome" && direct == "available" {
+		return "Direct Chrome connector (verify profile)"
+	}
+	return windowRoute(desktop)
+}
+
 func browserStatus(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("browser status", flag.ContinueOnError)
 	f.SetOutput(out)
+	target := f.String("target", "browser", "requested surface: browser, chrome, brave, edge or app")
+	desktop := f.String("desktop", "unknown", "observed target window: controls, image, minimized, blocked or unknown")
 	host := f.String("host", "unknown", "active Computer Use check: available, unavailable, empty or unknown")
 	direct := f.String("direct", "unknown", "direct Chrome check: available, unavailable or unknown")
 	if err := f.Parse(args); err == flag.ErrHelp {
@@ -73,20 +108,36 @@ func browserStatus(args []string, out io.Writer) error {
 		return fmt.Errorf("invalid client observation")
 	}
 
+	switch *target {
+	case "browser", "chrome", "brave", "edge", "app":
+	default:
+		return fmt.Errorf("invalid target")
+	}
+	switch *desktop {
+	case "unknown", "controls", "image", "minimized", "blocked":
+	default:
+		return fmt.Errorf("invalid desktop observation")
+	}
+	if *target == "app" {
+		fmt.Fprintln(out, "Desktop window (client report):", *desktop)
+		fmt.Fprintln(out, "Suggested route:", windowRoute(*desktop))
+		return nil
+	}
 	relay := browserProbe("http://127.0.0.1:9556/json/version", true)
 	chrome := browserProbe("http://127.0.0.1:9555/json/version", false)
 	fmt.Fprintln(out, "Dispatch extension:", relay)
 	fmt.Fprintln(out, "Dispatch Chrome:", chrome)
-	fmt.Fprintln(out, "Suggested route:", browserRoute(*host, *direct, relay, chrome))
+	fmt.Fprintln(out, "Desktop window (client report):", *desktop)
+	fmt.Fprintln(out, "Suggested route:", targetRoute(*target, *desktop, *host, *direct, relay, chrome))
 	fmt.Fprintln(out, "Computer Use browser host (client report):", *host)
 	fmt.Fprintln(out, "Direct Chrome connector (client report):", *direct)
 	if *host == "unavailable" {
 		fmt.Fprintln(out, "Browser access host unavailable. This affects only Computer Use browser inventory. Keep desktop and direct Chrome checks independent.")
 	}
 	if *host == "unknown" {
-		fmt.Fprintln(out, "Run cua.listBrowsers() in the active client. Pass only status flags, never tabs or URLs.")
+		fmt.Fprintln(out, "Check browser availability in the active client. Pass only status flags, never tabs or URLs.")
 	}
-	if *direct == "available" {
+	if *direct == "available" && (*target == "browser" || *target == "chrome") {
 		fmt.Fprintln(out, "Direct Chrome available independently of Dispatch relay.")
 	}
 	return nil
