@@ -131,7 +131,7 @@ pub struct Engine {
     pub workspace: String, pub needs_folder: bool, pub demo: bool,
     pub operation: Option<Value>,
     pub processes: indexmap_lite::Map<Agent>,
-    pub exited: Vec<String>, pub pending_routes: HashMap<String,i64>, pub pending_asks: HashSet<String>, pub notified: HashSet<String>, pub quiet_notes: HashMap<String, String>,
+    pub exited: Vec<String>, pub quota_starts: HashMap<String,(String,String,(i64,i64,f64))>, pub pending_routes: HashMap<String,i64>, pub pending_asks: HashSet<String>, pub notified: HashSet<String>, pub quiet_notes: HashMap<String, String>,
     pub roster_hint: Vec<String>, pub sent_files: HashSet<String>, pub tg_waiting: i64, /// Whole answers of which the phone got a short form: (button, text).
     pub tg_whole: Vec<(String, String)>, pub tg_told_boss: bool,
     pub board: tasks::Board, term_batch: Vec<(String, String)>, term_timer: Option<TimerId>,
@@ -165,7 +165,7 @@ fn write_pretty(f: &Path, v: &Value) { if let Some(d) = f.parent() { let _ = fs:
 impl Engine {
     fn new(host: Arc<dyn Host>, opts: Opts, me: Handle) -> Self {
         let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], pending_routes: HashMap::new(), pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
+        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], quota_starts:HashMap::new(), pending_routes: HashMap::new(), pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
             roster_hint: vec![], servers_bridge: Default::default(), connector_hub: None, sent_files: HashSet::new(), tg_waiting: 0, tg_whole: vec![], tg_told_boss: false, board: tasks::Board::default(), term_batch: vec![], term_timer: None, installed: HashMap::new(), watcher: None, era_no: 0, added: HashSet::new(), intervals: vec![], serial: 0, local: super::local_ai::LocalAi::new(super::local_ai::Vault::default()), shells: Default::default(), shell_seq: 0, side: None, lsp: None, media_stop: None, outputs_offset: 0, code_index: None, gallery: Default::default(), index_timer: None, account_moves: HashMap::new(), mock_previous: None }
     }
 
@@ -310,7 +310,14 @@ impl Engine {
     fn task_event(&mut self, channel: &str, v: &Value) {
         self.board_open(); let t = now();
         let changed = match channel {
-            "message" => { let leads: HashMap<String, Option<String>> = self.roster().iter().map(|a| { let n = s(&a["name"]); (n.clone(), self.lead_of(&n)) }).collect(); self.board.message(v, |n| leads.get(n).cloned().flatten(), t) }
+            "message" => { let leads: HashMap<String, Option<String>> = self.roster().iter().map(|a| { let n = s(&a["name"]); (n.clone(), self.lead_of(&n)) }).collect(); let mut card=v.clone();
+                if let Some(agent)=self.agent(&s(&v["to"])) {
+                    card["assignedProvider"]=agent.template["provider"].clone();
+                    card["assignedModel"]=agent.template["model"].clone();
+                }
+                let changed=self.board.message(&card, |n| leads.get(n).cloned().flatten(), t);
+                if changed && js::truthy(&v["id"]){self.observe_route_card(v,t);}
+                changed }
             "attention" if js::truthy(&v["name"]) => self.board.attention(&s(&v["name"]), &s(&v["reason"]), t),
             "exit" => self.board.stopped(&s(v), "Exited", t),
             "agent-action" if matches!(v["action"].as_str(), Some("stop" | "dismiss" | "restart")) => self.board.stopped(&s(&v["name"]), if v["action"] == "restart" { "Restarted" } else { "Stopped" }, t),

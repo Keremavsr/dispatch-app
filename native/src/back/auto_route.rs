@@ -1,6 +1,9 @@
 //! The planner only ranks observed subscription windows. It cannot purchase usage,
 // enable a provider or grant a tool. No task contents are logged.
 use super::*;
+#[path = "route_evidence.rs"]
+mod evidence;
+use evidence::{Field, History};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
@@ -8,6 +11,7 @@ const PROVIDERS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 #[derive(Clone, Debug)]
 struct Job {
+    field: Field,
     level: u8,
     role: Option<&'static str>,
     pinned: bool,
@@ -238,7 +242,25 @@ fn job(text: &str) -> Job {
     } else {
         None
     };
+    let field = Field::detect(&lower, &words, code, social, analysis, operations);
+    let level = if phrase(&[
+        "from figma",
+        "referans görselden",
+        "from screenshot",
+        "formal proof",
+        "matematiksel ispat",
+        "matematiksel kanıt",
+        "complex data pipeline",
+        "karmaşık veri hattı",
+        "çelişkili gereksinim",
+        "çok aşamalı veri",
+    ]) {
+        4
+    } else {
+        level.max(field.floor())
+    };
     Job {
+        field,
         level,
         role,
         pinned,
@@ -248,6 +270,7 @@ fn job(text: &str) -> Job {
 
 #[derive(Debug, Clone)]
 struct Pick {
+    evidence: String,
     provider: String,
     model: String,
     effort: String,
@@ -258,7 +281,7 @@ struct Pick {
 impl Pick {
     fn label(&self) -> String {
         format!(
-            "{} · {} · {:.1}% left, resets in {:.1}h",
+            "{} · {} · {:.1}% left, resets in {:.1}h{}",
             self.model,
             if self.effort.is_empty() {
                 "default"
@@ -266,7 +289,8 @@ impl Pick {
                 &self.effort
             },
             self.remaining,
-            self.hours
+            self.hours,
+            self.evidence
         )
     }
 }
@@ -277,6 +301,7 @@ fn tier(p: &str, m: &str) -> Option<u8> {
         "claude" if m.starts_with("claude-haiku-") => 1,
         "claude" if m.starts_with("claude-sonnet-") => 3,
         "claude" if m.starts_with("claude-opus-") => 4,
+        "claude" if m == "claude-fable-5-2" => 4,
         "codex" if m.starts_with("gpt-") && m.ends_with("-terra") => 2,
         "codex" if m.starts_with("gpt-") && m.ends_with("-sol") => 3,
         "codex" if m.starts_with("gpt-") && m.ends_with("-astra") => 4,
@@ -308,6 +333,11 @@ fn rank(
     load: usize,
 ) -> Option<Pick> {
     let cost = tier(p, m)?;
+    let fable = m == "claude-fable-5-2";
+    if fable && work < 4 && mode != "maximum" {
+        return None;
+    }
+    let mut specific = false;
     let age = now_ms - js::from_iso(v["updatedAt"].as_str()?)?;
     let ttl = if p == "antigravity" {
         2 * 3600_000
@@ -337,6 +367,18 @@ fn rank(
             && !id.starts_with("gemini")
         {
             continue;
+        }
+        if p == "claude"
+            && (id == "weekly-fable" || id == "weekly-opus" || id == "weekly-sonnet")
+            && !m.split('-').nth(1).is_some_and(|k| id.ends_with(k))
+        {
+            continue;
+        }
+        if p == "claude"
+            && (id == "weekly-fable"
+                || (id.starts_with("weekly-scoped-") && label.contains("fable")))
+        {
+            specific = true
         }
         if p == "claude"
             && id.starts_with("weekly-scoped-")
@@ -378,7 +420,9 @@ fn rank(
         if budget <= 0. {
             return None;
         }
-        let need = (0.25 + 0.13 * (work as f64).powi(2)) * (cost as f64 / 2.5);
+        let need = (0.25 + 0.13 * (work as f64).powi(2))
+            * (cost as f64 / 2.5)
+            * if fable { 1.5 } else { 1. };
         if budget < need {
             return None;
         }
@@ -391,7 +435,7 @@ fn rank(
             reset = hours;
         }
     }
-    if minimum > 100. {
+    if minimum > 100. || (fable && !specific) {
         return None;
     }
     let target = match mode {
@@ -406,6 +450,11 @@ fn rank(
     let score = quality + 32. * tight - 24. * pressure
         + 30. * urgency * (1. + tight.min(0.))
         + if active { 3. } else { 0. }
+        - if fable {
+            if mode == "economy" { 7. } else { 3. }
+        } else {
+            0.
+        }
         - load as f64 * 5.
         - age.max(0) as f64 / ttl as f64 * 6.;
     let effort = if p == "antigravity" || cost == 1 {
@@ -418,6 +467,7 @@ fn rank(
         "medium"
     };
     Some(Pick {
+        evidence: String::new(),
         provider: p.into(),
         model: m.into(),
         effort: effort.into(),
@@ -489,6 +539,8 @@ impl Engine {
         let catalog = js::read_json(&self.global_dir().join("providers.json")).unwrap_or_default();
         let mut best: Option<Pick> = None;
         let stamp = now();
+        let history = History::load(&self.dot(), self.board.routing_cards(), j, stamp);
+        let seed = js::uuid();
         for p in PROVIDERS {
             if c[p] == false || !self.provider_enabled(p) || !self.provider_installed(p) {
                 continue;
@@ -546,22 +598,34 @@ impl Engine {
                 }
                 models.retain(|m| t["model"] == *m);
             }
-            if models.is_empty() && p == active {
+            if models.is_empty() && p == active && (boss || c["manualDepartment"] == true) {
                 models.push(t["model"].as_str().unwrap_or(""));
             }
             for m in models {
-                if let Some(pick) = rank(
+                if let Some(mut pick) = rank(
                     p,
                     m,
                     v,
                     stamp,
                     j.level,
                     &s(&c["mode"]),
-                    active == p && t["model"] == m,
+                    boss && active == p && t["model"] == m,
                     load,
-                ) && best.as_ref().is_none_or(|b| pick.score > b.score)
-                {
-                    best = Some(pick)
+                ) {
+                    let (learned, n) = history.bonus(p, m);
+                    let prior = evidence::prior(j, m, &s(&c["mode"]));
+                    pick.score += learned + prior;
+                    if n >= 3 {
+                        pick.evidence = format!(" · {n} reviewed ({learned:+.1})")
+                    } else if prior > 0. {
+                        pick.evidence = " · task fit".into()
+                    }
+                    if best
+                        .as_ref()
+                        .is_none_or(|b| evidence::wins(&pick, b, &seed))
+                    {
+                        best = Some(pick)
+                    }
                 }
             }
         }
@@ -1010,6 +1074,31 @@ mod tests {
         }
         e.set_routing(&json!({"claude":false})).unwrap();
         assert_eq!(e.route_worker(t.clone(), task), t);
+        e.set_routing(&json!({"claude":true})).unwrap();
+        let at = now();
+        for (key, v) in readings.as_object_mut().unwrap() {
+            *v = usage(at, 70., 3., 90.);
+            if key.starts_with("claude:") {
+                v["windows"].as_array_mut().unwrap().push(json!({"id":"weekly-scoped-0","label":"Weekly Fable","windowMinutes":10080,"resetsAt":js::iso(at+36000000),"usedPercent":3}));
+            }
+        }
+        write_pretty(&dir.join("usage.json"), &readings).unwrap();
+        write_pretty(&dir.join("providers.json"),&json!({"claude":{"models":["claude-sonnet-5-5","claude-opus-5-5","claude-fable-5-2"]},"codex":{"models":["gpt-6.2-sol","gpt-6.3-astra"]}})).unwrap();
+        let architecture = "Çelişen şartnameler için yeni mimari tasarla";
+        let migration = "Implement code migration to Rust";
+        let f = e.route_worker(t.clone(), architecture);
+        assert_eq!(f["model"], "claude-fable-5-2");
+        let astra = e.route_worker(f.clone(), migration);
+        assert_eq!(astra["model"], "gpt-6.3-astra");
+        e.switch_to(&json!({"provider":"claude"}), Some(&f))
+            .unwrap();
+        assert_eq!(
+            e.agent("boss").unwrap().template["model"],
+            "claude-fable-5-2"
+        );
+        e.switch_to(&json!({"provider":"codex"}), Some(&astra))
+            .unwrap();
+        assert_eq!(e.agent("boss").unwrap().template["model"], "gpt-6.3-astra");
         e.manual_route().unwrap();
         assert_eq!(e.routing()["auto"], false);
         assert_eq!(e.routing()["hints"], true);

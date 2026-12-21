@@ -38,6 +38,7 @@ pub fn parse_claude(data: &Value, plan: &Value) -> Value {
     let scoped: Vec<&Value> = data["limits"].as_array().into_iter().flatten().filter(|l| l["kind"] == "weekly_scoped").collect();
     if !scoped.is_empty() { for (i, l) in scoped.iter().enumerate() { let name = [&l["scope"]["model"]["display_name"], &l["scope"]["surface"]["display_name"]].into_iter().find(|v| truthy(v)).map_or("scoped".into(), |v| lit(Some(v))); add(&mut windows, &format!("weekly-scoped-{i}"), &format!("Weekly {name}"), l, Some(10080)); } }
     else { add(&mut windows, "weekly-opus", "Weekly Opus", &data["seven_day_opus"], Some(10080)); add(&mut windows, "weekly-sonnet", "Weekly Sonnet", &data["seven_day_sonnet"], Some(10080)); }
+    if !windows.iter().any(|w|text(&w["label"]).to_lowercase().contains("fable")) { add(&mut windows,"weekly-fable","Weekly Fable",&data["seven_day_fable"],Some(10080)); }
     if windows.is_empty() { for (i, l) in data["limits"].as_array().into_iter().flatten().enumerate() { add(&mut windows, &format!("limit-{i}"), if l["group"] == "session" { "Session (5h)" } else { "Weekly" }, l, None); } }
     let mut o = Map::new(); o.insert("provider".into(), "claude".into()); set(&mut o, "plan", Some(plan.clone())); o.insert("windows".into(), windows.into()); o.insert("source".into(), "Anthropic OAuth usage endpoint".into()); o.into()
 }

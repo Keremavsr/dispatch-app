@@ -34,7 +34,7 @@ impl Board {
             // The same task arriving again (a replay after a restart, a resend) is the card it already has, not a new one.
             if truthy(&m["id"]) && self.tasks.iter().any(|t| t["id"] == m["id"]) { return false }
             if let Some(t) = self.of(&to) { close(t, "done", Some("Superseded"), now); } let id = if truthy(&m["id"]) { m["id"].clone() } else { format!("{to}-{now}").into() }; let body = text(&m["text"]);
-            self.tasks.push(json!({ "id": id, "agent": to, "lead": from, "title": title_of(&body), "text": body, "startedAt": if truthy(&m["time"]) { m["time"].clone() } else { iso(now).into() }, "status": "working", "endedAt": null })); return self.commit()
+            self.tasks.push(json!({ "id": id, "agent": to, "lead": from, "title": title_of(&body), "text": body, "assignedModel":m["assignedModel"], "assignedProvider":m["assignedProvider"], "startedAt": if truthy(&m["time"]) { m["time"].clone() } else { iso(now).into() }, "status": "working", "endedAt": null })); return self.commit()
         }
         // A replayed plain send can arrive after a new assignment or a restart.
         if truthy(&m["id"]) && self.tasks.iter().any(|t| t["finalMessageId"] == m["id"] && is(t,"agent",&from) && is(t,"lead",&to)) { return false }
@@ -82,6 +82,12 @@ impl Board {
     pub fn stopped(&mut self, name: &str, reason: &str, now: i64) -> bool { let Some(t) = self.of(name) else { return false }; close(t, "stopped", Some(reason), now); self.commit() }
     /// Cards still open for agents that are no longer around.
     pub fn reconcile(&mut self, gone: impl Fn(&str) -> bool, now: i64) -> bool { if self.from.is_none() { return false } let mut any = false; for t in &mut self.tasks { if open(t) && gone(t["agent"].as_str().unwrap_or("")) { close(t, "stopped", Some("Stopped"), now); any = true; } } any && self.commit() }
+    pub(super) fn record_session_delta(&mut self,id:&str,points:f64){
+        if let Some(c)=self.tasks.iter_mut().find(|c|c["id"]==id && c["status"]=="done"){
+            c["sessionDeltaPoints"]=json!(points);self.commit();
+        }
+    }
+    pub(super) fn routing_cards(&self)->&[Value]{&self.tasks}
     pub fn list(&self) -> Vec<Value> { self.tasks.clone() }
 }
 
