@@ -1,6 +1,7 @@
-0.2.14
-- **Claude's questions are in the chat again.** With the newest Claude Code a question stayed in the terminal; now it shows up in the chat right away, and messages wait until it is answered.
-- **The Team list is tidy.** The helpers an agent starts lie on its own card instead of a black gap under it, and they go when its work is done.
-- **Codex Boss can receive messages during a turn.** Enable Codex App Server in Settings for an auto-approved Boss signed in with ChatGPT. This experimental chat mode keeps the terminal option available.
-- **Read agent reports as they arrive.** Use dispatch tasks --results. Select a template by scope and name and set the provider, model or tools for one run.
-- **Find local tools and skills.** Use dispatch capabilities to check availability without starting services.
+0.2.15
+- **Boss can use the computer itself.** Bellyflop is always available to the Boss, so with "agent itself" it does the steps and with a helper it hands the job over.
+- **Windows that would not read now work.** When Windows cannot list an app's controls (WhatsApp and similar), Bellyflop reads the window from its picture instead of stopping.
+- **Lighter sessions.** Bellyflop's guide loads only when it is used, which saves about 550 tokens per Boss session.
+- **Effort levels match each model.** The effort menu shows what the selected model really offers, including xhigh, max and ultra for GPT models.
+- **Quieter task updates.** Interim progress no longer wakes the lead, late replies stay on their own card, a repeated assignment is ignored, and dispatch tasks --usage shows tokens per task.
+- **Copilot credits in the usage bar.** The live Copilot balance and its reset time show next to the Codex limits.

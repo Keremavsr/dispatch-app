@@ -12,7 +12,8 @@ const DAEMON_CONFIG: &str = r#"{"action_policy":null,"confirm_actions":null,"deb
 pub const DISPATCH_CHROME_PORT: u16 = 9555;
 const NO_WINDOW: u32 = 0x0800_0000; const DETACHED: u32 = 0x0000_0008;
 static OVERLAY: &str = include_str!("browser_assets/browser-overlay.js");
-static LOGO_PNG: &[u8] = include_bytes!("browser_assets/logo-dispatch.png");
+// The page overlay shows Bellyflop's own icon, so moving between the desktop and the browser looks the same to the user.
+static LOGO_PNG: &[u8] = include_bytes!("../../../tools/bellyflop/assets/icon96.png");
 static DAEMONS: LazyLock<Mutex<HashMap<String, std::process::Child>>> = LazyLock::new(Default::default);
 static LOGO: LazyLock<String> = LazyLock::new(|| image::load_from_memory(LOGO_PNG).ok().map(|i| { let h = (i.height() as f64 * 32. / i.width().max(1) as f64).round().max(1.) as u32; let r = i.resize_exact(32, h, image::imageops::FilterType::Lanczos3); let mut out = std::io::Cursor::new(vec![]); let _ = r.write_to(&mut out, image::ImageFormat::Png); format!("data:image/png;base64,{}", B64.encode(out.into_inner())) }).unwrap_or_default());
 
