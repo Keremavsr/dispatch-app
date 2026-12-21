@@ -20,11 +20,27 @@ func TestLiveRoundTrip(t *testing.T) {
 	if name == "" {
 		t.Skip("select one provider after checking subscription limits")
 	}
+	if name == "switch" {
+		dir := t.TempDir()
+		codex := echoTrial(t, "codex", dir)
+		claude := echoTrial(t, "claude", dir)
+		codex(1)
+		claude(1)
+		codex(2)
+		claude(2)
+		return
+	}
+	trial := echoTrial(t, name, t.TempDir())
+	trial(1)
+	trial(2)
+}
+
+func echoTrial(t *testing.T, name, dir string) func(int) {
+	t.Helper()
 	bin, err := Binary(name)
 	if err != nil {
 		t.Fatal("missing client")
 	}
-	dir := t.TempDir()
 	var id [5]byte
 	if _, err = rand.Read(id[:]); err != nil {
 		t.Fatal(err)
@@ -33,6 +49,9 @@ func TestLiveRoundTrip(t *testing.T) {
 	opts := Options{Prompt: "Plain text echo test. Do not use tools or read files. Reply with only " + expected}
 	var flags []string
 	switch name {
+	case "codex":
+		opts.Model = "gpt-6.1-terra"
+		flags = []string{"--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only"}
 	case "claude":
 		opts.Model = "haiku"
 		flags = []string{"--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--permission-mode", "dontAsk"}
@@ -55,10 +74,12 @@ func TestLiveRoundTrip(t *testing.T) {
 	default:
 		t.Fatal("unsupported test provider")
 	}
-	for turn := 1; turn <= 2; turn++ {
+	return func(turn int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 		args := Args(name, opts)
-		if name == "opencode" {
+		if name == "codex" {
+			args = append([]string{"exec"}, append(flags, args[1:]...)...)
+		} else if name == "opencode" {
 			args = append([]string{"run"}, append(flags, args[1:]...)...)
 		} else {
 			args = append(flags, args...)

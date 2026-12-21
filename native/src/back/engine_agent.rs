@@ -1007,6 +1007,7 @@ impl Engine {
         if name != "boss" && id.is_some() { bail!("Only Boss chats can be resumed") }
         let target = id.and_then(|i| self.read_chat(name, i)); if id.is_some() && target.is_none() { bail!("Chat not found") }
         let provider = s(&sv["provider"]);
+        if let Some(t) = &target && t["provider"].as_str().is_some_and(|p| p!=provider) { bail!("Switch to the original provider before resuming this chat.") }
         if let Some(t) = &target && !self.demo && (!js::truthy(&t["sessionId"]) || !(["claude", "codex", "antigravity", "opencode", "local", "copilot"].contains(&provider.as_str()) || provider.starts_with("local:"))) { bail!("Cannot resume this {provider} chat: provider session ID or resume support is unavailable.") }
         let queued: Vec<Item> = if let Some(mut old) = self.processes.remove(name) { self.clear(old.timer.take()); self.set_attention_of(name, &mut old, None); old.kill(); old.in_flight.into_iter().chain(old.queue).filter(|x| !x.file.ends_with(".rpc-pending")).collect() } else { vec![] };
         let chat = match &target { Some(t) => t.clone(), None => self.create_chat(name) };

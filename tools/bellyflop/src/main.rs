@@ -44,7 +44,8 @@ struct Shot { area: RECT, w: u32, h: u32 }
 struct Agent {
     uia: Uia,
     last: Option<Snapshot>,
-    wins: Vec<HWND>,
+    wins: Vec<(HWND,u32)>,
+    target: Option<(HWND,u32)>,
     shot: Option<Shot>,
     /// look with all: true lists a browser's tabs and toolbars too
     all: bool,
@@ -91,7 +92,28 @@ fn is_browser(exe: &str) -> bool {
 fn center(r: &RECT) -> POINT { POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } }
 
 impl Agent {
-    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], shot: None, all: false, found: std::collections::HashMap::new(), goggles: goggles::Finder::default() }) }
+    fn new() -> Res<Self> { Ok(Agent { uia: Uia::new()?, last: None, wins: vec![], target: None, shot: None, all: false, found: std::collections::HashMap::new(), goggles: goggles::Finder::default() }) }
+
+    fn select_target(&mut self, h: HWND) {
+        let id = (h, win::pid(h));
+        if self.target != Some(id) {
+            self.last = None;
+            self.shot = None;
+            self.found.clear();
+            self.target = Some(id);
+        }
+    }
+    fn check_target(&self) -> Res<()> {
+        if let Some((h,pid)) = self.target {
+            if pid == 0 || win::pid(h) != pid {
+                return Err("TARGET_CLOSED: the selected window closed. No other window was read. Call windows to select a new target.".into());
+            }
+            if win::foreground() != h {
+                return Err("TARGET_CHANGED: focus moved. Check windows and focus the intended window before continuing.".into());
+            }
+        }
+        Ok(())
+    }
 
     /// Reads the screen. With a baseline of the same window, answers with the changes.
     fn observe(&mut self, full: bool, settle: bool) -> Res<String> {
@@ -100,17 +122,20 @@ impl Agent {
         let mut waited = false;
         loop {
             let fg = win::foreground();
+            self.check_target()?;
             // a window in front but parked off every monitor (a link opened in a hidden browser window): show it
             if win::off_screen(fg) && win::bring_on_screen(fg) { sleep(Duration::from_millis(400)); }
             let roots = win::roots();
             self.uia.browser = !self.all && is_browser(&win::exe(fg));
             if roots.is_empty() { self.last = None; return Ok("No window is in front (desktop).".into()); }
             let mut snap = self.uia.snapshot(&roots, win::header(fg))?;
+            self.check_target()?;
             if settle && self.uia.browser {
                 // a page keeps changing while it loads: wait until two reads agree (at most ~3 s)
                 let t0 = Instant::now();
                 while t0.elapsed() < Duration::from_millis(2500) {
                     sleep(Duration::from_millis(300));
+                    self.check_target()?;
                     let again = self.uia.snapshot(&win::roots(), win::header(win::foreground()))?;
                     let same = again.nodes.len() == snap.nodes.len() && again.header == snap.header;
                     snap = again;
@@ -185,6 +210,7 @@ impl Agent {
                 if snap.drawn || snap.nodes.len() < BLIND { t.push_str("\n"); t.push_str(if seen { GOGGLES_FIRST } else { BLIND_FIRST }); }
                 t
             };
+            self.check_target()?;
             self.last = Some(snap);
             return Ok(text);
         }
@@ -207,6 +233,7 @@ impl Agent {
             settings::log(&format!("busy before \"{status}\": another Bellyflop held the screen for 25 s"));
             return Ok("BUSY: another agent is using this computer right now. Wait a little and try again, or tell the user.".into());
         };
+        self.check_target()?;
         settings::claim_screen();
         input::TOOK_OVER.store(false, Ordering::SeqCst);
         overlay::ESC.store(false, Ordering::SeqCst);
@@ -470,10 +497,10 @@ impl Agent {
     }
 
     fn windows(&mut self) -> Res<Value> {
-        self.wins = win::listed();
+        self.wins = win::listed().into_iter().map(|h| (h,win::pid(h))).collect();
         let fg = win::foreground();
         let mut s = String::from("Open windows (front to back):\n");
-        for (i, h) in self.wins.iter().enumerate() {
+        for (i, (h,_)) in self.wins.iter().enumerate() {
             s.push_str(&format!("[w{}] \"{}\" ({}){}{}\n", i + 1, short(&win::title(*h), 80), win::exe(*h), if *h == fg { " in front" } else { "" }, if win::off_screen(*h) { " (off screen: focus moves it onto the screen)" } else { "" }));
         }
         Ok(text(s))
@@ -481,14 +508,18 @@ impl Agent {
 
     fn focus(&mut self, args: &Value) -> Res<Value> {
         let q = args["window"].as_str().ok_or("window is required: w2 from windows, or part of its title or program name")?.trim().to_string();
-        if self.wins.is_empty() || !q.starts_with('w') { self.wins = win::listed(); }
+        if q.is_empty() { return Err("Specify a window.".into()); }
         let h = if let Some(n) = q.strip_prefix('w').and_then(|n| n.parse::<usize>().ok()) {
-            self.wins.get(n.wrapping_sub(1)).copied()
+            self.wins.get(n.wrapping_sub(1)).copied().filter(|(h,p)| *p!=0 && win::pid(*h)==*p).map(|(h,_)|h)
         } else {
             let l = q.to_lowercase();
-            self.wins.iter().copied().find(|h| win::title(*h).to_lowercase().contains(&l) || win::exe(*h).to_lowercase().contains(&l))
+            let mut candidates = win::listed().into_iter().filter(|h| win::title(*h).to_lowercase().contains(&l) || win::exe(*h).to_lowercase().contains(&l));
+            let first = candidates.next();
+            if candidates.next().is_some() { return Err("Multiple matching windows. Call windows and specify a unique w-number.".into()); }
+            first
         }.ok_or_else(|| format!("No open window matches '{q}'. Call windows to see them."))?;
         let name = win::title(h);
+        self.select_target(h);
         overlay::status(&format!("Switching to “{}”", short(&name, 40)));
         if !win::focus(h) { return Err(format!("Windows did not let me bring '{name}' to the front.")); }
         // a window parked off every monitor cannot be clicked, scrolled or seen: put it where it can
@@ -522,6 +553,7 @@ impl Agent {
             sleep(Duration::from_millis(150));
         }
         sleep(Duration::from_millis(700));
+        self.select_target(win::foreground());
         Ok(text(self.observe(true, false)?))
     }
 
@@ -587,7 +619,7 @@ impl Agent {
             let out = match self.call(name, st) {
                 Ok(v) => v["content"][0]["text"].as_str().unwrap_or("").to_string(),
                 Err(e) => {
-                    let now = self.since(before)?;
+                    let now = "Check the target before continuing.";
                     let ok = if done.is_empty() { "nothing".to_string() } else { done.join(", ") };
                     return Ok(text(format!("Step {} ({brief}) failed: {e}\nThe steps after it were skipped. Done before it: {ok}.\n{now}", i + 1)));
                 }
@@ -608,6 +640,13 @@ impl Agent {
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Res<Value> {
+        if name=="look" && !args["window"].is_string() {
+            self.check_target()?;
+            self.select_target(win::foreground());
+        } else if !matches!(name,"focus"|"open"|"windows"|"look"|"do") {
+            if self.target.is_none() { self.select_target(win::foreground()); }
+            self.check_target()?;
+        }
         match name {
             "look" => {
                 if let Some(wn) = args["window"].as_str() { return self.focus(&json!({ "window": wn })); }

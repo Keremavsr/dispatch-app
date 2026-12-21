@@ -251,7 +251,7 @@ impl Engine {
     pub fn create_chat(&mut self, name: &str) -> Value {
         let provider = self.saved(name).map(|a| s(&a["provider"])).unwrap_or_default();
         let session = if self.demo || provider == "claude" || provider == "copilot" { Value::from(js::uuid()) } else { Value::Null };
-        let chat = json!({ "id": js::uuid(), "title": "New chat", "sessionId": session, "created": js::iso(now()), "messages": [] });
+        let chat = json!({ "id": js::uuid(), "title": "New chat", "provider": provider, "sessionId": session, "created": js::iso(now()), "messages": [] });
         self.write_chat(name, &chat);
         if let Some(sv) = self.saved_mut(name) { sv["chatId"] = chat["id"].clone(); sv["sessionId"] = chat["sessionId"].clone(); }
         self.save_operation(); chat

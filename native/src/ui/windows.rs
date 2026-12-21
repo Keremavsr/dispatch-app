@@ -12,7 +12,7 @@ fn note(x: impl Into<SharedString>, cx: &App) -> Div { div().text_size(px(13.)).
 /// What a small window is for.
 pub enum Kind { Model(Option<Rc<dyn Fn(String, &mut App)>>), Team, Boss, Switch }
 pub enum Done { Closed, Model(String), Boss }
-pub struct Sheet { store: Entity<Store>, kind: Kind, name: Entity<InputState>, scope: String, source: String, file: String, provider: String, model: String, by_account: bool, accounts: Vec<Value>, account: String, busy: bool, writing: bool, _sub: Subscription }
+pub struct Sheet { store: Entity<Store>, kind: Kind, name: Entity<InputState>, scope: String, source: String, file: String, provider: String, model: String, by_account: bool, resume_provider: bool, accounts: Vec<Value>, account: String, busy: bool, writing: bool, _sub: Subscription }
 impl EventEmitter<Done> for Sheet {}
 impl EventEmitter<Ask> for Sheet {}
 impl Sheet {
@@ -25,7 +25,7 @@ impl Sheet {
             Kind::Switch => { by_account = matches!(provider.as_str(), "claude" | "codex"); let p = provider.clone(); if by_account { ask(&store.clone(), "accounts:list", json!([p]), window, cx, |s: &mut Self, r, _, _| if let Ok(v) = r { s.accounts = v["accounts"].as_array().or(v.as_array()).cloned().unwrap_or_default(); s.account = s.accounts.iter().find(|a| a["active"] == json!(true)).or(s.accounts.first()).map(|a| g(a, "id")).unwrap_or_default(); }); } model = CLIS.iter().find(|c| **c != provider).map(|c| c.to_string()).unwrap_or_default(); }
             _ => {}
         }
-        Self { store, kind, name, scope: "project".into(), source: "template".into(), file, provider, model, by_account, accounts: vec![], account: String::new(), busy: false, writing: false, _sub: sub }
+        Self { store, kind, name, scope: "project".into(), source: "template".into(), file, provider, model, by_account, resume_provider:false, accounts: vec![], account: String::new(), busy: false, writing: false, _sub: sub }
     }
     fn word(&self, cx: &App) -> String { self.name.read(cx).value().trim().to_string() }
     fn ready(&self, cx: &App) -> bool { !self.busy && match self.kind { Kind::Model(_) | Kind::Team => !self.word(cx).is_empty(), Kind::Boss if self.writing => !self.word(cx).is_empty(), Kind::Boss => self.source != "template" || (!self.file.is_empty() && !self.model.is_empty()), Kind::Switch => !(if self.by_account { &self.account } else { &self.model }).is_empty() } }
@@ -39,7 +39,7 @@ impl Sheet {
             Kind::Boss if self.source != "template" => ("boss:change", json!([null, self.source])),
             Kind::Boss => { let mut b = bosses(&self.store.read(cx).templates).into_iter().find(|b| g(b, "file") == self.file).unwrap_or_else(|| json!({})); b["provider"] = json!(self.provider); b["model"] = json!(self.model); ("boss:change", json!([b])) }
             Kind::Switch if self.by_account => ("boss:switch", json!([{ "provider": self.provider, "accountId": self.account }])),
-            Kind::Switch => ("boss:switch", json!([{ "provider": self.model }])),
+            Kind::Switch => ("boss:switch", json!([{ "provider": self.model, "resume":self.resume_provider && matches!(self.model.as_str(),"codex"|"claude") }])),
         };
         self.busy = true; cx.notify();
         ask(&self.store.clone(), channel, args, window, cx, move |s: &mut Self, r, _, cx| { s.busy = false; match r {
@@ -53,7 +53,7 @@ impl Sheet {
         let th = t(cx); let on = key == if self.by_account { self.account.clone() } else { self.model.clone() };
         row().id(("switch", i)).control(name.clone()).flex_none().w_full().px(px(12.)).py(px(9.)).gap(px(10.)).rounded(px(th.shape.sm)).cursor_pointer().when(on, |d| d.bg(th.selected)).when(!on, |d| d.soft(th.hover)).children(mark)
             .child(col().min_w_0().gap(px(2.)).child(row().gap(px(8.)).text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(name).when(current, |d| d.child(div().px(px(7.)).rounded_full().border_1().border_color(th.line_strong).text_size(px(11.)).text_color(th.text_2).child("Current")))).when(!small.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(th.text_3).child(small)))).child(div().flex_1()).when(on, |d| d.child(icon("check", 14., th.text)))
-            .on_click(cx.listener(move |s, _, _, cx| { if s.busy { return } if s.by_account { s.account = key.clone(); } else { s.model = key.clone(); } cx.notify(); })).into_any_element()
+            .on_click(cx.listener(move |s, _, _, cx| { if s.busy { return } if s.by_account { s.account = key.clone(); } else { s.model = key.clone(); s.resume_provider=false; } cx.notify(); })).into_any_element()
     }
 }
 impl Render for Sheet {
@@ -84,9 +84,13 @@ impl Render for Sheet {
             }
             Kind::Switch => {
                 let p = self.provider.clone(); let can = matches!(p.as_str(), "claude" | "codex");
-                body = body.child(note(if self.by_account { format!("Restart boss on {p} with another account (resumes the session if available).") } else { "Restart boss on a different provider (starts a fresh session).".into() }, cx));
+                body = body.child(note(if self.by_account { format!("Restart boss on {p} with another account (resumes the session if available).") } else { if self.resume_provider {"Restore this provider’s previous chat, model, tools and permissions for the same account.".into()} else {"Start a new chat on a different provider.".into()} }, cx));
                 if can { let me = cx.entity().downgrade(); let first = format!("Switch {p} account"); body = body.child(div().flex().child(segment("switch-mode", &[(&first, None), ("Switch provider", None)], if self.by_account { 0 } else { 1 }, false, move |i, _, cx| { let _ = me.update(cx, |s, cx| if !s.busy { s.by_account = i == 0; cx.notify(); }); }, cx))); }
                 let mut lines = vec![];
+                if !self.by_account && matches!(self.model.as_str(),"claude"|"codex") {
+                    let me=cx.entity().downgrade();
+                    body=body.child(div().flex().child(segment("switch-session",&[("New chat",None),("Resume previous",None)],usize::from(self.resume_provider),false,move |i,_,cx| {let _=me.update(cx,|s,cx|if !s.busy{s.resume_provider=i==1;cx.notify();});},cx)));
+                }
                 if self.by_account { for (i, a) in self.accounts.clone().iter().enumerate() { let small = [g(a, "email"), g(a, "plan")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "); lines.push(self.line(i, g(a, "id"), None, g(a, "label"), small, a["active"] == json!(true), cx)); } if self.accounts.len() <= 1 { lines.push(note(format!("Add more {p} accounts in Providers to switch between them here."), cx).px(px(12.)).py(px(6.)).text_color(t(cx).text_3).into_any_element()); } }
                 else { for (i, c) in CLIS.iter().filter(|c| **c != p).enumerate() { lines.push(self.line(i, c.to_string(), Some(provider(c, 18.).into_any_element()), provider_name(c).into(), String::new(), false, cx)); } }
                 body = body.child(col().id("switch-list").w_full().gap(px(4.)).max_h(px(320.)).overflow_y_scroll().children(lines));

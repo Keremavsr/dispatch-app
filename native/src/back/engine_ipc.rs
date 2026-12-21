@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::{fs, path::Path};
 
+#[path="provider_return.rs"] mod provider_return;
 fn s(v: &Value) -> String { js::text(v) }
 fn arg(a: &Value, i: usize) -> Value { a.get(i).cloned().unwrap_or(Value::Null) }
 fn write_pretty(f: &Path, v: &Value) -> Result<()> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } fs::write(f, serde_json::to_string_pretty(v)?)?; Ok(()) }
@@ -262,8 +263,8 @@ impl Engine {
     fn boss_switch(&mut self, o: &Value) -> Result<Value> {
         let Some(sv) = self.saved("boss").cloned() else { bail!("Boss not found") };
         let next = if js::truthy(&o["provider"]) { s(&o["provider"]) } else { s(&sv["provider"]) }; let same = next == s(&sv["provider"]);
-        self.kill_agent("boss");
         if same {
+            self.kill_agent("boss");
             let acc = s(&o["accountId"]);
             if !acc.is_empty() && super::accounts::PROVIDERS.contains(&next.as_str()) { self.accounts().activate(&next, &acc)?; if let Some(sv) = self.saved_mut("boss") { sv["accountId"] = acc.into(); } } // later (usage): the account change goes to the other tabs and the usage bar
             if let Some(sv) = self.saved_mut("boss") { sv["stopped"] = false.into(); }
@@ -272,10 +273,42 @@ impl Engine {
             let sv = self.saved("boss").unwrap(); return Ok(json!({ "provider": sv["provider"], "accountId": sv["accountId"], "template": sv["template"] }))
         }
         let boss_t = templates::list(Path::new(&self.workspace)).into_iter().find(|t| t["extra"]["role"] == "boss" && t["provider"] == next.as_str());
-        let nt = match boss_t { Some(mut b) => { if js::truthy(&sv["template"]["body"]) { b["body"] = sv["template"]["body"].clone(); } b } None => { let mut t = if sv["template"].is_object() { sv["template"].clone() } else { json!({}) }; t["provider"] = next.clone().into(); t["model"] = "".into(); t } };
-        let acc = self.account_for(&next, None).map(|x| x["id"].clone());
+        let mut nt = match boss_t { Some(mut b) => { if js::truthy(&sv["template"]["body"]) { b["body"] = sv["template"]["body"].clone(); } b } None => { let mut t = if sv["template"].is_object() { sv["template"].clone() } else { json!({}) }; t["provider"] = next.clone().into(); t["model"] = "".into(); t } };
+        let account = self.account_for(&next,None);
+        let acc = account.as_ref().map(|x| x["id"].clone());
+        // Upgrade only the active legacy chat whose session is still bound to this Boss.
+        if let Some(id)=sv["chatId"].as_str().filter(|id|!id.is_empty() && id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'))
+            && let Some(mut chat)=self.read_chat("boss",id)
+            && chat["id"]==id && chat["provider"].is_null() && chat["sessionId"]==sv["sessionId"] && js::truthy(&sv["sessionId"]) {
+            chat["provider"]=sv["provider"].clone();
+            write_pretty(&self.chat_path("boss",id),&chat)?;
+        }
+        let slots=provider_return::remember(&sv);
+        let returning=o["resume"]==true;
+        let mut prior=Value::Null;
+        if returning {
+            prior=provider_return::restore(&slots,&next,acc.as_ref().unwrap_or(&Value::Null),|id|self.read_chat("boss",id))?;
+            if next=="claude" && !self.demo {
+                let dir=account.as_ref().map(|a|s(&a["dir"]));
+                if !super::activity::claude_file(&self.workspace,&s(&prior["sessionId"]),dir.as_deref()).exists(){bail!("Claude session not found. Choose New chat.")}
+            }
+            nt=prior["template"].clone();
+        }
+        self.kill_agent("boss");
         { let sv = self.saved_mut("boss").unwrap(); sv["template"] = nt.clone(); sv["provider"] = next.into(); sv["model"] = if js::truthy(&nt["model"]) { nt["model"].clone() } else { "".into() }; let m = sv.as_object_mut().unwrap(); match acc { Some(i) => { m.insert("accountId".into(), i); } None => { m.shift_remove("accountId"); } } m.shift_remove("sessionId"); m.insert("stopped".into(), false.into()); }
-        self.create_chat("boss"); self.start_agent("boss", &nt, None, true, false)?; self.save_operation();
+        self.saved_mut("boss").unwrap()["providerReturns"]=slots;
+        if returning {
+            let b=self.saved_mut("boss").unwrap();
+            b["chatId"]=prior["chatId"].clone();
+            b["sessionId"]=prior["sessionId"].clone();
+        } else {self.create_chat("boss");}
+        if let Err(err)=self.start_agent("boss",&nt,None,true,returning) {
+            *self.saved_mut("boss").unwrap()=sv.clone();
+            let _=self.start_agent("boss",&sv["template"],None,true,true);
+            self.save_operation();
+            return Err(err)
+        }
+        self.save_operation();
         self.notify("agent-action", json!({ "name": "boss", "action": "restart" }));
         let sv = self.saved("boss").unwrap(); Ok(json!({ "provider": sv["provider"], "accountId": sv["accountId"], "template": nt }))
     }

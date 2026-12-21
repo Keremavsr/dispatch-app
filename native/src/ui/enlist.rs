@@ -35,7 +35,7 @@ pub fn template(base: Option<&Value>, name: &str, identity: &str, c: &Choice, to
 
 impl Enlist {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        store.update(cx, |s, cx| { s.load_page("connectors:list", cx); s.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); });
+        store.update(cx, |s, cx| { s.load_page("connectors:list", cx); s.load_page("bellyflop:get",cx); s.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); });
         let first = strings(&store.read(cx).templates["models"]["claude"]).first().cloned().unwrap_or_default(); let s2 = store.clone();
         let picker = cx.new(|cx| Picker::new(s2, Choice { provider: "claude".into(), model: first, ..Default::default() }, window, cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter templates")); let name = cx.new(|cx| InputState::new(window, cx));
@@ -89,7 +89,12 @@ impl Enlist {
     fn settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let hover = th.hover; let head = |x: &'static str| div().mb(px(8.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_3).child(x);
         let option = |i: usize, name: &'static str, note: &'static str, on: bool, cx: &App| (row().id(("opt", i)).gap(px(12.)).px(px(10.)).py(px(8.)).mx(px(-10.)).rounded(px(12.)).cursor_pointer().soft(hover).child(col().flex_1().min_w_0().child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(name)).child(div().text_size(px(12.)).text_color(th.text_3).child(note))), switch(name, name, on, cx));
-        let tools = TOOLS.iter().enumerate().map(|(i, (id, name, note))| { let (r, k) = option(i, name, note, self.tools.iter().any(|x| x == id), cx); r.child(k.on_click(cx.listener(move |s, _, _, cx| { if s.tools.iter().any(|x| x == id) { s.tools.retain(|x| x != id); } else { s.tools.push((*id).into()); } cx.notify(); }))) }).collect::<Vec<_>>();
+        let desktop_note=match self.store.read(cx).pages.get("bellyflop:get").and_then(|r|r.as_ref().ok()).and_then(|v|v["settings"]["driver"].as_str()) {
+            Some("self")=>"Direct control by this agent through Bellyflop on Windows",
+            Some("helper")=>"A helper model controls Windows through Bellyflop",
+            _=>"Windows desktop control via Bellyflop. Driver status unavailable."
+        };
+        let tools = TOOLS.iter().enumerate().map(|(i, (id, name, note))| { let (r, k) = option(i, name, if *id=="bellyflop"{desktop_note}else{note}, self.tools.iter().any(|x| x == id), cx); r.child(k.on_click(cx.listener(move |s, _, _, cx| { if s.tools.iter().any(|x| x == id) { s.tools.retain(|x| x != id); } else { s.tools.push((*id).into()); } cx.notify(); }))) }).collect::<Vec<_>>();
         let (r, k) = option(90, "Auto-approve commands", "Runs commands and edits files without stopping for a yes/no in its terminal.", self.approve, cx); let approve = r.child(k.on_click(cx.listener(|s, _, _, cx| { s.approve = !s.approve; cx.notify(); })));
         let conns = connected(self.store.read(cx));
         let all: Vec<String> = conns.iter().map(|c| c.0.clone()).collect();
