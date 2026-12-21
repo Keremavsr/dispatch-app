@@ -294,9 +294,15 @@ impl Uia {
         let mut snap = Snapshot { hwnd: roots.first().map(|h| h.0 as isize).unwrap_or(0), header, nodes: vec![], notes: vec![], drawn: false };
         self.in_doc = false; self.hidden = 0; self.below.clear(); self.below_n = 0; self.page_host.clear(); self.ad_seen = false; self.ads = 0;
         for (i, h) in roots.iter().enumerate() {
-            let root = match unsafe { self.auto.ElementFromHandleBuildCache(*h, &self.cache) } {
+            // Some apps (WhatsApp, other WebView2 windows) now and then answer the whole-tree read with a malformed
+            // reply. Try once more; if the main window still cannot be listed, read its text from its picture instead.
+            let read = || unsafe { self.auto.ElementFromHandleBuildCache(*h, &self.cache) };
+            let root = match read().or_else(|_| { std::thread::sleep(std::time::Duration::from_millis(150)); read() }) {
                 Ok(r) => r,
-                Err(err) => { if i == 0 { return Err(format!("could not read the window: {err}")); } continue; }
+                Err(err) => {
+                    if i == 0 { crate::settings::log(&format!("uia read failed, using the picture: {err}")); snap.notes.push("(Windows could not list this window's controls; its text was read from its picture)".into()); }
+                    continue;
+                }
             };
             if i > 0 { snap.notes.push(String::new()); }
             let big = |h: HWND| { let r = crate::win::rect(h); (r.right - r.left) as i64 * (r.bottom - r.top) as i64 };

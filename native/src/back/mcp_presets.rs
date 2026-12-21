@@ -35,6 +35,8 @@ fn spread(a: Value, b: &Value) -> Value { let mut o = a.as_object().cloned().unw
 pub fn configure(provider: &str, template: &Value, resolve: &dyn Fn(&str) -> Result<Spec>, local_config: Option<&str>, o: &Opts) -> Result<Value> {
     let mut ids = selected(template)?; let ok = SUPPORTED.contains(&provider);
     if o.memory && ok { ids.push("memory".into()); } if o.servers && ok { ids.push("servers".into()); }
+    // The Boss can always work the computer itself. Its CLI loads these tools on demand, so they cost nothing per message.
+    if ok && o.agent.as_deref() == Some("boss") && o.bellyflop.is_some() && !ids.iter().any(|i| i == "bellyflop") { ids.push("bellyflop".into()); }
     if !ids.is_empty() && !ok { bail!("Dispatch MCP is not yet supported for {provider}.") }
     let env_of = |id: &str| o.builtin_env.map_or(json!({}), |f| f(id)); let mut servers = Map::new();
     for id in &ids {
