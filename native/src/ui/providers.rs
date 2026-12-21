@@ -167,7 +167,7 @@ impl Providers {
         }
         let title = |x: &'static str, cx: &App| display(x, 15., cx).text_color(th.text_2).mb(px(12.));
         let mut out = col().gap(px(22.)).px(px(28.)).pt(px(26.)).pb(px(28.)).rounded(px(24.)).bg(th.raised).child(beat(head, cx)).child(beat(acts, cx));
-        if installed && matches!(id.as_str(), "claude" | "codex" | "antigravity") && !usage.is_null() { let d = col().child(title("Usage", cx)).child(self.usage(&id, &usage, cx)); out = out.child(beat(d, cx)); }
+        if installed && matches!(id.as_str(), "claude" | "codex" | "antigravity" | "copilot") && !usage.is_null() { let d = col().child(title("Usage", cx)).child(self.usage(&id, &usage, cx)); out = out.child(beat(d, cx)); }
         let models = strings(&p["models"]);
         if installed && !models.is_empty() {
             let chips = row().flex_wrap().gap(px(6.)).children(models.iter().enumerate().map(|(k, m)| motion::rise(mono(m.clone(), 12., cx).px(px(11.)).py(px(5.)).rounded_full().bg(th.bg).text_color(th.text_2), ("prov-model", key * 1000 + k as u64), 10., 180 + 25 * k.min(30) as u64, cx)).collect::<Vec<_>>());
@@ -183,7 +183,7 @@ impl Providers {
             let u = used(w) as f32; let left = (100. - u).clamp(0., 100.).round(); let c = if left < 10. { th.danger } else if left < 25. { th.waiting } else { th.working };
             let over = w["resetsAt"].as_str().and_then(|x| x.parse::<jiff::Timestamp>().ok()).is_some_and(|a| a <= now); let note = w["resetsAt"].as_str().filter(|_| !over).and_then(|x| x.parse::<jiff::Timestamp>().ok()).map(|a| format!("Resets in {} · {}", reset_in(a.as_second() - now.as_second()), super::cards::reset_clock(w["resetsAt"].as_str().unwrap_or(""), now, jiff::tz::TimeZone::system())))
                 .unwrap_or_else(|| if over { "window reset since the last reading".into() } else if g(w, "note").is_empty() { "No reset time reported".into() } else { g(w, "note") });
-            col().gap(px(6.)).child(row().text_size(px(13.)).child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(g(w, "label"))).child(div().text_color(th.text_2).child(format!("{}% used · {left}% left", u.round()))))
+            col().gap(px(6.)).child(row().text_size(px(13.)).child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(g(w, "label"))).child(div().text_color(th.text_2).child(super::cards::quota_left(w).map(|q|format!("{q} left · {}% used",u.round())).unwrap_or_else(||format!("{}% used · {left}% left", u.round())))))
                 .child(div().h(px(6.)).rounded_full().bg(th.bg).child(div().h_full().rounded_full().bg(c).w(relative((u / 100.).clamp(0., 1.))).with_animation(("use", k as u64 + self.shown * 10), Animation::new(std::time::Duration::from_millis(520)).with_easing(ease_out_quint()), move |e, v| e.w(relative((u / 100.).clamp(0., 1.) * v)))))
                 .child(div().text_size(px(12.)).text_color(th.text_3).child(note))
         }).collect::<Vec<_>>();
