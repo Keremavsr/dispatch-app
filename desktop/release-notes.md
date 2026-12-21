@@ -1,2 +1,3 @@
-0.2.18
-- **Keep tasks separate.** Turn on task coordination to let agents claim files and work in separate copies of a project. Leads can review results, link retries and close one-time sessions.
+0.2.19
+- **More of Dispatch in Turkish.** Settings, menus and prompts now use consistent Turkish terms.
+- **A shorter vault briefing.** Repeated rules appear once, and the Boss sees which lessons need checking before use.
