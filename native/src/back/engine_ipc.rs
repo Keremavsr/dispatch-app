@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::{fs, path::Path};
 
+#[path="auto_route.rs"] mod auto_route;
 fn s(v: &Value) -> String { js::text(v) }
 fn arg(a: &Value, i: usize) -> Value { a.get(i).cloned().unwrap_or(Value::Null) }
 fn write_pretty(f: &Path, v: &Value) -> Result<()> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } fs::write(f, serde_json::to_string_pretty(v)?)?; Ok(()) }
@@ -61,6 +62,8 @@ impl Engine {
     fn call(&mut self, channel: &str, a: &Value) -> Result<Value> {
         let name = || s(&arg(a, 0));
         Ok(match channel {
+            "routing:get" => self.routing_config.clone(),
+            "routing:set" => self.set_routing(&arg(a,0))?,
             "app:ready" => json!({ "ok": true, "workspace": self.workspace, "needsFolder": self.needs_folder, "indexStarted": self.needs_folder, "mainQuietMs": 1000 }),
             "info" => json!({ "workspace": self.workspace, "needsFolder": self.needs_folder, "demo": self.demo, "mock": Engine::is_mock(&self.workspace), "operations": self.list_operations(), "workspaces": self.recent_workspaces() }),
             "workspace" => {

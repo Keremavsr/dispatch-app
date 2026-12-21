@@ -49,7 +49,7 @@ pub fn for_spawn(list: Vec<Value>, reference: &str) -> anyhow::Result<Value> {
         let (k,v) = if part=="auto-approve" { ("auto-approve","auto") } else {
             part.split_once('=').ok_or_else(|| anyhow::anyhow!("Invalid spawn option"))?
         };
-        if !matches!(k,"auto-approve"|"apps"|"tools"|"effort"|"provider"|"model") || v.is_empty() || flags.insert(k,v).is_some() {
+        if !matches!(k,"level"|"kind"|"auto-approve"|"apps"|"tools"|"effort"|"provider"|"model") || v.is_empty() || flags.insert(k,v).is_some() {
             anyhow::bail!("Invalid or duplicate spawn option: {k}")
         }
     }
@@ -67,6 +67,8 @@ pub fn for_spawn(list: Vec<Value>, reference: &str) -> anyhow::Result<Value> {
         }
     }
     for k in ["model","effort"] { if let Some(&v)=flags.get(k) { t[k]=v.into(); } }
+    if let Some(&v)=flags.get("level"){ t["level"]=v.parse::<u8>()?.into(); }
+    if let Some(&v)=flags.get("kind"){ t["kind"]=v.into(); }
     for (flag,k) in [("apps","dispatch_apps"),("tools","dispatch_mcp"),("auto-approve","dispatch_approve")] {
         if let Some(&v)=flags.get(flag) { t["extra"][k]=v.into(); }
     }
@@ -88,6 +90,10 @@ mod spawn_tests {
         let t=for_spawn(candidates.clone(),"project:test+provider=codex").unwrap();
         assert_eq!(t["model"],"");
         assert!(t["extra"]["dispatch_approve"].is_null());
+        let routed=for_spawn(candidates.clone(),"test+level=2+kind=writing+tools=ddgs").unwrap();
+        assert_eq!(routed["level"],2);
+        assert_eq!(routed["kind"],"writing");
+        assert_eq!(routed["extra"]["dispatch_mcp"],"ddgs");
         assert!(for_spawn(candidates,"test+invalid=x").is_err());
     }
 }

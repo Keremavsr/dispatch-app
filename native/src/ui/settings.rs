@@ -94,9 +94,16 @@ impl Settings {
         self.store.update(cx, |s, cx| {
             if let (Some(Ok(v)), Some(p)) = (s.pages.get_mut("ui:get"), patch.as_object()) { for (k, x) in p { v[k] = x.clone(); } }
             s.prefer(patch.clone(), cx);
-            s.call("ui:set", json!([patch]), cx, |s, _, cx| { s.load_page("ui:get", cx); s.load_page("voice:status", cx); });
+            let refresh=patch["usageTracking"]==true;
+            s.call("ui:set", json!([patch]), cx, move |s, _, cx| { if refresh{s.act("usage:refresh",json!([]),cx);} s.load_page("ui:get", cx); s.load_page("voice:status", cx); });
             cx.notify();
         });
+    }
+    fn route(&mut self, patch: Value, cx: &mut Context<Self>) {
+        self.store.update(cx, |s, cx| s.call("routing:set", json!([patch]), cx, |s, v, cx| {
+            s.pages.insert("routing:get".into(), Ok(v));
+            cx.notify();
+        }));
     }
     fn memory(&mut self, patch: Value, cx: &mut Context<Self>) {
         self.store.update(cx, |s, cx| {
@@ -199,6 +206,36 @@ impl Render for Settings {
             self.line("Language", "Interface language. Chats and agent replies are not translated.", tongue, cx),
             self.line("Notify when the boss finishes", "A system notification when the boss ends a turn while you are in another app or another tab. Click it to open that chat.", notify_c, cx),
         ]));
+
+        let cfg = self.page("routing:get", cx);
+        if !cfg.is_null() {
+            let active = if cfg["auto"] == true { "auto" } else if cfg["hints"] == true { "hints" } else { "manual" };
+            let choice = select("set-routing", "Model selection", active.into(),
+                pairs(&[("manual","Manual"),("hints","Suggest only"),("auto","Automatic")]), Some(240.),
+                |s: &mut Self, v, _, cx| s.route(json!({"auto":v=="auto","hints":v=="hints"}),cx), cx);
+            let policy = select("set-policy", "Priority", g(&cfg,"mode"),
+                pairs(&[("balanced","Balanced"),("economy","Save quota"),("maximum","Prioritize quality")]), Some(240.),
+                |s: &mut Self, v, _, cx| s.route(json!({"mode":v}),cx), cx);
+            let tracking = self.store.read(cx).prefs["usageTracking"] == true;
+            let track = switch("set-tracking","Track my live usage",tracking,cx)
+                .on_click(cx.listener(move |s,_,_,cx| s.set(json!({"usageTracking":!tracking}),cx))).into_any_element();
+            let mut rows = vec![
+                self.line("Model selection","Only new workers in this project are eligible. The boss keeps its model and chat.",choice,cx),
+                self.line("Track my live usage","Suggestions and automatic selection pause when live usage is off.",track,cx),
+                self.line("Priority","Balanced meets the task level. Save quota allows one tier lower. Prioritize quality uses the top tier.",policy,cx),
+            ];
+            for (key,title,note) in [
+                ("claude","Claude","Include in model selection"),
+                ("codex","Codex","Include in model selection"),
+                ("antigravity","Antigravity","Refresh manually. Each reading lasts until the quota resets."),
+            ] {
+                let on = cfg[key] != false;
+                let control = switch(format!("set-route-{key}"),title,on,cx)
+                    .on_click(cx.listener(move |s,_,_,cx| s.route(json!({(key):!on}),cx))).into_any_element();
+                rows.push(self.line(title,note,control,cx));
+            }
+            groups.push(("Model routing",rows));
+        }
 
         let d = if g(&ui, "bossDelegation").is_empty() { "balanced".into() } else { g(&ui, "bossDelegation") };
         let theme = select("set-theme", "Theme", "courier".into(), pairs(&[("courier", "Courier (default)")]), Some(300.), |_: &mut Self, _, _, _| {}, cx);

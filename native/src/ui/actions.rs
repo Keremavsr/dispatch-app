@@ -34,6 +34,35 @@ impl Shell {
         let store = self.store.clone(); let v = cx.new(|cx| windows::Sheet::new(store, kind, now, window, cx)); cx.subscribe_in(&v, window, |s: &mut Self, _, e: &Ask, w, cx| s.from_page(e, w, cx)).detach();
         cx.subscribe_in(&v, window, |s: &mut Self, _, e: &windows::Done, w, cx| { s.sheet = None; match e { windows::Done::Model(m) => s.change("model", m.clone(), cx), windows::Done::Boss => { s.terms.remove("boss"); s.mode = Mode::Chat; s.select("boss".into(), w, cx); } windows::Done::Closed => s.focus_body(w, cx) } cx.notify(); }).detach(); self.sheet = Some(v); cx.notify();
     }
+    pub fn routing_menu(&mut self, under: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let store=self.store.read(cx);
+        let cfg=store.pages.get("routing:get").and_then(|r|r.as_ref().ok()).cloned().unwrap_or_default();
+        let mut items=vec![];
+        if store.prefs["usageTracking"]!=true {
+            items.push(Item::new("Enable live usage tracking", |s,_,cx| s.store.update(cx,|st,cx|
+                st.call("ui:set",json!([{"usageTracking":true}]),cx,|st,_,cx|{ st.prefer(json!({"usageTracking":true}),cx);st.act("usage:refresh",json!([]),cx);st.load_page("ui:get",cx);cx.notify(); })
+            )).under(crate::lang::literal("Required for quota-aware choices").into()));
+        }
+        let option=|name:&'static str,on:bool,patch:Value| Item::new(name,move|s,_,cx| s.store.update(cx,|st,cx| st.call("routing:set",json!([patch]),cx,|st,v,cx|{st.pages.insert("routing:get".into(),Ok(v));cx.notify();}))).on(on);
+        let auto = cfg["auto"] == true;
+        let hints = cfg["hints"] == true;
+        for (label,desc,a,h) in [
+            ("Manual","Use the requested worker model",false,false),
+            ("Suggest only","Suggest a worker model without changing it",false,true),
+            ("Automatic","Choose a worker model using task level and live limits",true,false),
+        ] {
+            items.push(option(label,auto == a && hints == h,json!({"auto":a,"hints":h})).under(crate::lang::literal(desc).into()));
+        }
+        for (mode,label) in [("balanced","Balanced"),("economy","Save quota"),("maximum","Prioritize quality")] {
+            items.push(option(label,cfg["mode"].as_str().unwrap_or("balanced")==mode,json!({"mode":mode})).line(mode=="balanced"));
+        }
+        for (k,label) in [("claude","Claude"),("codex","Codex"),("antigravity","Antigravity")] {
+            let on=cfg[k]!=false;
+            let item=option(label,on,json!({(k):!on})).line(k=="claude");
+            items.push(if k=="antigravity"{item.under(crate::lang::literal("Refresh manually. Each reading lasts until the quota resets.").into())}else{item});
+        }
+        self.open_list(under,items,cx);
+    }
     pub fn pick(&mut self, field: &'static str, under: Bounds<Pixels>, cx: &mut Context<Self>) {
         let store = self.store.read(cx); let Some(a) = store.agents.iter().find(|a| a.name == store.selected) else { return };
         let (key, now) = match field { "model" => ("models", a.model.clone()), "effort" => ("efforts", a.effort.clone()), _ => ("permissions", a.permission.clone()) };

@@ -15,8 +15,22 @@ fn known(s: &str) -> Option<&'static str> { WORDS.get(s.trim()).map(|w| w.as_str
 /// Capitals for headings: Turkish has two kinds of i, names keep theirs.
 pub fn heading(text: impl Into<SharedString>) -> String { let s = text.into(); if let Some(t) = known(&s).filter(|_| turkish()) { t.replace('i', "İ").replace('ı', "I").to_uppercase() } else { s.to_uppercase() } }
 
+/// UI literals only. User data and command arguments must keep their original spelling.
+pub fn literal(text: &'static str) -> &'static str {
+    if turkish() { known(text).unwrap_or(text) } else { text }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn routing_terms_are_translated_and_brands_are_preserved() {
+        for provider in ["Claude", "Codex", "Antigravity", "GitHub Copilot", "OpenCode", "Qoder"] {
+            assert_eq!(known(provider).unwrap_or(provider), provider);
+        }
+        for term in ["unclassified model","No eligible worker model with current limits","Manual","Suggest only","Automatic","Model selection","Balanced","Save quota","Prioritize quality","Track my live usage","Selected","Suggested"] {
+            assert!(known(term).is_some(), "{term}");
+        }
+    }
     #[::core::prelude::v1::test] fn the_dictionary_is_whole() { assert!(WORDS.len() > 300); assert_eq!(known("Settings"), Some("Ayarlar")); assert_eq!(known("no such words"), None); assert!(WORDS.values().all(|v| !v.trim().is_empty())); }
 }

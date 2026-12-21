@@ -308,6 +308,8 @@ func main() {
 		f.StringVar(&o.Effort, "effort", "", "reasoning effort, e.g. low, medium, high (works with --template too)")
 		f.StringVar(&o.Tools, "tools", "", "comma-separated Dispatch tools, e.g. comfyui,unreal (works with --template too)")
 		taskFile := f.String("task-file", "", "read the task from this file (keeps line breaks and quotes)")
+		f.IntVar(&o.Level, "level", 3, "worker difficulty: 1 mechanical, 2 routine, 3 standard, 4 hard or high-risk")
+		f.StringVar(&o.Kind, "kind", "", "code, analysis, research, writing, ops or visual")
 		f.BoolVar(&o.AutoApprove, "auto-approve", false, "run without stopping for command approvals (works with --template too)")
 		f.StringVar(&o.Apps, "apps", "", "connected apps (MCP) the agent gets: none, or comma-separated names; default all (works with --template too)")
 		_ = f.Parse(args[1:])

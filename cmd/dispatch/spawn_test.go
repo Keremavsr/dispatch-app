@@ -58,3 +58,24 @@ func TestSpawnRefRefusesSilentDrops(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerClassification(t *testing.T) {
+	o := spawnOptions{Template: "coder", Level: 4, Kind: "ops", Set: map[string]bool{"level": true, "kind": true}}
+	if ref, err := spawnRef(o); err != nil || ref != "coder+level=4+kind=ops" {
+		t.Fatal(ref, err)
+	}
+	o.Prompt = "test"
+	o.Set["prompt"] = true
+	if ref, err := spawnRef(o); err != nil || !strings.Contains(ref, `"level":4`) || !strings.Contains(ref, `"kind":"ops"`) {
+		t.Fatal(ref, err)
+	}
+	o.Level = 5
+	if _, err := spawnRef(o); err == nil {
+		t.Fatal("invalid level")
+	}
+	o.Level = 2
+	o.Kind = "bogus"
+	if _, err := spawnRef(o); err == nil {
+		t.Fatal("invalid kind")
+	}
+}

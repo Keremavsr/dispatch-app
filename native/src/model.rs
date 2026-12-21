@@ -104,6 +104,7 @@ impl Store {
         }).detach();
     }
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.pages.contains_key("routing:get"){ self.load_page("routing:get",cx); }
         self.fetch("usage:get", json!([]), cx, |s, v| { let v = keep_usage(&s.usage, v, false); let new = s.usage != v; s.usage = v; new });
         if self.templates.is_null() { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); }
         self.fetch("tabs:list", json!([]), cx, |s, v| { let v = std::env::var("DISPATCH_NATIVE_TABS").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(v); let new = s.tabs != v; s.tabs = v; new });
@@ -200,6 +201,8 @@ impl Store {
             "schedules" => { self.pages.insert("schedules:list".into(), Ok(v.clone())); cx.emit(Feed::Note(e.channel, v)); }
             "files-changed" | "tool:done" | "custom-tools-changed" | "connectors-changed" | "telegram" | "skills-changed" | "memory-changed" | "servers-changed" | "vpns-changed" | "servers-log" | "memory-candidates" | "move-clone" | "pack-open" | "tray-nav" | "voice-toggle" | "voice-live" | "voice-result" | "media:update" | "mobile:status" | "remote:dialog" => { cx.emit(Feed::Note(e.channel, v)); return }
             "accounts-changed" => { cx.emit(Feed::Accounts); return }
+            "routing:update" => { self.pages.insert("routing:get".into(),Ok(v)); },
+            "routing:decision" => if let Some(t)=v.as_str(){self.say_toast(t.to_owned(),cx);},
             "usage:update" => self.usage = keep_usage(&self.usage, v, true),
             "tasks" => { self.pages.insert("tasks:list".into(), Ok(v)); }
             "outputs" => self.outputs.extend(v.as_array().cloned().unwrap_or_default()),

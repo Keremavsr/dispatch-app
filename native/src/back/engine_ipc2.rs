@@ -342,7 +342,7 @@ fn activity_num(n: f64) -> Value { super::activity::num(n) }
 fn go(reply: Reply, f: Box<dyn FnOnce() -> Result<Value> + Send>) { std::thread::spawn(move || reply(f())); }
 static SKILL_PREVIEW: Mutex<Option<skills::Skills>> = Mutex::new(None);
 pub static PROVIDER_CHECKS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (i64, Value)>>> = std::sync::LazyLock::new(Default::default);
-static USAGE: std::sync::OnceLock<usage::Usage> = std::sync::OnceLock::new();
+pub(super) static USAGE: std::sync::OnceLock<usage::Usage> = std::sync::OnceLock::new();
 
 fn on_path(exe: &str) -> Option<String> { std::env::split_paths(&std::env::var_os("PATH")?).filter(|d| !d.as_os_str().is_empty()).map(|d| d.join(exe)).find(|f| f.is_file()).map(|f| f.to_string_lossy().into_owned()) }
 #[cfg(windows)]
