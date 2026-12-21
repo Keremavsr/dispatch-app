@@ -204,8 +204,11 @@ impl Engine {
         else if local { args.extend(["--model".into(), format!("dispatch-local/{}", s(&local_config.as_ref().unwrap()["model"]))]); }
         else if js::truthy(&template["model"]) && template["model"] != "default" { args.extend([if provider == "codex" { "-m" } else { "--model" }.into(), s(&template["model"])]); }
         let effort = s(&template["effort"]);
-        if !local && !effort.is_empty() && listed(&providers::efforts(), &provider, &effort) {
-            match provider.as_str() { "codex" => args.extend(["-c".into(), format!("model_reasoning_effort={effort}")]), "qoder" | "copilot" => args.extend(["--reasoning-effort".into(), effort.clone()]), _ => args.extend(["--effort".into(), effort.clone()]) }
+        if !local && !effort.is_empty() {
+            let table=super::effort::catalog(&provider,account_dir.as_deref());
+            let levels=super::effort::levels(&table,&provider,&s(&template["model"]));
+            if levels.contains(&effort){args.extend(super::effort::args(&provider,&effort));}
+            else{self.notify("routing:decision",json!(format!("{name}: {effort} unavailable for this model. Using CLI default.")));}
         }
         if provider == "codex" && template["extra"]["codex_fast"] == "on" { args.extend(["-c".into(), "service_tier=\"fast\"".into()]); } else if provider == "codex" && template["extra"]["codex_fast"] == "ultra" { args.extend(["-c".into(), "service_tier=\"ultrafast\"".into()]); }
         let permission = s(&template["permission"]);
@@ -330,7 +333,9 @@ impl Engine {
         for x in seen {
             if !self.same(name, serial) { return }
             match x {
-                activity::Seen::Sample(_) => (),
+                activity::Seen::Sample(sample) => {
+                    if let Some(level)=sample.effort{self.set_context(name,serial,json!({"effort":level,"effortModel":sample.model}),"transcript");}
+                },
                 activity::Seen::Usage(u) => self.set_context(name, serial, u, "transcript"),
                 activity::Seen::Live(l) => self.apply_live(name, serial, &l),
                 activity::Seen::Session(id) => self.on_session(name, &id),
@@ -944,7 +949,7 @@ impl Engine {
         let mut u = activity::claude_usage(c);
         let limit = |label: &str, l: &Value| -> Vec<Value> { match l["used_percentage"].as_f64().filter(|x| x.is_finite()) { Some(u) => vec![json!({ "label": label, "usedPercent": u.round() as i64, "resetsAt": if js::truthy(&l["resets_at"]) { let r = l["resets_at"].as_f64().unwrap_or(0.); Value::from(js::iso((if r > 1e12 { r } else { r * 1000. }) as i64)) } else { Value::Null } })], None => vec![] } };
         let mut limits = limit("5-hour limit", &st["rate_limits"]["five_hour"]); limits.extend(limit("Weekly limit", &st["rate_limits"]["seven_day"]));
-        let metadata = json!({ "window": w["context_window_size"], "model": s(&st["model"]["id"]), "modelName": s(&st["model"]["display_name"]), "effort": s(&st["effort"]["level"]),
+        let metadata = json!({ "window": w["context_window_size"], "model": s(&st["model"]["id"]), "modelName": s(&st["model"]["display_name"]), "effortModel":st["model"]["id"], "effort": st["effort"]["level"].as_str().or(st["effort"].as_str()).unwrap_or(""),
             "cacheHit": st["prompt_cache"]["hit_ratio"].as_f64().filter(|x| x.is_finite()).map_or(Value::Null, |h| ((h * 100.).round() as i64).into()), "cacheUntil": if js::truthy(&st["prompt_cache"]["warm"]) && js::truthy(&st["prompt_cache"]["expires_at"]) { Value::from(js::iso((st["prompt_cache"]["expires_at"].as_f64().unwrap_or(0.) * 1000.) as i64)) } else { Value::Null },
             "cost": activity::num(n(&st["cost"]["total_cost_usd"])), "durationMs": activity::num(n(&st["cost"]["total_duration_ms"])), "apiMs": activity::num(n(&st["cost"]["total_api_duration_ms"])), "linesAdded": activity::num(n(&st["cost"]["total_lines_added"])), "linesRemoved": activity::num(n(&st["cost"]["total_lines_removed"])), "limits": limits });
         u.as_object_mut().unwrap().extend(metadata.as_object().unwrap().clone());
@@ -960,12 +965,13 @@ impl Engine {
         if a.command == "opencode" && a.tracks_turns { return a.turn || (a.delivered_at > a.turn_end_at && now() - a.delivered_at < 8000) }
         a.ready && !a.at_prompt
     }
-    /// The model, effort and permission the transcript says a Claude agent runs with become the saved ones.
+    /// Save model and permission changes. Effort telemetry stays separate.
     fn apply_live(&mut self, name: &str, serial: u64, live: &Value) {
         if !self.same(name, serial) || self.saved(name).is_none_or(|sv| sv["template"]["provider"] != "claude") { return }
         let pending = self.agent(name).unwrap().pending_switches.clone().unwrap_or_default(); let t = self.saved(name).unwrap()["template"].clone(); let mut next = Map::new();
         if !live["permission"].is_null() && !pending.contains_key("permission") { let v = if live["permission"] == "default" { String::new() } else { s(&live["permission"]) }; if (v.is_empty() || listed(&providers::permissions(), "claude", &v)) && s(&t["permission"]) != v { next.insert("permission".into(), v.into()); } }
-        if js::truthy(&live["effort"]) && !pending.contains_key("effort") && listed(&providers::efforts(), "claude", &s(&live["effort"])) && s(&t["effort"]) != s(&live["effort"]) { next.insert("effort".into(), live["effort"].clone()); }
+        if js::truthy(&live["effort"]){self.set_context(name,serial,json!({"effort":live["effort"],"effortModel":live["model"]}),"transcript");}
+        // Keep the requested effort independent of the last CLI observation.
         if js::truthy(&live["model"]) && !pending.contains_key("model") && s(&live["model"]).starts_with("claude-") && t["model"] != live["model"] { next.insert("model".into(), live["model"].clone()); }
         if next.is_empty() { return }
         let mut nt = t.as_object().cloned().unwrap_or_default(); nt.extend(next.clone());

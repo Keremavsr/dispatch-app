@@ -38,18 +38,21 @@ fn effort(v: &Value) -> Option<String> {
         .filter(|s| {
             matches!(
                 *s,
-                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
             )
         })
         .map(String::from)
 }
 
 impl Meter {
+    pub fn turn_level(&self)->Option<Value>{
+        self.model.as_ref().map(|m|json!({"effortModel":m,"effort":self.effort}))
+    }
     pub fn context(&mut self, record: &Value) {
         if record["type"] == "turn_context" {
             let p = &record["payload"];
             self.model = model_id(&p["model"]);
-            self.effort = effort(&p["effort"]).or_else(|| effort(&p["reasoning_effort"]));
+            self.effort = effort(&p["effort"]).or_else(|| effort(&p["reasoning_effort"])).or_else(||effort(&p["reasoning"]["effort"])).or_else(||effort(&p["collaboration_mode"]["settings"]["reasoning_effort"]));
         }
     }
     pub fn observe(&mut self, claude: bool, record: &Value, since: i64) -> Option<Sample> {
@@ -65,7 +68,7 @@ impl Meter {
                 at,
                 provider: "claude",
                 model: model_id(&m["model"]),
-                effort: effort(&m["effort"]),
+                effort: effort(&record["effort"]).or_else(||effort(&m["effort"])).or_else(||effort(&m["output_config"]["effort"])),
                 input: u["input_tokens"].as_u64()?,
                 read: u["cache_read_input_tokens"].as_u64(),
                 write: u["cache_creation_input_tokens"].as_u64(),
@@ -161,6 +164,14 @@ fn only_new_distinct_complete_events_are_counted() {
     );
 }
 
+#[test]
+fn effort_metadata_is_independent_of_permission_and_request(){
+    let mut meter=Meter::default();
+    meter.context(&json!({"type":"turn_context","payload":{"model":"gpt-6.3-astra","reasoning":{"effort":"xhigh"},"approval_policy":"never"}}));
+    assert_eq!(meter.turn_level().unwrap()["effort"],"xhigh");
+    let sample=meter.observe(true,&json!({"timestamp":"2026-01-01T00:00:00Z","effort":"medium","permissionMode":"bypassPermissions","message":{"id":"fixture","model":"claude-fable-5-2","usage":{"input_tokens":8,"output_tokens":4}}}),0).unwrap();
+    assert_eq!(sample.effort.as_deref(),Some("medium"));
+}
 #[test]
 fn reset_context_changes_and_unknown_fields() {
     let mut meter = Meter::default();

@@ -631,7 +631,9 @@ impl Watch {
                 let text = format!("{rest}{}", String::from_utf8_lossy(&buf)); let mut ls: Vec<&str> = text.split('\n').collect(); *rest = ls.pop().unwrap_or("").to_string();
                 for line in ls {
                     if js::trim(line).is_empty() { continue } let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
-                    if !*claude { self.meter.context(&o); }
+                    if !*claude { self.meter.context(&o);
+                        if o["type"]=="turn_context" && let Some(l)=self.meter.turn_level(){out.push(Seen::Usage(l));}
+                    }
                     if self.live && *claude && let Some(l) = claude_live(&o) { out.push(Seen::Live(l)); }
                     let e = if *claude { parse_claude(&o) } else { parse_codex(&o) };
                     if !e["usage"].is_null() {

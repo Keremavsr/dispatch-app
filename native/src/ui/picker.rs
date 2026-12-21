@@ -23,9 +23,8 @@ pub fn access_name(provider: &str, v: &str) -> String {
 }
 fn risky(v: &str) -> bool { matches!(v, "bypassPermissions" | "bypass" | "danger-full-access" | "never") }
 /// The levels a model really takes.
-pub fn efforts_for(provider: &str, model: &str, all: Vec<String>) -> Vec<String> {
-    let m = model.to_lowercase(); let has = |w: &[&str]| w.iter().any(|w| m.contains(w));
-    match provider { "claude" if has(&["haiku"]) => vec![], "claude" if has(&["sonnet"]) => all.into_iter().filter(|x| x != "xhigh" && x != "max").collect(), "codex" if has(&["mini", "nano", "luna", "auto-review"]) => all.into_iter().filter(|x| x != "xhigh").collect(), "antigravity" => vec![], _ => all }
+pub fn efforts_for(provider:&str,model:&str,templates:&Value)->Vec<String>{
+    crate::back::effort::levels(&templates["effortsByModel"][provider],provider,model)
 }
 /// The providers the user added: entry, provider, model. One entry per model.
 pub fn own_models(templates: &Value) -> Vec<(String, String, String)> { templates["localProviders"].as_array().into_iter().flatten().filter_map(|p| { let name = p["name"].as_str().unwrap_or("Local AI"); Some((p["id"].as_str()?.to_string(), p["group"].as_str().filter(|g| !g.is_empty()).unwrap_or(name.split(" · ").next().unwrap_or(name)).to_string(), p["model"].as_str().unwrap_or("").to_string())) }).collect() }
@@ -78,7 +77,7 @@ impl Picker {
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.open = !self.open; if self.open { self.opens += 1; self.browse = self.value.provider.clone(); let hint = format!("Search {} models", self.name(&self.browse, cx)); self.query.update(cx, |q, cx| { q.set_value("", window, cx); q.set_placeholder(hint, window, cx); q.focus(window, cx); }); } cx.notify(); }
     fn look(&mut self, p: &str, window: &mut Window, cx: &mut Context<Self>) { if self.browse == p { return } let all = self.providers(cx); let at = |x: &str| all.iter().position(|y| y.0 == x).unwrap_or(0); self.from_below = at(p) >= at(&self.browse); self.browse = p.into(); self.opens += 1; let hint = format!("Search {} models", self.name(p, cx)); self.query.update(cx, |q, cx| { q.set_value("", window, cx); q.set_placeholder(hint, window, cx); }); cx.notify(); }
     fn choose(&mut self, model: String, cx: &mut Context<Self>) {
-        let g = self.group(&self.browse, cx); let p = if g.is_empty() { self.browse.clone() } else { self.own(cx).into_iter().find(|x| x.1 == g && x.2 == model).map_or(self.browse.clone(), |x| x.0) }; if self.plain { self.open = false; } self.browse = p.clone(); let levels = efforts_for(&p, &model, self.list("efforts", &p, cx)); let access = self.list("permissions", &p, cx); let same = p == self.value.provider; let old = self.value.clone();
+        let g = self.group(&self.browse, cx); let p = if g.is_empty() { self.browse.clone() } else { self.own(cx).into_iter().find(|x| x.1 == g && x.2 == model).map_or(self.browse.clone(), |x| x.0) }; if self.plain { self.open = false; } self.browse = p.clone(); let levels = efforts_for(&p, &model, &self.store.read(cx).templates); let access = self.list("permissions", &p, cx); let same = p == self.value.provider; let old = self.value.clone();
         let keep = |v: String, l: &[String]| if l.contains(&v) { v } else { String::new() };
         if levels.is_empty() && access.is_empty() && p != "codex" { self.open = false; }
         self.put(Choice { effort: keep(old.effort, &levels), permission: if same { keep(old.permission, &access) } else { String::new() }, speed: if p == "codex" { old.speed } else { String::new() }, provider: p, model }, cx);
@@ -94,7 +93,7 @@ impl Picker {
     fn foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let th = t(cx); let v = self.value.clone(); let flat = self.flat; let line = |d: Div| d.px(px(if flat { 0. } else { 18. })).pt(px(12.)).pb(px(if flat { 0. } else { 14. })).border_t_1().border_color(th.line);
         if self.plain { return None } if !self.same(&self.browse, &v.provider, cx) { return Some(line(div()).text_size(px(12.5)).text_color(th.text_3).child(format!("Pick a {} model to set its effort and mode.", self.name(&self.browse, cx))).into_any_element()) }
-        let levels = efforts_for(&v.provider, &v.model, self.list("efforts", &v.provider, cx)); let mut access = self.list("permissions", &v.provider, cx); if v.provider == "codex" { access.retain(|x| matches!(x.as_str(), "read-only" | "bypass") || *x == v.permission); }
+        let levels = efforts_for(&v.provider, &v.model, &self.store.read(cx).templates); let mut access = self.list("permissions", &v.provider, cx); if v.provider == "codex" { access.retain(|x| matches!(x.as_str(), "read-only" | "bypass") || *x == v.permission); }
         if levels.is_empty() && access.is_empty() && v.provider != "codex" { return None }
         let label = |x: &'static str, cx: &App| mono(x, 11., cx).w(px(64.)).flex_none().text_color(t(cx).text_3); let mut out = line(col()).gap(px(10.));
         if !levels.is_empty() {
@@ -145,7 +144,7 @@ impl Render for Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[::core::prelude::v1::test] fn small_models_take_fewer_levels() { let all = || ["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec(); assert!(efforts_for("claude", "claude-haiku-5-5", all()).is_empty()); assert_eq!(efforts_for("claude", "claude-sonnet-5-5", all()).len(), 3); assert_eq!(efforts_for("claude", "claude-opus-5-5", all()).len(), 5); assert!(efforts_for("antigravity", "gemini-high", all()).is_empty()); }
+    #[::core::prelude::v1::test] fn levels_come_from_the_selected_model() { let t=serde_json::json!({"effortsByModel":{"claude":{"claude-haiku-5-5":["low","high"],"claude-sonnet-5-5":["high","xhigh","max"]}}}); assert_eq!(efforts_for("claude","claude-haiku-5-5",&t),["low","high"]); assert_eq!(efforts_for("claude","claude-sonnet-5-5",&t).len(),3); assert!(efforts_for("antigravity","gemini-high",&t).is_empty()); }
     #[::core::prelude::v1::test] fn small_windows_are_marked() { assert!(window_warning(16 * 1024, true).is_some_and(|w| w.0 && w.1.contains("16K"))); assert!(window_warning(200_000, false).is_some_and(|w| !w.0)); assert!(window_warning(1 << 20, false).is_none()); assert!(window_warning(0, false).is_none()); }
     #[::core::prelude::v1::test] fn one_row_per_added_provider() { let v = serde_json::json!({ "localProviders": [{ "id": "local:a", "name": "Evren · a", "group": "Evren", "model": "a" }, { "id": "local:b", "name": "Evren · b", "model": "b" }] }); assert!(own_models(&v).iter().all(|p| p.1 == "Evren")); }
     #[::core::prelude::v1::test] fn modes_use_each_cli_s_words() { assert_eq!(access_name("antigravity", "bypass"), "YOLO"); assert_eq!(access_name("codex", ""), "Auto"); assert_eq!(access_name("claude", "bypassPermissions"), "Bypass"); }

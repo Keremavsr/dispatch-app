@@ -19,6 +19,14 @@ Version-specific starting preferences in route_evidence.rs are heuristics. Astra
 
 Boss and worker decisions can use reviewed tasks from the current operation. Up to 200 cards within 90 days are matched by domain and difficulty. The last valid lead verdict counts once. The adjustment starts at three samples per model and is capped at -16 to +14 points. Rework, rejection and retries lower the score. Median elapsed time, observed tokens and session usage differences use accepted samples only. Token and session measurements compare models within one provider. Session differences require the same account and reset window, fresh samples at both ends and no other same-provider Dispatch terminal at sampling. Other applications can still affect the estimate. No additional quota requests are made. Unreviewed replies do not train the selector.
 
+## Effort selection and verification
+
+The launch picker and the chat header use Claude's model catalog and the Codex account cache. Missing catalogs use fallback levels. The requested setting is distinct from the latest CLI observation, which can lag a command. An explicit model reference, a tool restriction or a provider-specific permission can limit automatic switching. The automatic range is low to xhigh. Creative but bounded jobs start at medium. A complex constraint problem can start at xhigh and drop to high under budget pressure. Max and Ultra require manual selection.
+
+Only recorded effort levels are compared, within one model and comparable job class. Both adjacent levels need three or more reviewed observations. Approval policies do not produce lead reviews. Blanket acceptance confers no extra quality credit for volume.
+
+For an offline transport test set CLAUDE_BIN and CODEX_BIN to the absolute paths of the native CLIs and run `node native/tools/effort-probe.cjs`. The disposable loopback fixture rejects requests once the model and effort fields can be inspected. PROBE_ULTRA=1 adds an optional diagnostic. With Codex 0.179.0 the custom endpoint received xhigh for Ultra. This does not verify how a subscription backend executes the request.
+
 ## Offline integration check
 
 On Windows, point ROUTING_TEST_CLI at a built Dispatch CLI, set DISPATCH_HOME to a new, nonexistent directory named dispatch-route-<unique id> directly under the temporary folder and run `cargo test --offline isolated_routing -- --ignored` from native. This uses Node terminal fixtures, simulated usage and the actual CLI inbox and task board. No subscription calls are required.

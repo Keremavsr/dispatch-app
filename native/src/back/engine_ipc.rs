@@ -342,24 +342,27 @@ impl Engine {
         let name = s(&arg(&a, 0));
         let Some(sv) = self.saved(&name).cloned() else { return reply(Err(anyhow!("Agent not found"))) };
         let p = s(&sv["template"]["provider"]);
-        if name=="boss" && channel!="agent:set-permission" && let Err(e)=self.manual_route(){return reply(Err(e))}
+        let account_dir=self.agent(&name).and_then(|a|a.account_dir.clone()).or_else(||self.account_for(&p,sv["accountId"].as_str()).map(|a|s(&a["dir"])));
+        let allowed=|model:&str,level:&str|level.is_empty()||super::effort::levels(&super::effort::catalog(&p,account_dir.as_deref()),&p,model).iter().any(|v|v==level);
         let (field, value) = match channel {
             "agent:set-model" => { let m = js::trim(&s(&arg(&a, 1))).to_string(); if m.is_empty() || m.contains(['\r', '\n']) { return reply(Err(anyhow!("Invalid model"))) } ("model", m) }
-            "agent:set-effort" => { let e = s(&arg(&a, 1)); if !e.is_empty() && !listed(&providers::efforts(), &p, &e) { return reply(Err(anyhow!("This provider does not take that effort level"))) } ("effort", e) }
+            "agent:set-effort" => { let e = s(&arg(&a, 1)); if !allowed(&s(&sv["template"]["model"]),&e) { return reply(Err(anyhow!("This provider does not take that effort level"))) } ("effort", e) }
             _ => { let e = s(&arg(&a, 1)); if !e.is_empty() && !listed(&providers::permissions(), &p, &e) { return reply(Err(anyhow!("This provider does not take that permission mode"))) } ("permission", e) }
         };
-        if let Some(sv) = self.saved_mut(&name) { sv["template"][field] = value.clone().into(); if field == "model" { sv["model"] = value.clone().into(); } } self.save_operation();
+        if name=="boss" && channel!="agent:set-permission" && let Err(e)=self.manual_route(){return reply(Err(e))}
+        let reset=field=="model"&&!allowed(&value,&s(&sv["template"]["effort"]));
+        if let Some(sv) = self.saved_mut(&name) { if reset{sv["template"]["effort"]="".into();} sv["template"][field] = value.clone().into(); if field == "model" { sv["model"] = value.clone().into(); } } self.save_operation();
         self.agent_switch(&name, field, &value, reply);
     }
     fn agent_switch(&mut self, name: &str, field: &str, value: &str, reply: Reply) {
         let stopped = self.saved(name).is_none_or(|sv| js::truthy(&sv["stopped"]));
         let Some(x) = self.agent(name) else { return reply(Ok(json!({ "mode": "saved" }))) }; if stopped { return reply(Ok(json!({ "mode": "saved" }))) }
         let provider = s(&self.saved(name).unwrap()["template"]["provider"]); let serial = x.serial;
-        let can_slash = x.ready && !x.submitting && !x.answering && !x.blocked; let timer = x.switch_timer.is_some();
+        let can_slash = x.ready && x.at_prompt && !x.turn && x.in_flight.is_none() && !x.submitting && !x.answering && !x.blocked; let timer = x.switch_timer.is_some();
         let idle = !x.submitting && x.in_flight.is_none() && x.ready && x.at_prompt && !x.answering && !x.blocked;
         if field == "model" || field == "effort" {
             if LIVE_SLASH.contains(&provider.as_str()) {
-                if can_slash && !timer { self.apply_slash(name, field, value); return reply(Ok(json!({ "mode": "applied" }))) }
+                if can_slash && !timer { self.apply_slash(name, field, value); return reply(Ok(json!({ "mode": "sent" }))) }
                 self.queue_switch(name, field, value); return reply(Ok(json!({ "mode": "queued" })))
             }
             return reply(self.switch_restart(name))
@@ -381,7 +384,7 @@ impl Engine {
     fn apply_slash(&mut self, name: &str, field: &str, value: &str) {
         let slash = if field == "model" { format!("/model {value}") } else { format!("/effort {}", if value.is_empty() { "auto" } else { value }) };
         if let Some(x) = self.agent_mut(name) { x.terminal.write(&format!("{slash}\r")); x.at_prompt = false; }
-        self.notify("agent-setting-applied", json!({ "name": name, "field": field, "value": value }));
+        self.notify("agent-setting-sent", json!({ "name": name, "field": field, "value": value }));
     }
     fn switch_restart(&mut self, name: &str) -> Result<Value> {
         self.clear_switches(name); let fresh = !self.keeps_chat(name);
@@ -399,9 +402,9 @@ impl Engine {
             if draining.load(SeqCst) { return }
             let x = e.agent(&n).unwrap(); let Some(pending) = x.pending_switches.clone() else { e.clear_switches(&n); return };
             let provider = s(&e.saved(&n).unwrap()["template"]["provider"]);
-            let slash_now = LIVE_SLASH.contains(&provider.as_str()) && x.ready && !x.submitting && !x.answering && !x.blocked;
+            let slash_now = LIVE_SLASH.contains(&provider.as_str()) && x.ready && x.at_prompt && !x.turn && x.in_flight.is_none() && !x.submitting && !x.answering && !x.blocked;
             let idle = !x.submitting && x.in_flight.is_none() && x.ready && x.at_prompt && !x.answering && !x.blocked;
-            if !idle && !(slash_now && (pending.contains_key("model") || pending.contains_key("effort"))) { return }
+            if !idle || (!slash_now && (pending.contains_key("model") || pending.contains_key("effort"))) { return }
             let Some(field) = ["model", "effort", "permission"].into_iter().find(|f| pending.contains_key(*f)) else { e.clear_switches(&n); return };
             let value = s(&pending[field]);
             let left = { let x = e.agent_mut(&n).unwrap(); let p = x.pending_switches.as_mut().unwrap(); p.shift_remove(field); p.is_empty() };

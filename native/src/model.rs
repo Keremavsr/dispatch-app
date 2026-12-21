@@ -193,7 +193,7 @@ impl Store {
             "context" => { self.contexts.insert(name, v["context"].clone()); }
             "enlisted" => if !self.agents.iter().any(|a| a.name == name) { let t = &v["template"]; self.agents.push(Agent::new(&name, t, false)); if !self.behind { self.wake(name, cx); } },
             "agent-action" => match v["action"].as_str() { Some("dismiss") => self.agents.retain(|a| a.name != name), Some(a) => { let stop = a == "stop"; if let Some(x) = self.agents.iter_mut().find(|x| x.name == name) { x.stopped = stop; } if a == "restart" && !self.behind { self.started(name, cx); } } None => {} },
-            "agent-setting-applied" => { let x = v["value"].as_str().unwrap_or("").to_string(); self.set_field(&name, v["field"].as_str().unwrap_or(""), x); }
+            "agent-setting-sent" | "agent-setting-applied" => { let x = v["value"].as_str().unwrap_or("").to_string(); self.set_field(&name, v["field"].as_str().unwrap_or(""), x); }
             "tabs" => { self.shelves.retain(|id, _| v["tabs"].as_array().is_some_and(|l| l.iter().any(|t| t["id"].as_u64() == Some(*id)))); self.tabs = v; }
             "side-chat" => { self.load_side(cx); return }
             "provider:done" => { cx.emit(Feed::ProviderDone(v)); return }
@@ -248,6 +248,8 @@ impl Store {
     pub fn set(&mut self, name: String, field: &'static str, value: String, cx: &mut Context<Self>) {
         let channel = match field { "model" => "agent:set-model", "effort" => "agent:set-effort", _ => "agent:set-permission" };
         self.call(channel, json!([name, value]), cx, move |s, r, cx| { let mode = r["mode"].as_str().unwrap_or("").to_string(); if mode != "queued" { s.set_field(&name, field, value); }
+            if mode=="sent" {s.say_toast(format!("Request sent to {name}. Awaiting CLI confirmation."),cx);return}
+            if field=="effort"{s.say_toast(format!("Effort requested for {name}. {}", match mode.as_str(){"queued"=>"Waiting for idle.", "saved"=>"Saved for next launch.",_=>"Check the latest CLI report in the effort menu."}),cx);return}
             let how = match mode.as_str() { "applied" => "switched right away", "queued" => "queued; it applies when the agent is idle", "restarted" => "it restarted in the same conversation", "fresh" => "it cannot reopen this conversation, so it starts a new one", _ => "it applies when the agent starts" };
             let field = match field { "model" => "Model", "effort" => "Effort", _ => "Permission mode" }; s.say_toast(format!("{field} changed for {name}: {how}."), cx); });
     }

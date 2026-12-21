@@ -417,6 +417,49 @@ mod tests {
         assert_eq!(median(&[1., 2., 1000.]), Some(2.));
     }
     #[test]
+    fn blanket_acceptance_never_buys_quality_points() {
+        let mut h = History::default();
+        for (m, n) in [("a", 3), ("b", 60)] {
+            h.0.insert(
+                format!("demo/{m}"),
+                Stats {
+                    n,
+                    quality: n as f64,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(h.bonus("demo", "a").0, 0.);
+        assert_eq!(h.bonus("demo", "b").0, 0.);
+    }
+    #[test]
+    fn effort_history_needs_both_levels_and_respects_floor() {
+        let mut h = History::default();
+        let allowed = ["medium".to_string(), "high".to_string()];
+        let add = |h: &mut History, level: &str, n: usize, q: f64| {
+            h.1.entry("p/m".into()).or_default().insert(
+                level.into(),
+                Stats {
+                    n,
+                    quality: q,
+                    ..Default::default()
+                },
+            );
+        };
+        add(&mut h, "medium", 3, 3.);
+        add(&mut h, "high", 2, -2.);
+        assert_eq!(
+            h.adjust("p", "m", "high", &allowed, "medium", "high"),
+            "high"
+        );
+        add(&mut h, "high", 3, -3.);
+        assert_eq!(
+            h.adjust("p", "m", "high", &allowed, "medium", "high"),
+            "medium"
+        );
+        assert_eq!(h.adjust("p", "m", "high", &allowed, "high", "high"), "high");
+    }
+    #[test]
     fn learning_requires_matching_reviews_and_comparable_tasks() {
         let root = std::env::temp_dir().join(js::uuid());
         let at = now();
@@ -438,8 +481,18 @@ mod tests {
             cards.push(json!({"id":id,"text":text,"status":"done","lead":"boss","agent":"worker","finalMessageId":format!("response-{i}"),"startedAt":start,"endedAt":end,"observedUsage":{"codex":{"model":model,"input":20,"output":50}}}));
         }
         cards.push(cards[1].clone());
+        for card in &mut cards {
+            card["permission"] = json!("bypass");
+            card["autoApprove"] = json!(true);
+            card["observedUsage"]["codex"]["effort"] = json!("medium");
+        }
+        let mut unreviewed = cards[0].clone();
+        unreviewed["id"] = json!("no-review");
+        unreviewed["review"] = json!("accepted");
+        cards.push(unreviewed);
         let goal = job(text);
         let history = History::load(&root, &cards, &goal, at);
+        assert_eq!(history.1["codex/gpt-6.3-astra"]["medium"].n, 4);
         let (bad, n) = history.bonus("codex", "gpt-6.3-astra");
         assert_eq!(n, 4);
         let (good, n) = history.bonus("codex", "gpt-6.2-astra");
@@ -472,7 +525,10 @@ struct Stats {
     quota: Vec<f64>,
 }
 #[derive(Default)]
-pub(super) struct History(HashMap<String, Stats>);
+pub(super) struct History(
+    HashMap<String, Stats>,
+    HashMap<String, HashMap<String, Stats>>,
+);
 fn median(xs: &[f64]) -> Option<f64> {
     if xs.len() < 3 {
         return None;
@@ -572,26 +628,84 @@ impl History {
             if tier(p, m).is_none() {
                 continue;
             }
-            let st = h.0.entry(format!("{p}/{m}")).or_default();
-            st.n += 1;
-            let retries = review["Retries"].as_u64().unwrap_or_default().min(3);
-            st.quality += q - retries as f64 * 0.2;
-            if q > 0. {
-                st.times.push((end - start) as f64);
-                if c["assignedProvider"] == p
-                    && c["assignedModel"] == m
-                    && let Some(x) = c["sessionDeltaPoints"]
-                        .as_f64()
-                        .filter(|x| *x > 0. && *x <= 100.)
-                {
-                    st.quota.push(x)
-                }
-                if let Some(n) = tokens {
-                    st.tokens.push(n)
+            let key = format!("{p}/{m}");
+            let mut rows = vec![h.0.entry(key.clone()).or_default()];
+            if let Some(level) = c["observedUsage"][p]["effort"]
+                .as_str()
+                .filter(|x| matches!(*x, "low" | "medium" | "high" | "xhigh"))
+            {
+                rows.push(h.1.entry(key).or_default().entry(level.into()).or_default());
+            }
+            for st in rows {
+                st.n += 1;
+                let retries = review["Retries"].as_u64().unwrap_or_default().min(3);
+                st.quality += q - retries as f64 * 0.2;
+                if q > 0. {
+                    st.times.push((end - start) as f64);
+                    if c["assignedProvider"] == p
+                        && c["assignedModel"] == m
+                        && let Some(x) = c["sessionDeltaPoints"]
+                            .as_f64()
+                            .filter(|x| *x > 0. && *x <= 100.)
+                    {
+                        st.quota.push(x)
+                    }
+                    if let Some(n) = tokens {
+                        st.tokens.push(n)
+                    }
                 }
             }
         }
         h
+    }
+    // Compare measured adjacent effort settings only. Missing effort (including
+    // an unknown or mixed transcript) is never imputed from a user preference.
+    pub(super) fn adjust(
+        &self,
+        p: &str,
+        m: &str,
+        base: &str,
+        allowed: &[String],
+        floor: &str,
+        ceiling: &str,
+    ) -> String {
+        let levels = ["low", "medium", "high", "xhigh"];
+        let index = |s: &str| levels.iter().position(|x| *x == s).unwrap_or(1);
+        let Some(series) = self.1.get(&format!("{p}/{m}")) else {
+            return base.into();
+        };
+        let get = |l: &str| series.get(l).filter(|s| s.n >= 3);
+        let Some(a) = get(base) else {
+            return base.into();
+        };
+        let mut result = base;
+        let mut margin = 0.75;
+        for l in levels {
+            if l == base
+                || !allowed.iter().any(|x| x == l)
+                || index(base).abs_diff(index(l)) > 1
+                || index(l) < index(floor)
+                || index(l) > index(ceiling)
+            {
+                continue;
+            }
+            let Some(b) = get(l) else { continue };
+            let quality = |s: &Stats| s.quality / s.n as f64;
+            let relative = |x: &[f64], y: &[f64]| efficiency(median(x), [median(y)].into_iter());
+            let diff = quality(b) - quality(a);
+            if diff < -0.05 {
+                continue;
+            }
+            let gain = 16. * diff
+                + relative(&b.times, &a.times)
+                + relative(&b.tokens, &a.tokens)
+                + 2. * relative(&b.quota, &a.quota);
+            if gain > margin {
+                margin = gain;
+                result = l
+            }
+        }
+        result.to_owned()
     }
     pub(super) fn bonus(&self, p: &str, m: &str) -> (f64, usize) {
         let key = format!("{p}/{m}");
@@ -618,8 +732,21 @@ impl History {
         );
         let n = st.n as f64;
         let confidence = n / (n + 5.);
+        // An always-accepting lead provides no evidence of a quality difference.
+        let comparable: Vec<_> = self
+            .0
+            .values()
+            .filter(|row| row.n >= 3)
+            .map(|row| row.quality / row.n as f64)
+            .collect();
+        let avg = comparable.iter().sum::<f64>() / comparable.len() as f64;
+        let relative = if comparable.len() > 1 {
+            st.quality / n - avg
+        } else {
+            (st.quality / n - 0.25).min(0.)
+        };
         (
-            (confidence * (16. * (st.quality / n - 0.25) + 2. * speed + 2. * volume + 3. * quota))
+            (confidence * (16. * relative + 2. * speed + 2. * volume + 3. * quota))
                 .clamp(-16., 14.),
             st.n,
         )

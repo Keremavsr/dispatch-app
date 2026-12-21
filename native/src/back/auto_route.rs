@@ -11,6 +11,9 @@ const PROVIDERS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 #[derive(Clone, Debug)]
 struct Job {
+    creative: bool,
+    deep: bool,
+    verification: bool,
     field: Field,
     level: u8,
     role: Option<&'static str>,
@@ -146,7 +149,6 @@ fn job(text: &str) -> Job {
         "qoder",
         "hermes",
         "fable",
-        "sol",
         "astra",
         "terra",
         "deepseek",
@@ -154,18 +156,28 @@ fn job(text: &str) -> Job {
         "opencode",
         "local",
         "yerel",
-    ]) || phrase(&[
-        "model değiştirme",
-        "do not switch",
-        "aynı model",
-        "no agents",
-        "without agents",
-        "ajan açma",
-        "ajan kullanma",
-        "kendin yap",
-        "tek başına",
-        "alt ajan istemiyorum",
-    ]);
+    ]) || (any(&["sol"])
+        && !phrase(&[
+            "sol üst",
+            "sol alt",
+            "sol kenar",
+            "sol taraf",
+            "sol köşe",
+            "sol panel",
+            "sol çizgi",
+        ]))
+        || phrase(&[
+            "model değiştirme",
+            "do not switch",
+            "aynı model",
+            "no agents",
+            "without agents",
+            "ajan açma",
+            "ajan kullanma",
+            "kendin yap",
+            "tek başına",
+            "alt ajan istemiyorum",
+        ]);
     let sensitive = any(&[
         "send",
         "publish",
@@ -259,12 +271,93 @@ fn job(text: &str) -> Job {
     } else {
         level.max(field.floor())
     };
+    let creative = matches!(field, Field::Creative)
+        || any(&[
+            "yaratıcı",
+            "yaratıcılık",
+            "özgün",
+            "tasarla",
+            "ikon",
+            "logo",
+            "creative",
+            "design",
+            "illustrate",
+            "concept",
+            "slogan",
+            "typography",
+            "tipografi",
+            "minimalist",
+        ]);
+    let deep = phrase(&[
+        "formal proof",
+        "matematiksel ispat",
+        "distributed consensus",
+        "impossible constraints",
+        "çoklu kısıt",
+        "çelişen şart",
+        "birden fazla çelişki",
+        "multi-stage migration",
+        "çok aşamalı geçiş",
+    ]) || (high && words.len() > 180);
+    let verification = any(&[
+        "kritik",
+        "critical",
+        "security",
+        "güvenlik",
+        "production",
+        "audit",
+        "ödeme",
+        "payment",
+        "concurrency",
+        "race",
+    ]) || matches!(field, Field::Repair | Field::Migration);
+    let level = if creative { level.max(3) } else { level };
     Job {
+        creative,
+        deep,
+        verification,
         field,
         level,
         role,
         pinned,
         continuation,
+    }
+}
+
+impl Job {
+    fn effort(&self, mode: &str, tight: bool) -> (&'static str, &'static str, &'static str) {
+        if self.creative && !self.verification && !self.deep && self.level <= 3 {
+            return ("medium", "medium", "high");
+        }
+        if self.deep && mode != "economy" && !tight {
+            return ("xhigh", "high", "xhigh");
+        }
+        if self.verification || self.deep {
+            return ("high", "high", "high");
+        }
+        if self.level >= 4 {
+            return (
+                if mode == "economy" || tight {
+                    "medium"
+                } else {
+                    "high"
+                },
+                "medium",
+                if tight { "medium" } else { "high" },
+            );
+        }
+        if self.level == 1 || (self.level == 2 && mode == "economy") {
+            return ("low", "low", "medium");
+        }
+        (
+            "medium",
+            "low",
+            if tight || mode == "economy" {
+                "medium"
+            } else {
+                "high"
+            },
+        )
     }
 }
 
@@ -457,20 +550,11 @@ fn rank(
         }
         - load as f64 * 5.
         - age.max(0) as f64 / ttl as f64 * 6.;
-    let effort = if p == "antigravity" || cost == 1 {
-        ""
-    } else if target >= 4 {
-        "high"
-    } else if target == 1 && p == "codex" {
-        "low"
-    } else {
-        "medium"
-    };
     Some(Pick {
         evidence: String::new(),
         provider: p.into(),
         model: m.into(),
-        effort: effort.into(),
+        effort: String::new(),
         score,
         remaining: minimum,
         hours: reset,
@@ -601,6 +685,8 @@ impl Engine {
             if models.is_empty() && p == active && (boss || c["manualDepartment"] == true) {
                 models.push(t["model"].as_str().unwrap_or(""));
             }
+            let levels =
+                crate::back::effort::catalog(p, acct.as_ref().and_then(|a| a["dir"].as_str()));
             for m in models {
                 if let Some(mut pick) = rank(
                     p,
@@ -612,6 +698,18 @@ impl Engine {
                     boss && active == p && t["model"] == m,
                     load,
                 ) {
+                    if p == "claude" || p == "codex" {
+                        let options = crate::back::effort::levels(&levels, p, m);
+                        let (want, min, max) =
+                            j.effort(&s(&c["mode"]), pick.remaining < 10. && pick.hours > 0.5);
+                        if let Some(base) = crate::back::effort::automatic(&options, want) {
+                            pick.effort = history.adjust(p, m, &base, &options, min, max);
+                        } else if options.is_empty() {
+                            pick.effort.clear()
+                        } else {
+                            continue;
+                        }
+                    }
                     let (learned, n) = history.bonus(p, m);
                     let prior = evidence::prior(j, m, &s(&c["mode"]));
                     pick.score += learned + prior;
@@ -836,6 +934,28 @@ mod tests {
         json!({"updatedAt":js::iso(at),"windows":[
  {"id":"primary","usedPercent":100.-left,"resetsAt":js::iso(at+(hours*3600000.)as i64),"windowMinutes":300},
  {"id":"secondary","usedPercent":100.-weekly,"resetsAt":js::iso(at+100*3600000),"windowMinutes":10080}]})
+    }
+    #[test]
+    fn effort_depends_on_creativity_risk_and_quota() {
+        let creative = job("Sol üst köşeye özgün bir kalem ikonu tasarla");
+        assert!(!creative.pinned);
+        assert_eq!(creative.effort("balanced", false).0, "medium");
+        assert_eq!(
+            job("Satırdaki boşluğu kaldır lütfen")
+                .effort("balanced", false)
+                .0,
+            "low"
+        );
+        assert_eq!(
+            job("Fix the production regression")
+                .effort("balanced", false)
+                .0,
+            "high"
+        );
+        let deep = job("Çelişen şartnameleri uzlaştır ve yeni mimari tasarla");
+        assert_eq!(deep.effort("balanced", false).0, "xhigh");
+        assert_eq!(deep.effort("balanced", true).0, "high");
+        assert_eq!(deep.effort("economy", false).0, "high");
     }
     #[test]
     fn reset_changes_choice_but_weekly_pressure_wins() {
@@ -1088,17 +1208,33 @@ mod tests {
         let migration = "Implement code migration to Rust";
         let f = e.route_worker(t.clone(), architecture);
         assert_eq!(f["model"], "claude-fable-5-2");
+        assert_eq!(f["effort"], "xhigh");
         let astra = e.route_worker(f.clone(), migration);
         assert_eq!(astra["model"], "gpt-6.3-astra");
+        assert_eq!(astra["effort"], "high");
         e.switch_to(&json!({"provider":"claude"}), Some(&f))
             .unwrap();
         assert_eq!(
             e.agent("boss").unwrap().template["model"],
             "claude-fable-5-2"
         );
+        assert!(
+            e.agent("boss")
+                .unwrap()
+                .args
+                .windows(2)
+                .any(|a| a == ["--effort", "xhigh"])
+        );
         e.switch_to(&json!({"provider":"codex"}), Some(&astra))
             .unwrap();
         assert_eq!(e.agent("boss").unwrap().template["model"], "gpt-6.3-astra");
+        assert!(
+            e.agent("boss")
+                .unwrap()
+                .args
+                .windows(2)
+                .any(|a| a == ["-c", "model_reasoning_effort=\"high\""])
+        );
         e.manual_route().unwrap();
         assert_eq!(e.routing()["auto"], false);
         assert_eq!(e.routing()["hints"], true);

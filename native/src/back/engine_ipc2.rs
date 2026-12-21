@@ -94,7 +94,7 @@ impl Engine {
                 let la = self.local.list(); models.insert("local".into(), if la.is_empty() { json!(["default"]) } else { la.iter().map(|i| i["model"].clone()).collect::<Vec<_>>().into() });
                 for i in &la { models.insert(format!("local:{}", enc(&s(&i["model"]))), json!([i["model"]])); }
                 let lp: Vec<Value> = la.iter().map(|i| { let m = s(&i["model"]); let l = self.local.label(&m); json!({ "id": format!("local:{}", enc(&m)), "name": if l.is_empty() { i["name"].clone() } else { l.into() }, "group": if js::truthy(&i["name"]) { i["name"].clone() } else { "Local AI".into() }, "model": m, "icon": i["icon"], "context": if js::truthy(&i["context"]) { i["context"].clone() } else { 0.into() }, "local": local_ai::is_local(&s(&i["baseURL"])) }) }).collect();
-                json!({ "items": templates::list(Path::new(&self.workspace)), "efforts": providers::efforts(), "permissions": providers::permissions(), "models": models, "localProviders": lp })
+                json!({ "items": templates::list(Path::new(&self.workspace)), "efforts": providers::efforts(), "effortsByModel":{"codex":super::effort::catalog("codex",self.usage_account("codex").0.as_deref()),"claude":super::effort::catalog("claude",self.usage_account("claude").0.as_deref())}, "permissions": providers::permissions(), "models": models, "localProviders": lp })
             }
             "templates:save" => json!(templates::save(Path::new(&self.workspace), &arg(a, 0))?),
             "templates:delete" => json!(templates::remove(&s(&arg(a, 0)))?),

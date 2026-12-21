@@ -66,8 +66,19 @@ impl Shell {
         let store = self.store.read(cx); let Some(a) = store.agents.iter().find(|a| a.name == store.selected) else { return };
         let (key, now) = match field { "model" => ("models", a.model.clone()), "effort" => ("efforts", a.effort.clone()), _ => ("permissions", a.permission.clone()) };
         let mut values: Vec<String> = store.templates[key][&a.provider].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
-        if field != "model" { values.insert(0, String::new()); } if !values.contains(&now) { values.push(now.clone()); }
-        let mut items: Vec<Item> = values.into_iter().map(|v| { let on = v == now; Item::new(setting(field, &v), move |s, _, cx| s.change(field, v.clone(), cx)).on(on) }).collect(); if field == "model" && !a.provider.starts_with("local") { items.push(Item::new("Custom…", move |s, w, cx| s.open_sheet(windows::Kind::Model(None), now.clone(), w, cx))); } self.open_list(under, items, cx);
+        if field=="effort"{values=super::picker::efforts_for(&a.provider,&a.model,&store.templates);}
+        if field != "model" { values.insert(0, String::new()); } if field!="effort" && !values.contains(&now) { values.push(now.clone()); }
+        let mut items: Vec<Item> = values.into_iter().map(|v| { let on = v == now; Item::new(setting(field, &v), move |s, _, cx| s.change(field, v.clone(), cx)).on(on) }).collect(); if field=="effort"{
+            let ctx=store.contexts.get(&a.name);
+            let observed=ctx.filter(|c|c["effortModel"].as_str().is_none_or(|m|m==a.model||a.model=="default"||a.model.is_empty())).and_then(|c|c["effort"].as_str()).filter(|v|!v.is_empty());
+            let report=match observed{Some(e)=>format!("CLI last reported {e}"),None=>"No CLI report yet".to_string()};
+            let chosen=if now.is_empty(){"auto"}else{&now};
+            for item in &mut items{
+                if item.on{item.under=format!("Requested {chosen} · {report}");}
+                else if item.label.to_lowercase().ends_with("ultra"){item.under="Account dependent · verify in CLI".into();}
+            }
+        }
+        if field == "model" && !a.provider.starts_with("local") { items.push(Item::new("Custom…", move |s, w, cx| s.open_sheet(windows::Kind::Model(None), now.clone(), w, cx))); } self.open_list(under, items, cx);
     }
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
         let n = self.store.read(cx).agents.len(); if n == 0 { return }
