@@ -1,7 +1,7 @@
 //! What the boss starts with in vault mode: the main companion folder, the bound project's files and lessons from other projects, each
 //! within a budget. Adapted from avenoxai/avenoxbeyin (MIT), companion opening; no code taken. Per-category floors (rules .40, last
 //! session .15, threads .12, core .08), only the newest Last-Session card, the active Threads section and the newest Journal entry;
-//! rules lose their reasons first and are then clipped at item boundaries. Every clip names the file to read in full.
+//! rules are deduplicated before budget allocation and clipping. Every clip names the file to read in full.
 use super::{claude_imports, js::{self, cut, len, text, trim, truthy}, vault::{Vault, fold, hidden_meta, lines, parse_note}};
 use regex::Regex;
 use std::{collections::HashSet, fs, sync::LazyLock};
@@ -62,10 +62,11 @@ pub fn build(v: &Vault, project: &str, budget_tokens: f64, shared_tokens: f64, l
     let mut srcs = vec![(format!("{ana}/Core.md"), "core"), (format!("{ana}/Kurallar.md"), "rules"), (format!("{ana}/Last-Session.md"), "card"), (format!("{ana}/Threads.md"), "threads"), (format!("{ana}/Journal.md"), "journal")];
     if let Some(p) = &proj { srcs.extend([(format!("{p}/Core.md"), "core"), (format!("{p}/Kurallar.md"), "rules"), (format!("{p}/Last-Session.md"), "card"), (format!("{p}/Threads.md"), "threads")]); }
     let (mut items, mut loaded) = (vec![], vec![]);
+    let mut rules = HashSet::new();
     for (rel, kind) in srcs {
         let Ok(file) = v.abs(&rel) else { continue }; let Ok(b) = fs::read(&file) else { continue }; let raw = String::from_utf8_lossy(&b); if hidden_meta(&parse_note(&raw).meta) { continue }
         if loaded_by.contains(&js::real(&file).unwrap_or_else(|| file.clone()).to_lowercase()) { loaded.push(rel); continue }
-        let t = match kind { "rules" => filter_scoped(&strip(&raw), project), "card" => top_card(&strip(&raw)), "threads" => active_threads(&strip(&raw)), "journal" => newest_journal(&strip(&raw)), _ => strip(&raw) }; if !t.is_empty() { items.push((rel, file, kind, t)); }
+        let t = match kind { "rules" => distinct_rules(&filter_scoped(&strip(&raw), project), &mut rules), "card" => top_card(&strip(&raw)), "threads" => active_threads(&strip(&raw)), "journal" => newest_journal(&strip(&raw)), _ => strip(&raw) }; if !t.is_empty() { items.push((rel, file, kind, t)); }
     }
     let budget = (budget_tokens * 4.).round().max(0.) as i64;
     let header = format!("\n## Dispatch vault\nVault: {}{}. Below: the opening part of the main notes; memory_search and memory_open read the rest.{}\n", v.root, if project.is_empty() { String::new() } else { format!(" · project: {project}") }, if loaded.is_empty() { String::new() } else { format!(" Already loaded from CLAUDE.md, not repeated: {}.", loaded.join(", ")) });
@@ -73,16 +74,67 @@ pub fn build(v: &Vault, project: &str, budget_tokens: f64, shared_tokens: f64, l
     let mut body = String::new(); for (x, s) in items.iter().zip(&sizes) { if *s > 40 || len(&x.3) <= *s { body += &format!("\n### {}\n{}\n", x.0, clip(&x.3, *s, &x.1, x.2)); } else { body += &format!("\n### {}\n[left out for the budget; read {}]\n", x.0, x.1); } }
     let mut text = if items.is_empty() && loaded.is_empty() { String::new() } else { header + &body }; let (mut shown, mut total) = (0, 0);
     if shared_tokens > 0. {
+        let today = super::vault_tools::today();
         let list: Vec<_> = v.notes()?.into_iter().filter(|n| lesson(n) && (project.is_empty() || fold(&n.project) != fold(project))).collect(); let pinned = |n: &&super::vault::Note| truthy(n.meta.get("pinned").unwrap_or(&serde_json::Value::Null));
         let mut rest: Vec<_> = list.iter().filter(|n| !pinned(n)).collect(); rest.sort_by(|a, b| js::compare(&b.updated, &a.updated)); let mut lines_ = String::new();
         for n in list.iter().filter(pinned).chain(rest) {
             let kind = if !n.kind.is_empty() { n.kind.clone() } else if n.path.to_lowercase().contains("kaliplar/") { "pattern".into() } else { "lesson".into() }; let mut summary = text_of(n.meta.get("summary"));
             if summary.is_empty() && let Some(t) = v.abs(&n.path).ok().and_then(|f| js::read_text(std::path::Path::new(&f))) { let s = strip(&t); summary = trim(&re!(r"^[-*]\s+").replace(lines(&s).find(|l| !trim(l).is_empty() && !l.starts_with('#')).unwrap_or(""), "")).into(); }
             let from = if !n.project.is_empty() { n.project.clone() } else { Some(text_of(n.meta.get("project"))).filter(|p| !p.is_empty()).unwrap_or_else(|| "global".into()) };
-            let entry = format!("- {} [{kind}, {from}]: {}\n", n.title, cut(&summary, 200)); if (len(&lines_) + len(&entry)) as f64 > shared_tokens * 4. { continue } lines_ += &entry; shown += 1;
+            let review = review_marker(&n.meta, &today);
+            let entry = format!("- {review}{} [{kind}, {from}]: {}\n", n.title, cut(&summary, 200)); if (len(&lines_) + len(&entry)) as f64 > shared_tokens * 4. { continue } lines_ += &entry; shown += 1;
         }
         total = list.len(); if total > 0 { let left = total - shown; text += &format!("\n## Lessons from other projects\n{lines_}{}", if left > 0 { format!("{left} more; memory_search finds them.\n") } else { String::new() }); }
     }
     Ok(Opening { tokens: len(&text).div_ceil(4), files: items.into_iter().map(|x| x.0).collect(), loaded, shown, total, text })
 }
 fn text_of(v: Option<&serde_json::Value>) -> String { v.map(text).unwrap_or_default() }
+
+// Only remove identical top-level bullets under identical headings. Preserve
+// scoped differences, continuations, order, and verbatim code examples.
+fn distinct_rules(t:&str, seen:&mut std::collections::HashSet<(String,String)>)->String {
+    if t.contains("```") || t.contains("~~~") {return t.to_owned()}
+    let mut headings=Vec::<(usize,String)>::new();
+    blocks(t).into_iter().filter(|b|{
+        let depth=b.bytes().take_while(|c| *c==b'#').count();
+        if depth>0 {headings.retain(|(d,_)|*d<depth);headings.push((depth,b.clone()));}
+        !b.starts_with("- ") || seen.insert((headings.iter().map(|(_,h)|h.as_str()).collect::<Vec<_>>().join("\n"),b.clone()))
+    }).collect::<Vec<_>>().join("\n")
+}
+#[test]
+fn rule_scope_keeps_distinct_exceptions(){
+    let mut seen=std::collections::HashSet::new();
+    let t="## Work\n- permission required\n  including test";
+    let large=format!("## Long\n- {}","important ".repeat(80));
+    let clipped=clip(&distinct_rules(&large,&mut seen),120,"rules.md","rules");
+    assert!(clipped.contains("[clipped:") && len(&clipped)<=120);
+    assert_eq!(distinct_rules(t,&mut seen),t);
+    assert_eq!(distinct_rules(t,&mut seen),"## Work");
+    assert_eq!(distinct_rules("## Work\n- permission required",&mut seen),"## Work\n- permission required");
+    assert!(distinct_rules("## Other\n- permission required",&mut seen).contains("required"));
+}
+fn review_marker(meta: &serde_json::Map<String,serde_json::Value>, today: &str) -> &'static str {
+    let validity = text_of(meta.get("validity")).to_lowercase();
+    let date = text_of(meta.get("review_at"));
+    let due = super::vault_tools::date_in(&date);
+    if matches!(validity.as_str(),"conflict" | "conflicted" | "disputed" | "contradicted") {
+        "[Conflict: resolve before applying] "
+    } else if matches!(validity.as_str(),"stale" | "expired" | "outdated" | "superseded" | "needs_review")
+        || (!date.is_empty() && (due.is_empty() || due.as_str() <= today)) {
+        "[Verify before applying] "
+    } else { "" }
+}
+
+#[test]
+fn lessons_warn_before_reusing_disputed_or_due_notes() {
+    for (meta, expected) in [
+        (serde_json::json!({}), ""),
+        (serde_json::json!({"review_at":"2027-01-01"}), ""),
+        (serde_json::json!({"pinned":true,"review_at":"2026-12-21"}), "[Verify"),
+        (serde_json::json!({"validity":"expired"}), "[Verify"),
+        (serde_json::json!({"validity":"conflict","review_at":"2027-01-01"}), "[Conflict"),
+    ] {
+        let marker=review_marker(meta.as_object().unwrap(),"2026-12-21");
+        if expected.is_empty(){assert_eq!(marker,"")}else{assert!(marker.starts_with(expected))}
+    }
+}
