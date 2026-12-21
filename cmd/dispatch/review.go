@@ -17,12 +17,13 @@ type decision struct {
 	At                    time.Time
 }
 type assessment struct {
-	Decisions []decision
-	Review    string
-	Reason    string
-	Previous  string
-	Retries   int
-	Updated   time.Time
+	Correction *correction
+	Decisions  []decision
+	Review     string
+	Reason     string
+	Previous   string
+	Retries    int
+	Updated    time.Time
 }
 
 func reviewFile(board string, c taskCard) string {
@@ -183,6 +184,9 @@ func reviewHistory(board string, opt taskOptions, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(out, "Lead assessments only. No authorization is implied.")
+		if x := a.Correction; x != nil {
+			fmt.Fprintf(out, "Separate operator annotation: rejected=%s accepted=%s reason=%s at=%s\n", x.Rejected, x.Accepted, x.Reason, x.At.Format(time.RFC3339))
+		}
 		if a.Previous != "" {
 			fmt.Fprintf(out, "Previous task: %s\n", a.Previous)
 		}

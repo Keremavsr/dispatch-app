@@ -23,6 +23,10 @@ var ansiColor = regexp.MustCompile("\\x1b\\[[0-9;]*m")
 func summaryCommand(args []string, in io.Reader, out io.Writer) error {
 	f := flag.NewFlagSet("summarize", flag.ContinueOnError)
 	f.SetOutput(out)
+	quiet := f.Bool("quiet", false, "suppress unchanged results with --before or --since")
+	before := f.String("before", "", "compare line-based screen or tool snapshots against this file")
+	exit := f.Int("exit-code", -1, "actual process exit code (0..255), propagate failures")
+	calc := f.String("calc", "", "exact decimal calculation: A + B, A - B, A * B or A / B")
 	file := f.String("file", "-", "input file or - for stdin")
 	fields := f.String("fields", "", "comma-separated JSON pointers, e.g. /status,/items/0/name")
 	since := f.String("since", "", "skip output matching the prior summary fingerprint")
@@ -35,6 +39,18 @@ func summaryCommand(args []string, in io.Reader, out io.Writer) error {
 	}
 	if f.NArg() != 0 || *line < 0 || (*line != 0 && *fields != "") || (*full && (*fields != "" || *since != "" || *line != 0)) {
 		return fmt.Errorf("incompatible arguments, see summarize --help")
+	}
+	if *quiet && (*full || (*before == "" && *since == "")) {
+		return fmt.Errorf("--quiet requires --before or --since")
+	}
+	if *calc != "" {
+		if f.NFlag() != 1 {
+			return fmt.Errorf("use --calc alone")
+		}
+		return calculate(*calc, out)
+	}
+	if *exit < -1 || *exit > 255 || (*before != "" && (*fields != "" || *line != 0 || *full)) || (*exit >= 0 && (*full || *fields != "" || *line != 0)) {
+		return fmt.Errorf("incompatible summary options")
 	}
 	if *file != "-" {
 		src, err := os.Open(*file)
@@ -55,7 +71,44 @@ func summaryCommand(args []string, in io.Reader, out io.Writer) error {
 	if len(data) > summaryLimit {
 		return fmt.Errorf("input exceeds 32 MiB, narrow the source or use --full")
 	}
-	return printSummary(data, *fields, *line, *since, out)
+	if *before != "" {
+		prior, err := os.Open(*before)
+		if err != nil {
+			return err
+		}
+		defer prior.Close()
+		old, err := io.ReadAll(io.LimitReader(prior, summaryLimit+1))
+		if err != nil {
+			return err
+		}
+		data, err = snapshotDelta(old, data)
+		if err != nil {
+			return err
+		}
+	}
+	if *quiet && *before != "" && string(data) == "unchanged\n" && *exit <= 0 {
+		return nil
+	}
+	if *exit >= 0 {
+		data = append([]byte(fmt.Sprintf("process exit=%d\n", *exit)), data...)
+	}
+	var buf bytes.Buffer
+	dest := out
+	if *quiet {
+		dest = &buf
+	}
+	if err := printSummary(data, *fields, *line, *since, dest); err != nil {
+		return err
+	}
+	if *quiet && !strings.HasPrefix(buf.String(), "unchanged ") {
+		if _, err := io.Copy(out, &buf); err != nil {
+			return err
+		}
+	}
+	if *exit > 0 {
+		return fmt.Errorf("process failed with exit %d", *exit)
+	}
+	return nil
 }
 
 func printSummary(data []byte, fields string, line int, since string, out io.Writer) error {
@@ -156,6 +209,9 @@ func compactLines(raw string, line int) (string, error) {
 	if line > 0 {
 		include(line-1, 3)
 	} else {
+		if strings.HasPrefix(raw, "process exit=") {
+			include(0, 0)
+		}
 		failures, tests, last := 0, 0, -1
 		for i, s := range lines {
 			clean := strings.TrimSpace(ansiColor.ReplaceAllString(s, ""))

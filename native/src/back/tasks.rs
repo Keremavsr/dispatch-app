@@ -36,11 +36,18 @@ impl Board {
             if let Some(t) = self.of(&to) { close(t, "done", Some("Superseded"), now); } let id = if truthy(&m["id"]) { m["id"].clone() } else { format!("{to}-{now}").into() }; let body = text(&m["text"]);
             self.tasks.push(json!({ "id": id, "agent": to, "lead": from, "title": title_of(&body), "text": body, "startedAt": if truthy(&m["time"]) { m["time"].clone() } else { iso(now).into() }, "status": "working", "endedAt": null })); return self.commit()
         }
+        // A replayed plain send can arrive after a new assignment or a restart.
+        if truthy(&m["id"]) && self.tasks.iter().any(|t| t["finalMessageId"] == m["id"] && is(t,"agent",&from) && is(t,"lead",&to)) { return false }
         // Replies to known cards must not finish another task. Question IDs still fall through.
         if truthy(&m["reply_to"]) && let Some(t) = self.tasks.iter().find(|t| t["id"] == m["reply_to"])
             && (!open(t) || !is(t, "agent", &from) || !is(t, "lead", &to)) { return false }
         // The agent reported back to its lead: done. Its own questions do not end the task.
-        if matches!(m["kind"].as_str(), Some("send" | "reply")) && from != to && let Some(t) = self.of(&from) && is(t, "lead", &to) { close(t, "done", None, now); return self.commit() } false
+        if matches!(m["kind"].as_str(), Some("send" | "reply")) && from != to && let Some(t) = self.of(&from) && is(t, "lead", &to) {
+            if let (Some(sent),Some(start))=(m["time"].as_str().and_then(super::js::from_iso),t["startedAt"].as_str().and_then(super::js::from_iso)) {
+                if sent < start {return false}
+            }
+            if truthy(&m["id"]) {t["finalMessageId"]=m["id"].clone();}
+            close(t, "done", None, now); return self.commit() } false
     }
     // A watcher can deliver its batch after the task closed. Match the
     // transcript timestamp, never the time that the watcher polled.
@@ -98,6 +105,15 @@ fn replay_and_late_reports_after_reopening() {
     assert!(open(&b.tasks[2]));
     assert!(b.message(&report("c","one"), lead, 7));
     assert!(!b.message(&report("c","one"), lead, 8));
+    assert!(b.message(&job("d","one"),lead,9));
+    let plain=json!({"id":"result","from":"one","to":"boss","kind":"send"});
+    assert!(b.message(&plain,lead,10));
+    assert!(b.message(&job("e","one"),lead,11));
+    let mut b=Board::default();
+    b.open(Some(&path),None);
+    assert!(!b.message(&plain,lead,12));
+    assert!(!b.message(&json!({"id":"late","from":"one","to":"boss","kind":"send","time":"1970-01-01T00:00:00.005Z"}),lead,13));
+    assert!(open(b.tasks.last().unwrap()));
     fs::remove_file(path).unwrap();
 }
 

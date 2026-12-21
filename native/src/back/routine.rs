@@ -41,6 +41,13 @@ fn accepted(root: &Path, card: &Value, lead: &str, started: i64, ended: i64) -> 
             })
 }
 
+fn ready_for_stop(root:&Path,card:&Value,lead:&str,started:i64,ended:i64,name:&str)->bool {
+    if card["agent"]!=name || !accepted(root,card,lead,started,ended){return false}
+    match fs::read_dir(root.join("inbox").join(name)) {
+        Ok(mut entries)=>entries.next().is_none(),
+        Err(e)=>e.kind()==std::io::ErrorKind::NotFound,
+    }
+}
 impl Engine {
     pub(super) fn finish_routines(&mut self) {
         let workers: Vec<_> = self
@@ -101,19 +108,7 @@ impl Engine {
             let Some(card) = tasks.iter().rev().find(|c| c["agent"] == name) else {
                 continue;
             };
-            if !accepted(&root, card, lead, a.started_at, a.turn_end_at) {
-                continue;
-            }
-            let inbox = root.join("inbox").join(&name);
-            match fs::read_dir(inbox) {
-                Ok(mut entries) => {
-                    if entries.next().is_some() {
-                        continue;
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                _ => continue,
-            }
+            if !ready_for_stop(&root,card,lead,a.started_at,a.turn_end_at,&name) {continue}
             if let Err(err) = self.agent_action(&name, "stop") {
                 eprintln!("Could not stop routine {name}: {err}")
             }
@@ -144,6 +139,15 @@ fn only_the_current_completed_and_accepted_attempt_can_stop() {
         ).unwrap();
         assert_eq!(check(&card), yes);
     }
+    let ready=||ready_for_stop(&root,&card,"boss",at,at+3000,"worker");
+    assert!(ready());
+    let inbox=root.join("inbox").join("worker");
+    fs::create_dir_all(&inbox).unwrap();
+    fs::write(inbox.join("pending.json"),b"{}").unwrap();
+    assert!(!ready());
+    fs::remove_file(inbox.join("pending.json")).unwrap();
+    assert!(ready());
+    assert!(!ready_for_stop(&root,&card,"boss",at,at+3000,"other"));
     assert!(!accepted(&root, &card, "boss", at + 1500, at + 3000));
     assert!(!accepted(&root, &card, "boss", at, at + 1500));
     card["reason"] = "Superseded".into();

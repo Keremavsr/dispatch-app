@@ -334,6 +334,11 @@ func main() {
 		} else if *task == "-" {
 			*task = readText("-")
 		}
+		if o.Routine {
+			if err := preventRepeat(filepath.Join(b.Root, "tasks.json"), envName("DISPATCH_AGENT", "MYARMY_AGENT"), *task); err != nil {
+				fatal(err)
+			}
+		}
 		if o.Routine && strings.TrimSpace(*task) == "" {
 			fatal(fmt.Errorf("--routine requires a task"))
 		}
@@ -566,8 +571,8 @@ func main() {
 		}
 		fatal(fmt.Errorf("Dispatch did not answer; Telegram needs the Dispatch app to be running"))
 	case "browser":
-		if len(args) == 2 && args[1] == "status" {
-			browserStatus(os.Stdout)
+		if len(args) >= 2 && args[1] == "status" {
+			fatal(browserStatus(args[2:], os.Stdout))
 			return
 		}
 		// Starts Dispatch's own Chrome (persistent sign-ins) that agent-browser connects to; waits until it is up.
@@ -661,7 +666,8 @@ func main() {
 		// --results adds what each worker reported back to the caller, read from the message log as soon as it is sent.
 		f := flag.NewFlagSet("tasks", flag.ExitOnError)
 		var opt taskOptions
-		workspace := f.String("workspace", "", "start|status|diff|reset a detached checkout for --id (reset retains earlier attempts)")
+		workspace := f.String("workspace", "", "start|turn|status|diff|reset a detached checkout for --id (reset retains earlier attempts)")
+		confirmCorrection := f.Bool("confirm-correction", false, "local operator only: confirm current accepted retry corrected its rejected predecessor")
 		history := f.Bool("history", false, "show the assigning lead review history for --id")
 		claim := f.String("claim", "", "coordinate one file writer for an open --id (repeat command per file)")
 		changes := f.Bool("changes", false, "show changes since --id claimed files, regardless of writer")
@@ -669,6 +675,7 @@ func main() {
 		f.StringVar(&opt.Review, "review", "", "lead assessment of closed --id: accepted, rework, rejected (never user authorization)")
 		f.StringVar(&opt.Reason, "reason", "", "review category: tool, context, scope, logic, verification, other")
 		f.StringVar(&opt.RetryOf, "retry-of", "", "link --id to a prior closed task (full IDs, oldest first)")
+		f.StringVar(&opt.Costs, "costs", "", "read-only per-task quota and USD snapshot, requires --usage")
 		f.BoolVar(&opt.Usage, "usage", false, "show observed worker tokens per task, without task or report text")
 		f.BoolVar(&opt.Brief, "brief", false, "show a short preview of the latest report per task (implies --results)")
 		f.BoolVar(&opt.Results, "results", false, "show the reports the workers sent back to you on the tasks you handed out")
@@ -678,8 +685,18 @@ func main() {
 		if f.NArg() > 0 {
 			fatal(fmt.Errorf("unexpected argument %q. Usage: dispatch tasks [--all] [--results] [--brief] [--usage] [--id ID] [--agent NAME]", f.Arg(0)))
 		}
+		if opt.Costs != "" && !opt.Usage {
+			fatal(fmt.Errorf("--costs requires --usage"))
+		}
 		opt.Caller = envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		board := filepath.Join(b.Root, "tasks.json")
+		if *confirmCorrection {
+			if *workspace != "" || *history || *changes || *claim != "" {
+				fatal(fmt.Errorf("conflicting actions"))
+			}
+			fatal(linkCorrection(board, opt, os.Stdout))
+			return
+		}
 		if *workspace != "" {
 			if *history || *changes || *claim != "" {
 				fatal(fmt.Errorf("use --workspace with --id only"))

@@ -23,21 +23,24 @@ type observedUsage struct {
 }
 
 type taskCard struct {
-	ObservedUsage map[string]observedUsage `json:"observedUsage"`
-	ID            string                   `json:"id"`
-	Agent         string                   `json:"agent"`
-	Lead          string                   `json:"lead"`
-	Title         string                   `json:"title"`
-	Status        string                   `json:"status"`
-	Reason        string                   `json:"reason"`
-	StartedAt     string                   `json:"startedAt"`
-	EndedAt       string                   `json:"endedAt"`
+	ObservedUsage  map[string]observedUsage `json:"observedUsage"`
+	Text           string                   `json:"text"`
+	FinalMessageID string                   `json:"finalMessageId"`
+	ID             string                   `json:"id"`
+	Agent          string                   `json:"agent"`
+	Lead           string                   `json:"lead"`
+	Title          string                   `json:"title"`
+	Status         string                   `json:"status"`
+	Reason         string                   `json:"reason"`
+	StartedAt      string                   `json:"startedAt"`
+	EndedAt        string                   `json:"endedAt"`
 }
 
 // taskOptions selects cards. ID matches a card id or a unique prefix of at least 4 characters; Agent matches the worker.
 // Caller is who runs the command: --results shows only the reports written to it.
 type taskOptions struct {
 	Review, Reason, RetryOf string
+	Costs                   string
 	All                     bool
 	Results                 bool
 	Brief                   bool
@@ -161,7 +164,13 @@ func printTaskUsage(file string, opt taskOptions, now time.Time, out io.Writer) 
 	if !opt.All && opt.ID == "" && opt.Agent == "" && len(cards) > 10 {
 		cards = cards[len(cards)-10:]
 	}
-	fmt.Fprintln(out, "Observed worker tokens only. Missing values are unknown. No billing or quota data.")
+	if opt.Costs != "" {
+		if err := showCosts(opt.Costs, cards, out); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintln(out, "Observed worker tokens only. Missing values are unknown. Quota remaining: unknown | API equivalent: unknown | Actual payment: unknown")
+	}
 	fmt.Fprintln(out, "TASK\tAGENT\tSTATUS\tTIME\tPROVIDER\tEVENTS\tINPUT\tCACHE_READ\tCACHE_WRITE\tOUTPUT\tMODEL\tEFFORT\tLEAD_REVIEW\tREASON\tLINKED_RETRIES\tPREVIOUS")
 	for _, c := range cards {
 		a, err := readReview(file, c)
@@ -300,10 +309,14 @@ func collectReports(logFile string, all, chosen []taskCard, caller string, warni
 	}
 	var windows []window
 	byID := map[string]taskCard{}
+	finalOwner := map[string]string{}
 	for i, c := range all {
 		// A filtered-out task still owns its explicit replies.
 		if c.ID != "" {
 			byID[c.ID] = c
+			if c.FinalMessageID != "" {
+				finalOwner[c.FinalMessageID] = c.ID
+			}
 		}
 		if !chosenID[c.ID] {
 			continue
@@ -346,7 +359,11 @@ func collectReports(logFile string, all, chosen []taskCard, caller string, warni
 			} else if (m.Kind == "send" || m.Kind == "reply" || m.Kind == "progress") && m.From != m.To &&
 				party(m.To) == caller && (m.ID == "" || !seen[m.ID]) {
 				var home *taskCard
-				if c, ok := byID[m.ReplyTo]; ok {
+				target := m.ReplyTo
+				if original := finalOwner[m.ID]; original != "" {
+					target = original
+				}
+				if c, ok := byID[target]; ok {
 					if chosenID[c.ID] && c.Agent == m.From && party(c.Lead) == caller {
 						home = &c
 					}

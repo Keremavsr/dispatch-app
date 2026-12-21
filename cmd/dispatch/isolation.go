@@ -19,9 +19,14 @@ import (
 type workspaceRecord struct {
 	Repository, Base string
 	Attempts         []string
+	TurnFiles        []string
+	TurnBase         string
 }
 
 func localGit(dir string, out io.Writer, args ...string) error {
+	return gitEnv(dir, out, nil, args...)
+}
+func gitEnv(dir string, out io.Writer, env []string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"}, args...)...)
@@ -32,6 +37,7 @@ func localGit(dir string, out io.Writer, args ...string) error {
 		}
 	}
 	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_LFS_SKIP_SMUDGE=1")
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -53,7 +59,7 @@ func workspaceAction(board, cwd string, opt taskOptions, action string, out io.W
 		return fmt.Errorf("use --workspace with a full --id only")
 	}
 	switch action {
-	case "start", "status", "diff", "reset":
+	case "start", "status", "diff", "reset", "turn":
 	default:
 		return fmt.Errorf("workspace expects start, status, diff or reset")
 	}
@@ -82,7 +88,7 @@ func workspaceAction(board, cwd string, opt taskOptions, action string, out io.W
 		var w workspaceRecord
 		raw, err := os.ReadFile(file)
 		if os.IsNotExist(err) {
-			if action != "start" {
+			if action != "start" && action != "turn" {
 				return fmt.Errorf("no workspace, use --workspace start at the repository root")
 			}
 			root, err := gitLine(cwd, "rev-parse", "--show-toplevel")
@@ -109,7 +115,10 @@ func workspaceAction(board, cwd string, opt taskOptions, action string, out io.W
 		if !filepath.IsAbs(w.Repository) || (len(w.Base) != 40 && len(w.Base) != 64) || strings.Trim(w.Base, "0123456789abcdef") != "" {
 			return fmt.Errorf("invalid workspace metadata")
 		}
-		if action == "reset" || (action == "start" && len(w.Attempts) == 0) {
+		if action == "turn" && len(w.Attempts) > 0 {
+			return fmt.Errorf("turn already started, use reset for another attempt")
+		}
+		if action == "turn" || action == "reset" || (action == "start" && len(w.Attempts) == 0) {
 			if !isOpen(c) {
 				return fmt.Errorf("workspace creation requires an open task")
 			}
@@ -120,6 +129,11 @@ func workspaceAction(board, cwd string, opt taskOptions, action string, out io.W
 			if err = localGit(w.Repository, io.Discard, "worktree", "add", "--quiet", "--detach", dir, w.Base); err != nil {
 				_ = os.Remove(dir) // Only removes an empty directory.
 				return fmt.Errorf("could not prepare %q: %w", dir, err)
+			}
+			if action == "turn" || w.TurnBase != "" {
+				if err := prepareTurn(board, c, &w, dir); err != nil {
+					return fmt.Errorf("turn not registered, checkout retained at %q: %w", dir, err)
+				}
 			}
 			w.Attempts = append(w.Attempts, dir)
 			if err = writeState(file, w); err != nil {
@@ -145,6 +159,15 @@ func workspaceAction(board, cwd string, opt taskOptions, action string, out io.W
 		linked, err := gitLine(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err != nil || mainGit != linked {
 			return fmt.Errorf("workspace repository changed")
+		}
+		if w.TurnBase != "" {
+			if action != "diff" {
+				fmt.Fprintf(out, "Isolated turn %s (only claimed paths)\n", w.TurnBase)
+				for i, path := range w.Attempts {
+					fmt.Fprintf(out, "Attempt %d: %s\n", i+1, path)
+				}
+			}
+			return turnDiff(dir, &w, action == "diff", out)
 		}
 		if action == "diff" {
 			return localGit(dir, out, "diff", "--no-ext-diff", "--no-textconv", "--binary", w.Base, "--")

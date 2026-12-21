@@ -89,6 +89,38 @@ func TestIsolatedAttempts(t *testing.T) {
 	if read(first) != "attempt one" || read(source) != "concurrent change" || read(filepath.Join(attempts()[1], "demo.txt")) != "base" || run("diff") != "" {
 		t.Fatal("unsafe reset")
 	}
+	other := taskCard{ID: "new-turn", Lead: "boss", Agent: "worker", Status: "working"}
+	data, _ := json.Marshal([]taskCard{other})
+	write(board, string(data))
+	old := opt
+	opt.ID = other.ID
+	for _, p := range []string{source, filepath.Join(repo, "extra.txt"), filepath.Join(repo, "missing.txt")} {
+		if err := taskFiles(board, opt, p, false, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(repo, "extra.txt"), "untracked base")
+	run("turn")
+	var record workspaceRecord
+	if err := json.Unmarshal([]byte(read(filepath.Join(dir, "task-workspaces", filepath.Base(reviewFile(board, other))))), &record); err != nil {
+		t.Fatal(err)
+	}
+	p := record.Attempts[0]
+	if got := run("diff"); got != "" {
+		t.Fatal(got)
+	}
+	write(source, "simultaneous main edit")
+	write(filepath.Join(p, "extra.txt"), "untracked change")
+	write(filepath.Join(p, "missing.txt"), "created by worker")
+	write(filepath.Join(p, "demo.txt"), "tracked change")
+	if got := run("diff"); !strings.Contains(got, "-concurrent change") || !strings.Contains(got, "-untracked base") || !strings.Contains(got, "+created by worker") || strings.Contains(got, "simultaneous") {
+		t.Fatal(got)
+	}
+	run("reset")
+	if run("diff") != "" || read(source) != "simultaneous main edit" {
+		t.Fatal("reset lost baseline")
+	}
+	opt = old
 	c.Status = "done"
 	save()
 	if workspaceAction(board, repo, opt, "reset", io.Discard) == nil {

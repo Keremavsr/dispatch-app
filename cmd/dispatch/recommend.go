@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Relative tiers are local planning heuristics from the 2026-12-21 comparison,
@@ -28,6 +29,8 @@ var profiles = map[string]profile{
 func recommend(root, operation string, args []string, out io.Writer) error {
 	f := flag.NewFlagSet("recommend", flag.ContinueOnError)
 	f.SetOutput(out)
+	policy := f.String("constraints", "", "operation-specific permission, cost, quota and time snapshot")
+	consult := f.String("consult", "", "local JSON containing only conflict, source, diff for a logic retry")
 	allowed := f.String("eligible", "", "comma-separated agents already allowed by project, permissions, quota and cost (required for model work)")
 	family := f.String("task", "", "local, transform, visual, code, review, architecture")
 	mode := f.String("mode", "balanced", "economy, balanced, maximum")
@@ -45,6 +48,18 @@ func recommend(root, operation string, args []string, out io.Writer) error {
 		return fmt.Errorf("unexpected arguments")
 	}
 	targets := map[string]int{"local": 0, "transform": 1, "visual": 2, "code": 3, "review": 3, "architecture": 4}
+	var limits constraints
+	if *policy != "" {
+		if err := loadSnapshot(*policy, &limits); err != nil {
+			return err
+		}
+		if operation == "" || limits.Operation != operation || !limits.Expires.After(time.Now()) {
+			return fmt.Errorf("wrong operation or expired constraints")
+		}
+	}
+	if *consult != "" && *blocker != "logic" {
+		return fmt.Errorf("consult only on logic failure")
+	}
 	target, ok := targets[*family]
 	if !ok || !slices.Contains([]string{"economy", "balanced", "maximum"}, *mode) {
 		return fmt.Errorf("invalid task or mode, see recommend --help")
@@ -95,7 +110,7 @@ func recommend(root, operation string, args []string, out io.Writer) error {
 	var best selection
 	bestTier := 0
 	for _, r := range rows {
-		if r.Stopped || !slices.Contains(eligible, r.Name) || (*manual != "" && r.Name != *manual) {
+		if (*policy != "" && !limits.allow(r)) || r.Stopped || !slices.Contains(eligible, r.Name) || (*manual != "" && r.Name != *manual) {
 			continue
 		}
 		if *tool != "" && (r.Tools == "none" || !slices.Contains(strings.Split(r.Tools, ","), *tool)) {
@@ -103,7 +118,7 @@ func recommend(root, operation string, args []string, out io.Writer) error {
 		}
 		p, known := profiles[r.Provider+"/"+r.Model]
 		if *manual == "" {
-			if !known || p.tier < target || (bestTier > 0 && ((*mode == "maximum" && p.tier <= bestTier) || (*mode != "maximum" && p.tier >= bestTier))) {
+			if !known || p.tier < target || (bestTier > 0 && ((p.tier == bestTier && (*policy == "" || !limits.prefer(r, best))) || (*mode == "maximum" && p.tier < bestTier) || (*mode != "maximum" && p.tier > bestTier))) {
 				continue
 			}
 			if *family == "visual" && r.Model != "gpt-6.1-terra" {
@@ -133,6 +148,13 @@ func recommend(root, operation string, args []string, out io.Writer) error {
 		why = "manual selection"
 	} else if *blocker == "logic" {
 		why = "higher tier after reasoning failure; share only conflict, source and relevant diff"
+	}
+	if *consult != "" {
+		packet, err := briefConsult(*consult)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Local consultation packet:", packet)
 	}
 	fmt.Fprintf(out, "Advisory only: %s %s/%s effort=%s mode=%s task=%s critical=%t. %s. Local catalog 2026-12-21, heuristic. No model called.\n", best.Name, best.Provider, best.Model, best.Effort, *mode, *family, *risk, why)
 	return nil

@@ -50,6 +50,16 @@ try {
   assert.doesNotMatch(summary,/omitted/);
   const fingerprint=summary.match(/fingerprint ([0-9a-f]+)/)[1];
   assert.match(run('summarize','--file','response.json','--fields','/test/0/ok','--since',fingerprint),/^unchanged/);
+  fs.writeFileSync(path.join(dir,'before.txt'),'same\nold\n');
+  fs.writeFileSync(path.join(dir,'after.txt'),'same\nnew\n');
+  const delta=run('summarize','--before','before.txt','--file','after.txt','--exit-code','0');
+  assert.match(delta,/\+ new/);assert.doesNotMatch(delta,/same/);
+  assert.equal(run('summarize','--calc','0.1 + 0.2').trim(),'3/10');
+  write('budget.json',{Operation:'fixture',Expires:new Date(Date.now()+60000),Reserve:1,DeadlineSeconds:60,MaxCents:0,
+    Agents:{two:{Provider:'codex',Model:'gpt-6.2-sol',ProjectAllowed:true,Permission:true,Remaining:10,Required:1,Seconds:12,Cents:0}}});
+  assert.match(run('recommend','--task','code','--eligible','two','--constraints','.dispatch/budget.json'),/two codex/);
+  write('costs.json',{AsOf:new Date(),Tasks:{first:{StartedAt:first.startedAt,PaidUSDCents:0}}});
+  assert.match(run('tasks','--usage','--costs','.dispatch/costs.json'),/first\tunknown\tunknown\t0/);
   next.status='done'; next.endedAt=new Date().toISOString();
   write('tasks.json',[first,next]);
   run('tasks','--id','second','--review','accepted');

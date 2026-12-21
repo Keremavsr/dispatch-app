@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,9 +35,36 @@ func browserProbe(endpoint string, relay bool) string {
 	}
 	return "unrecognized endpoint"
 }
-func browserStatus(out io.Writer) {
+func browserStatus(args []string, out io.Writer) error {
+	f := flag.NewFlagSet("browser status", flag.ContinueOnError)
+	f.SetOutput(out)
+	host := f.String("host", "unknown", "active Computer Use check: available, unavailable, empty or unknown")
+	direct := f.String("direct", "unknown", "direct Chrome check: available, unavailable or unknown")
+	if err := f.Parse(args); err == flag.ErrHelp {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return fmt.Errorf("unexpected browser status arguments")
+	}
+	state := func(s string) bool { return s == "available" || s == "unavailable" || s == "unknown" }
+	if (!state(*host) && *host != "empty") || !state(*direct) {
+		return fmt.Errorf("invalid client observation")
+	}
+
 	fmt.Fprintln(out, "Dispatch extension:", browserProbe("http://127.0.0.1:9556/json/version", true))
 	fmt.Fprintln(out, "Dispatch Chrome:", browserProbe("http://127.0.0.1:9555/json/version", false))
-	fmt.Fprintln(out, "Computer Use browser host: check cua.listBrowsers() in the active client. Host unavailable affects this route only.")
-	fmt.Fprintln(out, "Direct Chrome connector: separate client check required. A relay response does not verify a signed-in tab.")
+	fmt.Fprintln(out, "Computer Use browser host (client report):", *host)
+	fmt.Fprintln(out, "Direct Chrome connector (client report):", *direct)
+	if *host == "unavailable" {
+		fmt.Fprintln(out, "Browser access host unavailable. This affects only Computer Use browser inventory. Keep desktop and direct Chrome checks independent.")
+	}
+	if *host == "unknown" {
+		fmt.Fprintln(out, "Run cua.listBrowsers() in the active client. Pass only status flags, never tabs or URLs.")
+	}
+	if *direct == "available" {
+		fmt.Fprintln(out, "Direct Chrome available independently of Dispatch relay.")
+	}
+	return nil
 }

@@ -1,7 +1,7 @@
 //! What the boss starts with in vault mode: the main companion folder, the bound project's files and lessons from other projects, each
 //! within a budget. Adapted from avenoxai/avenoxbeyin (MIT), companion opening; no code taken. Per-category floors (rules .40, last
 //! session .15, threads .12, core .08), only the newest Last-Session card, the active Threads section and the newest Journal entry;
-//! rules lose their reasons first and are then clipped at item boundaries. Every clip names the file to read in full.
+//! rules are kept intact after exact deduplication. Every clip names the file to read in full.
 use super::{claude_imports, js::{self, cut, len, text, trim, truthy}, vault::{Vault, fold, hidden_meta, lines, parse_note}};
 use regex::Regex;
 use std::{collections::HashSet, fs, sync::LazyLock};
@@ -70,7 +70,8 @@ pub fn build(v: &Vault, project: &str, budget_tokens: f64, shared_tokens: f64, l
     let budget = (budget_tokens * 4.).round().max(0.) as i64;
     let header = format!("\n## Dispatch vault\nVault: {}{}. Below: the opening part of the main notes; memory_search and memory_open read the rest.{}\n", v.root, if project.is_empty() { String::new() } else { format!(" · project: {project}") }, if loaded.is_empty() { String::new() } else { format!(" Already loaded from CLAUDE.md, not repeated: {}.", loaded.join(", ")) });
     let room = (budget - len(&header) as i64 - items.iter().map(|x| len(&x.0) as i64 + 6).sum::<i64>()).max(0) as usize; let sizes = allocate(&items.iter().map(|x| (len(&x.3), weight(x.2))).collect::<Vec<_>>(), room);
-    let mut body = String::new(); for (x, s) in items.iter().zip(&sizes) { if *s > 40 || len(&x.3) <= *s { body += &format!("\n### {}\n{}\n", x.0, clip(&x.3, *s, &x.1, x.2)); } else { body += &format!("\n### {}\n[left out for the budget; read {}]\n", x.0, x.1); } }
+    let mut rules = std::collections::HashSet::new();
+    let mut body = String::new(); for (x, s) in items.iter().zip(&sizes) { if x.2=="rules" || *s > 40 || len(&x.3) <= *s { body += &format!("\n### {}\n{}\n", x.0, if x.2=="rules" { distinct_rules(&x.3,&mut rules) } else { clip(&x.3, *s, &x.1, x.2) }); } else { body += &format!("\n### {}\n[left out for the budget; read {}]\n", x.0, x.1); } }
     let mut text = if items.is_empty() && loaded.is_empty() { String::new() } else { header + &body }; let (mut shown, mut total) = (0, 0);
     if shared_tokens > 0. {
         let today = super::vault_tools::today();
@@ -81,6 +82,7 @@ pub fn build(v: &Vault, project: &str, budget_tokens: f64, shared_tokens: f64, l
             if summary.is_empty() && let Some(t) = v.abs(&n.path).ok().and_then(|f| js::read_text(std::path::Path::new(&f))) { let s = strip(&t); summary = trim(&re!(r"^[-*]\s+").replace(lines(&s).find(|l| !trim(l).is_empty() && !l.starts_with('#')).unwrap_or(""), "")).into(); }
             let from = if !n.project.is_empty() { n.project.clone() } else { Some(text_of(n.meta.get("project"))).filter(|p| !p.is_empty()).unwrap_or_else(|| "global".into()) };
             let review = review_marker(&n.meta, &today);
+            if !review.is_empty() {summary = "Open the note and verify its evidence first.".to_owned();}
             let entry = format!("- {review}{} [{kind}, {from}]: {}\n", n.title, cut(&summary, 200)); if (len(&lines_) + len(&entry)) as f64 > shared_tokens * 4. { continue } lines_ += &entry; shown += 1;
         }
         total = list.len(); if total > 0 { let left = total - shown; text += &format!("\n## Lessons from other projects\n{lines_}{}", if left > 0 { format!("{left} more; memory_search finds them.\n") } else { String::new() }); }
@@ -89,6 +91,26 @@ pub fn build(v: &Vault, project: &str, budget_tokens: f64, shared_tokens: f64, l
 }
 fn text_of(v: Option<&serde_json::Value>) -> String { v.map(text).unwrap_or_default() }
 
+// Only remove identical top-level bullets under identical headings. Preserve
+// scoped differences, continuations, order, and verbatim code examples.
+fn distinct_rules(t:&str, seen:&mut std::collections::HashSet<(String,String)>)->String {
+    if t.contains("```") || t.contains("~~~") {return t.to_owned()}
+    let mut headings=Vec::<(usize,String)>::new();
+    blocks(t).into_iter().filter(|b|{
+        let depth=b.bytes().take_while(|c| *c==b'#').count();
+        if depth>0 {headings.retain(|(d,_)|*d<depth);headings.push((depth,b.clone()));}
+        !b.starts_with("- ") || seen.insert((headings.iter().map(|(_,h)|h.as_str()).collect::<Vec<_>>().join("\n"),b.clone()))
+    }).collect::<Vec<_>>().join("\n")
+}
+#[test]
+fn rule_scope_keeps_distinct_exceptions(){
+    let mut seen=std::collections::HashSet::new();
+    let t="## Work\n- permission required\n  including test";
+    assert_eq!(distinct_rules(t,&mut seen),t);
+    assert_eq!(distinct_rules(t,&mut seen),"## Work");
+    assert_eq!(distinct_rules("## Work\n- permission required",&mut seen),"## Work\n- permission required");
+    assert!(distinct_rules("## Other\n- permission required",&mut seen).contains("required"));
+}
 fn review_marker(meta: &serde_json::Map<String,serde_json::Value>, today: &str) -> &'static str {
     let validity = text_of(meta.get("validity")).to_lowercase();
     let date = text_of(meta.get("review_at"));
