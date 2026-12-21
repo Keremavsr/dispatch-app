@@ -12,7 +12,7 @@ type spawnOptions struct {
 	Name, Template, Prompt, Provider, Model, Effort, Tools, Apps string
 	Level                                                        int
 	Kind                                                         string
-	AutoApprove                                                  bool
+	AutoApprove, Routine                                         bool
 	Set                                                          map[string]bool
 }
 
@@ -46,6 +46,9 @@ func spawnRef(o spawnOptions) (string, error) {
 			return "", fmt.Errorf("--%s %q: a value cannot hold \"+\" or a line break", v.flag, v.value)
 		}
 	}
+	if o.Routine && o.Set["prompt"] {
+		return "", fmt.Errorf("--routine requires a saved template")
+	}
 	if o.Set["prompt"] {
 		if o.Set["template"] {
 			return "", fmt.Errorf("--template and --prompt do not go together: --prompt makes a temporary agent from that role, --template starts a saved one. Leave one out")
@@ -63,6 +66,9 @@ func spawnRef(o spawnOptions) (string, error) {
 	ref := strings.TrimSpace(o.Template)
 	if ref == "" {
 		ref = "coder"
+	}
+	if o.Routine {
+		ref += "+routine=once"
 	}
 	if o.Set["level"] {
 		ref += fmt.Sprintf("+level=%d", o.Level)

@@ -28,7 +28,7 @@ mod tests {
         for provider in ["Claude", "Codex", "Antigravity", "GitHub Copilot", "OpenCode", "Qoder"] {
             assert_eq!(known(provider).unwrap_or(provider), provider);
         }
-        for term in ["unclassified model","No eligible worker model with current limits","Manual","Suggest only","Automatic","Model selection","Balanced","Save quota","Prioritize quality","Track my live usage","Selected","Suggested"] {
+        for term in ["unclassified model","No eligible worker model with current limits","Manual","Suggest only","Automatic","Model selection","Balanced","Save quota","Prioritize quality","Task coordination","Track my live usage","Selected","Suggested"] {
             assert!(known(term).is_some(), "{term}");
         }
     }

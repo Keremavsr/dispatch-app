@@ -225,11 +225,12 @@ impl Render for Settings {
                 self.line("Priority","Balanced meets the task level. Save quota allows one tier lower. Prioritize quality uses the top tier.",policy,cx),
             ];
             for (key,title,note) in [
+                ("coordination","Task coordination","Enable file claims, isolated workspaces, reviews, retries, routines, summaries, calculations and four-line reports."),
                 ("claude","Claude","Include in model selection"),
                 ("codex","Codex","Include in model selection"),
                 ("antigravity","Antigravity","Refresh manually. Each reading lasts until the quota resets."),
             ] {
-                let on = cfg[key] != false;
+                let on = if key == "coordination" { cfg[key] == true } else { cfg[key] != false };
                 let control = switch(format!("set-route-{key}"),title,on,cx)
                     .on_click(cx.listener(move |s,_,_,cx| s.route(json!({(key):!on}),cx))).into_any_element();
                 rows.push(self.line(title,note,control,cx));

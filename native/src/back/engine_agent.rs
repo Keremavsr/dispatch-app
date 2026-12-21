@@ -8,6 +8,8 @@ use std::{collections::{HashSet, VecDeque}, fs, io::Write as _, path::{Path, Pat
 macro_rules! re { ($p:expr) => {{ static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap()); &*R }}; }
 #[path = "codex_bridge.rs"]
 mod bridge;
+#[path = "routine.rs"]
+mod routine;
 use super::codex_rpc::CodexRpc;
 fn s(v: &Value) -> String { js::text(v) }
 
@@ -123,7 +125,9 @@ impl Engine {
         let all_workflows = workflows::list(&self.workspace);
         let agy_lazy = if provider == "antigravity" && !mcp["antigravityConfig"].is_null() { "\nDispatch tools in Antigravity: your Dispatch MCP tools (servers_list, server_run, memory_*, connectors and the rest) may not appear by name in your tool list. Call them through call_mcp_tool with ServerName \"dispatch-mcp_<server>\" (for example dispatch-mcp_dispatch_servers, dispatch-mcp_dispatch_memory). Never say a tool is missing or not loaded before you have tried it that way." } else { "" };
         let roster: Vec<String> = { let mut seen: Vec<String> = vec![]; for n in self.roster().iter().map(|a| s(&a["name"])).chain(self.roster_hint.clone()).chain(std::iter::once(name.to_string())) { if !seen.contains(&n) { seen.push(n); } } seen };
-        let squad = roster.iter().map(|n| format!("{n} ({})", if self.saved(n).is_some_and(|a| js::truthy(&a["stopped"])) { "stopped" } else if self.processes.has(n) || n == name { "running" } else { "starting" })).collect::<Vec<_>>().join(", ");
+        let squad = if self.routing_config["coordination"]==true && template["extra"]["dispatch_routine"]=="once" {
+            format!("{} and {name}",enlisted_by.unwrap_or("user"))
+        } else { roster.iter().map(|n| format!("{n} ({})", if self.saved(n).is_some_and(|a| js::truthy(&a["stopped"])) { "stopped" } else if self.processes.has(n) || n == name { "running" } else { "starting" })).collect::<Vec<_>>().join(", ") };
         let report_to = if name == "boss" { "you (the user)".to_string() } else { match enlisted_by { Some(b) if !b.is_empty() && b != "user" => b.into(), _ => "boss".into() } };
         let how = if direct { format!("The user reads your replies in the Dispatch chat exactly as you write them here, rendered as Markdown. {}, simply write your answer as your normal final reply: use short paragraphs, headings, lists, tables and code blocks where they help. When a turn was started by another agent's message or a background event (a monitor, a task notification) and there is nothing new the user needs to know, end the turn with exactly NO_REPLY and nothing else: Dispatch does not show it. Never use NO_REPLY to answer the user's own message. Never run dispatch send --to you; that would show the user a second, unformatted copy. Use dispatch send only for other agents: when another agent gave you the task or you need its input, report with dispatch send --to <agent> \"<report>\".", if name == "boss" { "To talk to the user" } else { "When a message is from you (the user)" }) }
             else { "When you finish a task or need input, report to the requester using dispatch send --to <requester> \"<short report>\". For a message from you, run dispatch send --to you \"<short report>\"; for a message from another agent, use that agent's name.".into() };
@@ -140,7 +144,7 @@ impl Engine {
             body:&js::text(&template["body"]), workflows:&workflows::prompt_for(template,&all_workflows),
             outputs:&dot.join("outputs").join(name).to_string_lossy(), diagram:&self.diagram_help(), browser:&browser,
             tools:&self.host.custom_tools_prompt(name=="boss")
-        },self.routing_enabled());
+        },self.routing_config["coordination"]==true,self.routing_enabled());
         let rpc = !self.demo && bridge::enabled(name, template, ui.get("codexAppServer"));
         // The operation entry: a new one, or an old one without a chat yet.
         if !saved {
@@ -233,6 +237,7 @@ impl Engine {
             if provider == "claude" { env.push(("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY".into(), "1".into())); }
             env.extend([("DISPATCH_INDEX_INFO".into(), self.code_index.as_ref().map(|c| c.info.to_string_lossy().into_owned()).unwrap_or_default()), ("DISPATCH_AGENT".into(), name.into()), ("MYARMY_AGENT".into(), name.into())]); env.extend(self.browser_env(name, &provider));
             if via_codex { let k = self.local.api_key(&s(&local_config.as_ref().unwrap()["model"])); env.push((super::local_ai::PROVIDER_ENV.into(), if k.is_empty() { "none".into() } else { k })); }
+            env.push(("DISPATCH_ROUTING_FILE".into(), self.routing_path.to_string_lossy().into_owned()));
             env.push(("DISPATCH_OPERATION_ID".into(), self.op_id().unwrap_or_default()));
             env.push(("AGENT_BROWSER_MAX_OUTPUT".into(), std::env::var("AGENT_BROWSER_MAX_OUTPUT").unwrap_or_else(|_| "16000".into())));
             env.extend([("DISPATCH_HOME".into(), dot.to_string_lossy().into_owned()), ("MYARMY_HOME".into(), dot.to_string_lossy().into_owned())]);
@@ -871,7 +876,7 @@ impl Engine {
             self.every(400, |e| { for n in e.processes.keys() { e.settle(&n); } }),
             self.every(20000, |e| e.stall_watch()),
             self.every(20000, |e| { e.board_open(); let due = e.board.due_notices(3 * 60000, now()); if !due.is_empty() { e.board_changed(); } for n in due { let l = s(&n["lead"]); if e.processes.has(&l) { e.send_message(&l, &s(&n["text"]), "dispatch", "", |_, _| {}); } } }),
-            self.every(20000, |e| e.quiet_watch()),
+            self.every(20000, |e| {e.quiet_watch(); if e.routing_config["coordination"]==true { e.finish_routines(); }}),
             self.every(30000, |e| e.run_schedules()),
         ];
         self.intervals_extend(&ids);
@@ -1040,6 +1045,10 @@ impl Engine {
                 Some(templates::for_spawn(candidates, &tname)?)
             };
             let Some(template) = template else { bail!("Template {tname} not found") };
+            if template["extra"]["dispatch_routine"]=="once" {
+                if self.routing_config["coordination"]!=true {bail!("{}",crate::lang::literal("Task coordination is off"))}
+                if task.trim().is_empty() || self.saved(&name).is_some() || name=="boss" { bail!("{}",crate::lang::literal("A routine needs a fresh name and a task")) }
+            }
             let route = name != "boss" && self.routing_enabled() && self.usage_tracking();
             let template = if route { self.route_worker(template) } else { template };
             let first_member = !["boss", "you", "user"].contains(&from.as_str()) && !self.roster().iter().any(|a| a["enlistedBy"] == from.as_str());
@@ -1149,7 +1158,7 @@ struct PromptParts<'a> {
     browser: &'a str,
     tools: &'a str,
 }
-fn agent_prompt(parts: PromptParts<'_>, routing: bool) -> String {
+fn agent_prompt(parts: PromptParts<'_>, coordination: bool, routing: bool) -> String {
     let PromptParts {
         name,
         report_to,
@@ -1186,6 +1195,12 @@ fn agent_prompt(parts: PromptParts<'_>, routing: bool) -> String {
             prompt.push_str("\nFor dispatch spawn pass --level 1 (mechanical), 2 (routine), 3 (standard) or 4 (hard or high-risk) and optionally --kind code|analysis|research|writing|ops|visual.");
         }
     }
+    if coordination {
+        prompt.push_str("\nClaim shared files with dispatch tasks --id ID --claim FILE before editing. For isolation use --workspace turn after claims, edit only there and inspect --workspace diff. Use dispatch summarize for long output or --calc for arithmetic. Report in four lines: Decision:, Evidence:, Open:, Files:.");
+        if name == "boss" {
+            prompt.push_str(" Use dispatch spawn --routine for one job. Check work before dispatch tasks --id ID --review accepted|rework|rejected. Link retries with --retry-of OLD.");
+        }
+    }
     prompt
 }
 
@@ -1219,11 +1234,12 @@ fn all_off_prompts_match_285fee5_bytes() {
             browser: "browser",
             tools: "tools",
         };
-        let prompt = agent_prompt(parts(), false);
+        let prompt = agent_prompt(parts(), false, false);
         assert_eq!(format!("{:x}", Sha256::digest(prompt.as_bytes())), expected);
         assert_eq!(
-            agent_prompt(parts(), true).contains("--level"),
+            agent_prompt(parts(), false, true).contains("--level"),
             name == "boss"
         );
+        assert!(agent_prompt(parts(), true, false).contains("--claim"));
     }
 }

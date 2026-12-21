@@ -1,4 +1,9 @@
 {
+"Task coordination": "Görev koordinasyonu",
+"Enable file claims, isolated workspaces, reviews, retries, routines, summaries, calculations and four-line reports.": "Dosya ayırma, ayrı çalışma alanları, inceleme, yeniden deneme, rutinler, özetleme, hesaplama ve dört satırlık raporları açar.",
+"Task coordination is off": "Görev koordinasyonu kapalı",
+"Unknown routine mode": "Bilinmeyen rutin modu",
+"A routine needs a fresh name and a task": "Rutin için yeni bir ad ve bir görev gerekir",
 "Enable live usage tracking": "Canlı kullanım takibini aç",
 "Required for quota-aware choices": "Kotayı dikkate almak için gerekli",
 "Manual": "Elle",

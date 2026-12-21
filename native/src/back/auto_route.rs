@@ -302,7 +302,7 @@ fn merge(mut cfg: Value, patch: &Value) -> Result<Value> {
     {
         if !(matches!(
             k.as_str(),
-            "auto" | "hints" | "claude" | "codex" | "antigravity"
+            "auto" | "hints" | "coordination" | "claude" | "codex" | "antigravity"
         ) && v.is_boolean()
             || k == "mode" && matches!(v.as_str(), Some("balanced" | "economy" | "maximum")))
         {
@@ -340,7 +340,7 @@ impl Engine {
             .join(format!("{:x}.json", Sha256::digest(path.as_bytes())))
     }
     pub(crate) fn load_routing(&self) -> Value {
-        let defaults = json!({"auto":false,"hints":false,"mode":"balanced"});
+        let defaults = json!({"auto":false,"hints":false,"coordination":false,"mode":"balanced"});
         let old = self.global_dir().join("routing").join(format!(
             "{:x}.json",
             Sha256::digest(self.workspace.as_bytes())
@@ -790,13 +790,14 @@ mod tests {
         e.routing_config = e.load_routing();
         assert!(e.routing_enabled());
         assert_eq!(e.routing_config["codex"], false);
+        assert_eq!(e.routing_config["coordination"], false);
         assert!(e.set_routing(&json!({"auto":true,"hints":true})).is_err());
         assert!(
             e.set_routing(&json!({"claude":false,"antigravity":false}))
                 .is_err()
         );
         let result = e
-            .set_routing(&json!({"hints":true}))
+            .set_routing(&json!({"hints":true,"coordination":true}))
             .unwrap();
         assert_eq!(result["auto"], false);
         assert_eq!(result, e.load_routing());
@@ -812,6 +813,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         e.routing_config = e.load_routing();
         assert!(!e.routing_enabled());
+        assert_eq!(e.routing_config["coordination"], false);
         let requested = json!({"provider":"claude","model":"claude-opus","effort":"high"});
         let boss =
             json!({"name":"boss","provider":"claude","template":requested,"chatId":"original"});

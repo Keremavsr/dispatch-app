@@ -152,7 +152,7 @@ impl Engine {
             "teams:remove" => { teams::remove(Path::new(&self.workspace), &s(&arg(a, 0)))?; self.notify("teams-changed", Value::Null); true.into() }
             "tasks:list" => {
                 self.board_open();
-                if self.operation.is_some() { let running = self.processes.keys(); let roster = self.roster(); self.board.reconcile(|n| !running.iter().any(|r| r == n) && roster.iter().find(|x| x["name"] == n).is_none_or(|x| js::truthy(&x["stopped"])), now()); }
+                if self.operation.is_some() { let running = self.processes.keys(); let roster = self.roster(); let at=now(); if self.board.reconcile(|n| !running.iter().any(|r| r == n) && roster.iter().find(|x| x["name"] == n).is_none_or(|x| js::truthy(&x["stopped"])), at) && self.routing_config["coordination"]==true { self.cleanup_workspaces(at) } }
                 self.board.list().into()
             }
             "agent:working" => self.is_working(&name()).into(),
