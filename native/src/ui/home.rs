@@ -78,7 +78,7 @@ impl Home {
             .child(col().flex_1().min_w_0().gap(px(3.)).child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child("Track my live usage"))
                 .child(div().text_size(px(12.5)).line_height(relative(1.45)).text_color(th.text_2).child("Show Claude Code and Codex limits and the remaining credits on GitHub Copilot. Antigravity's limit is read only when you press Refresh in its section, because reading it spends one model turn. For Claude, Dispatch asks Anthropic with your Claude Code sign-in. Off until you turn it on."))
                 .child(row().mt(px(6.)).gap(px(6.)).child(chip("claude", 38, false)).child(chip("codex", 78, true)).child(chip("antigravity", 12, false)).child(div().text_size(px(12.)).text_color(th.text_2).child("Example"))))
-            .child(switch("usage-switch", "Track my live usage", on, cx).on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |s, cx| s.call("ui:set", json!([{ "usageTracking": !on }]), cx, |s, _, cx| { s.load_page("ui:get", cx); s.act("usage:refresh", json!([]), cx); }))))).into_any_element())
+            .child(switch("usage-switch", "Track my live usage", on, cx).on_click(cx.listener(move |s, _, _, cx| s.store.update(cx, |s, cx| s.call("ui:set", json!([{ "usageTracking": !on }]), cx, move |s, _, cx| { s.prefer(json!({"usageTracking":!on}),cx); s.load_page("ui:get", cx); s.act("usage:refresh", json!([]), cx); }))))).into_any_element())
     }
 }
 impl Render for Home {

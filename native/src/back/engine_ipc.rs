@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::{fs, path::Path};
 
+#[path="auto_route.rs"] mod auto_route;
 #[path="provider_return.rs"] mod provider_return;
 fn s(v: &Value) -> String { js::text(v) }
 fn arg(a: &Value, i: usize) -> Value { a.get(i).cloned().unwrap_or(Value::Null) }
@@ -62,6 +63,8 @@ impl Engine {
     fn call(&mut self, channel: &str, a: &Value) -> Result<Value> {
         let name = || s(&arg(a, 0));
         Ok(match channel {
+            "routing:get" => self.routing(),
+            "routing:set" => self.set_routing(&arg(a,0))?,
             "app:ready" => json!({ "ok": true, "workspace": self.workspace, "needsFolder": self.needs_folder, "indexStarted": self.needs_folder, "mainQuietMs": 1000 }),
             "info" => json!({ "workspace": self.workspace, "needsFolder": self.needs_folder, "demo": self.demo, "mock": Engine::is_mock(&self.workspace), "operations": self.list_operations(), "workspaces": self.recent_workspaces() }),
             "workspace" => {
@@ -185,7 +188,11 @@ impl Engine {
             if q["kind"] == "menu" && regex::Regex::new(r"^\d{1,2}$").unwrap().is_match(t) && let Ok(i) = text.trim().parse::<usize>() && i >= 1 && let Some(l) = q["options"].get(i - 1) && js::truthy(l) { return self.answer_question(&to, json!({ "label": l }), "", Box::new(move |_, r| reply(r))) }
             if !js::truthy(&q["kind"]) && q["questions"].as_array().is_some_and(|l| l.len() == 1) && !t.is_empty() && !t.contains('\n') { let ans = Engine::reply_as_answer(&q["questions"][0], &text); return self.answer_question(&to, json!([ans]), "", Box::new(move |_, r| reply(r))) }
         }
-        self.send_message(&to, &text, "you", "", move |_, r| reply(r.map(|_| Value::Bool(true))));
+        let ticket=if to=="boss" && q.is_none(){self.queue_routing(&text)}else{None};
+        self.send_message(&to, &text, "you", "", move |e,r| {
+            if r.is_err() && let Some(key)=ticket{e.pending_routes.remove(&key);}
+            reply(r.map(|_| Value::Bool(true)))
+        });
     }
     fn start_call(&mut self, template: &Value, team_file: Option<&str>) -> Result<Value> {
         if let Some(tf) = team_file.filter(|t| !t.is_empty()) {
@@ -252,6 +259,7 @@ impl Engine {
         Ok(json!({ "operation": op, "messages": messages, "notes": failed }))
     }
     fn boss_change(&mut self, mut template: Value, source: Option<&str>) -> Result<Value> {
+        self.manual_route()?;
         if self.saved("boss").is_none() { bail!("Boss not found") }
         if let Some(src) = source.filter(|x| !x.is_empty()) { let Some(o) = self.saved(src).filter(|_| src != "boss") else { bail!("Agent not found") }; template = o["template"].clone(); self.agent_action(src, "dismiss")?; }
         if !js::truthy(&template["provider"]) { bail!("Choose a boss") }
@@ -260,10 +268,24 @@ impl Engine {
         { let sv = self.saved_mut("boss").unwrap(); sv["template"] = template.clone(); sv["provider"] = p.into(); sv["model"] = if js::truthy(&template["model"]) { template["model"].clone() } else { "".into() }; match acc { Some(i) => sv["accountId"] = i, None => { sv.as_object_mut().unwrap().shift_remove("accountId"); } } sv["stopped"] = false.into(); }
         self.create_chat("boss"); self.start_agent("boss", &template, None, true, false)?; self.save_operation(); Ok(template)
     }
-    fn boss_switch(&mut self, o: &Value) -> Result<Value> {
+    fn boss_switch(&mut self, o: &Value) -> Result<Value> { self.manual_route()?; self.switch_to(o,None) }
+    fn switch_to(&mut self, o:&Value, auto:Option<&Value>)->Result<Value>{
         let Some(sv) = self.saved("boss").cloned() else { bail!("Boss not found") };
         let next = if js::truthy(&o["provider"]) { s(&o["provider"]) } else { s(&sv["provider"]) }; let same = next == s(&sv["provider"]);
         if same {
+            if let Some(t)=auto {
+                self.kill_agent("boss");
+                let b=self.saved_mut("boss").unwrap();
+                b["template"]=t.clone(); b["model"]=t["model"].clone();
+                if let Err(err)=self.start_agent("boss",t,None,true,true){
+                    *self.saved_mut("boss").unwrap()=sv.clone();
+                    let _=self.start_agent("boss",&sv["template"],None,true,true);
+                    return Err(err)
+                }
+                self.save_operation();
+                self.notify("agent-action",json!({"name":"boss","action":"restart"}));
+                return Ok(t.clone())
+            }
             self.kill_agent("boss");
             let acc = s(&o["accountId"]);
             if !acc.is_empty() && super::accounts::PROVIDERS.contains(&next.as_str()) { self.accounts().activate(&next, &acc)?; if let Some(sv) = self.saved_mut("boss") { sv["accountId"] = acc.into(); } } // later (usage): the account change goes to the other tabs and the usage bar
@@ -294,6 +316,7 @@ impl Engine {
             }
             nt=prior["template"].clone();
         }
+        if let Some(t)=auto { nt=t.clone(); }
         self.kill_agent("boss");
         { let sv = self.saved_mut("boss").unwrap(); sv["template"] = nt.clone(); sv["provider"] = next.into(); sv["model"] = if js::truthy(&nt["model"]) { nt["model"].clone() } else { "".into() }; let m = sv.as_object_mut().unwrap(); match acc { Some(i) => { m.insert("accountId".into(), i); } None => { m.shift_remove("accountId"); } } m.shift_remove("sessionId"); m.insert("stopped".into(), false.into()); }
         self.saved_mut("boss").unwrap()["providerReturns"]=slots;
@@ -319,6 +342,7 @@ impl Engine {
         let name = s(&arg(&a, 0));
         let Some(sv) = self.saved(&name).cloned() else { return reply(Err(anyhow!("Agent not found"))) };
         let p = s(&sv["template"]["provider"]);
+        if name=="boss" && channel!="agent:set-permission" && let Err(e)=self.manual_route(){return reply(Err(e))}
         let (field, value) = match channel {
             "agent:set-model" => { let m = js::trim(&s(&arg(&a, 1))).to_string(); if m.is_empty() || m.contains(['\r', '\n']) { return reply(Err(anyhow!("Invalid model"))) } ("model", m) }
             "agent:set-effort" => { let e = s(&arg(&a, 1)); if !e.is_empty() && !listed(&providers::efforts(), &p, &e) { return reply(Err(anyhow!("This provider does not take that effort level"))) } ("effort", e) }

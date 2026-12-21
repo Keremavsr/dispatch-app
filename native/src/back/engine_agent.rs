@@ -1053,6 +1053,7 @@ impl Engine {
                 Some(templates::for_spawn(candidates, &tname)?)
             };
             let Some(template) = template else { bail!("Template {tname} not found") };
+            let template=if from=="boss" && !tname.starts_with('{') && !["+model=","+provider=","+effort="].iter().any(|k|tname.contains(k)){self.route_worker(template,&task)}else{template};
             if template["extra"]["dispatch_routine"]=="once" && (task.trim().is_empty() || self.saved(&name).is_some() || name=="boss") { bail!("A routine needs a fresh name and a task") }
             let first_member = !["boss", "you", "user"].contains(&from.as_str()) && !self.roster().iter().any(|a| a["enlistedBy"] == from.as_str());
             self.start_agent(&name, &template, Some(&from), false, true)?; self.notify("enlisted", json!({ "name": name, "template": template, "enlistedBy": from }));
@@ -1067,7 +1068,9 @@ impl Engine {
         let mut msg = msg.clone();
         if to == "you" || to == "user" { let t = s(&msg["text"]); if let (true, rest) = super::telegram::asked_long(&t) { msg["text"] = rest.into(); msg["long"] = true.into(); } }
         if (to == "you" || to == "user") && self.tg_will_forward(&from) { self.mark_telegram(&mut msg); }
+        let routed=if from=="you" && to=="boss" && kind=="send" && !self.pending_routes.is_empty(){self.consume_routing(&s(&msg["text"]))}else{None};
         let rec = self.record_message(&msg); self.notify("message", rec);
+        if let Some(brief)=routed{msg["text"]=brief.into();}
         if kind == "ask-wait" { self.pending_asks.insert(s(&msg["id"])); }
         if js::truthy(&msg["reply_to"]) && self.pending_asks.remove(&s(&msg["reply_to"])) { return Ok(()) }
         if to == "you" || to == "user" { if let Some(a) = self.agent_mut(&from) { a.told_you = true; } self.tg_forward(&msg); let _ = fs::remove_file(file); return Ok(()) }

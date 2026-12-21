@@ -165,6 +165,12 @@ impl Usage {
     }
     fn key(provider: &str, id: Option<&str>) -> String { format!("{provider}:{}", id.filter(|i| !i.is_empty()).unwrap_or("default")) }
     /// The limits of one provider, kept for a minute; `force` asks again. Never fails.
+    // A failed refresh must supersede an older successful disk snapshot.
+    pub(super) fn latest_reading(&self, provider:&str, account:&str)->Option<Value>{
+        let slot=self.slots.lock().unwrap().get(&Self::key(provider,Some(account))).cloned()?;
+        let result=slot.1.lock().unwrap().as_ref().map(|(_,v)|v.clone());
+        result
+    }
     pub fn get_usage(&self, provider: &str, o: &Opts) -> Value {
         let now = || js::iso(js::now());
         if !SUPPORTED.contains(&provider) { return json!({ "provider": provider, "windows": [], "updatedAt": now(), "source": "none", "error": "Usage limits are not available for this provider.", "errorCode": "unsupported" }) }
