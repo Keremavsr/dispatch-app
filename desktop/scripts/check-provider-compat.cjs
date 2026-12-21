@@ -5,7 +5,7 @@ const specs=[
  ["claude",/--resume/,/--permission-mode|--allowedTools/],
  ["agy",/--conversation/,/--dangerously-skip-permissions|--approval-mode|--yolo/],
  ["opencode",/--session/,/--permission|--dangerously-skip-permissions|--auto\b/],
- ["qoder",/--resume/,/--permission-mode|--yolo|--dangerously-skip-permissions/],
+ ["qodercli",/--resume/,/--permission-mode|--yolo|--dangerously-skip-permissions/],
  ["gemini",/--resume/,/--approval-mode|--yolo/],
  ["copilot",/--resume/,/--allow-tool|--allow-all-tools/]
 ];

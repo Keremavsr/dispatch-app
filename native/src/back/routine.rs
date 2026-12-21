@@ -16,8 +16,10 @@ fn accepted(root: &Path, card: &Value, lead: &str, started: i64, ended: i64) -> 
         return false;
     };
     if id.is_empty()
-        || !js::from_iso(start).is_some_and(|t| started <= t && t <= finished)
-        || finished > ended
+        || !js::from_iso(start).is_some_and(|t| started <= t && t <= ended && t <= finished)
+        // A forwarded report may reach the board after the terminal turn ends.
+        // Require the assignment to belong to the finished turn instead.
+        || finished > now()
     {
         return false;
     }
@@ -116,6 +118,10 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+#[path = "live_routines.rs"]
+mod live_routines;
+
 #[test]
 fn only_the_current_completed_and_accepted_attempt_can_stop() {
     let root = std::env::temp_dir().join(js::uuid());
@@ -149,7 +155,8 @@ fn only_the_current_completed_and_accepted_attempt_can_stop() {
     assert!(ready());
     assert!(!ready_for_stop(&root,&card,"boss",at,at+3000,"other"));
     assert!(!accepted(&root, &card, "boss", at + 1500, at + 3000));
-    assert!(!accepted(&root, &card, "boss", at, at + 1500));
+    assert!(accepted(&root, &card, "boss", at, at + 1500));
+    assert!(!accepted(&root, &card, "boss", at, at + 500));
     card["reason"] = "Superseded".into();
     assert!(!check(&card));
     card["reason"] = Value::Null;

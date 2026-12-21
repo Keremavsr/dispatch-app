@@ -89,6 +89,19 @@ pub type TimerId = u64;
 #[derive(Default)]
 struct Timers { heap: BinaryHeap<Reverse<(Instant, TimerId)>>, jobs: HashMap<TimerId, Job>, next: TimerId }
 
+#[cfg(test)]
+pub(super) fn isolated_test_engine(folder:&Path,bin:PathBuf)->(Engine,impl FnMut(&mut Engine)){
+    struct Silent;
+    impl Host for Silent {fn send(&self,_:&str,_:Value){}}
+    let (tx,rx)=mpsc::channel();
+    let mut e=Engine::new(Arc::new(Silent),Opts{test_home:Some(folder.into()),bin:Some(bin),..Default::default()},Handle{tx});
+    e.workspace=folder.to_string_lossy().into_owned();
+    let pump=move |e:&mut Engine| {
+        while let Ok(Msg::Job(job))=rx.try_recv(){job(e)}
+    };
+    (e,pump)
+}
+
 /// Starts an engine on a thread of its own.
 pub fn start(host: Arc<dyn Host>, opts: Opts, init: Option<String>) -> Handle {
     let (tx, rx) = mpsc::channel::<Msg>(); let handle = Handle { tx };
