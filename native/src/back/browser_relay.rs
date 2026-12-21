@@ -48,13 +48,10 @@ fn extension_dir() -> Option<PathBuf> {
     [base.join("resources").join("extension"), base.join("extension"), base.join("..").join("..").join("..").join("extension")].into_iter().find(|d| d.join("build.js").exists())
 }
 fn bundled_build() -> Option<(PathBuf, String)> { static B: OnceLock<Option<(PathBuf, String)>> = OnceLock::new(); B.get_or_init(|| { let d = extension_dir()?; let t = std::fs::read_to_string(d.join("build.js")).ok()?; let b = Regex::new(r"BUILD\s*=\s*'([^']+)'").unwrap().captures(&t)?[1].to_string(); Some((d, b)) }).clone() }
-/// Whether build `a` is older than `b` ("0.1.65" < "1.0.0"), compared number by number.
-fn older(a: &str, b: &str) -> bool { let n = |v: &str| v.split('.').map(|x| x.trim().parse::<u64>().unwrap_or(0)).collect::<Vec<_>>(); n(a) < n(b) }
-#[test] fn builds_compare_by_number() { assert!(older("0.1.65", "1.0.0")); assert!(older("0.1.9", "0.1.10")); assert!(!older("1.0.0", "0.1.65")); assert!(!older("1.0.0", "1.0.0")); }
 fn check_update(ext: u64) {
     let Some((dir, build)) = bundled_build() else { return }; let (browser, b, tx) = { let st = ST.lock().unwrap(); let Some(e) = st.exts.iter().find(|e| e.id == ext) else { return }; (e.browser.clone(), e.build.clone(), e.tx.clone()) };
     // Only an older build is outdated: one loaded from a newer download stays as it is.
-    if b.is_empty() || !older(&b, &build) { return } let key = format!("{browser}|{b}");
+    if b.is_empty() || !super::extension_update::older(&b, &build) { return } let key = format!("{browser}|{b}");
     let first = { let mut st = ST.lock().unwrap(); if st.tried_reload.contains(&key) { false } else { st.tried_reload.push(key); true } };
     if first { std::thread::spawn(move || { let _ = ext_call(ext, "reload", json!({}), Duration::from_secs(3)); }); return }
     let _ = tx.send(Message::text(json!({ "type": "outdated", "latest": build, "folder": dir }).to_string()));
@@ -235,6 +232,7 @@ fn percent(v: &str) -> String { let b = v.as_bytes(); let mut o = vec![]; let mu
 /// Starts the relay once; false when another Dispatch holds the port (its relay serves everyone).
 pub fn start(ensure_chrome: Option<Arc<dyn Fn() -> Result<String> + Send + Sync>>, chrome_port: u16) -> bool {
     if let Some(f) = ensure_chrome { *ENSURE.lock().unwrap() = Some(f); } *CHROME_PORT.lock().unwrap() = chrome_port;
+    { static ONCE: OnceLock<()> = OnceLock::new(); ONCE.get_or_init(|| if let Some(d) = extension_dir() { super::extension_update::start(d); }); }
     *STARTED.get_or_init(|| match TcpListener::bind(("127.0.0.1", RELAY_PORT)) { Ok(l) => { std::thread::spawn(move || for c in l.incoming().flatten() { std::thread::spawn(move || serve(c)); }); true } Err(_) => false })
 }
 #[allow(dead_code)] fn _p(_: &Path) {}
