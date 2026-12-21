@@ -27,4 +27,7 @@ fs.copyFileSync(rust, path.join(app, 'Dispatch.exe'));
 for (const f of ['builtin-agents', 'local-icons.json', 'market-tools.json']) copy(path.join(repo, 'native/assets', f), path.join(res, 'assets', f));
 copy(path.join(repo, 'extension'), path.join(res, 'extension')); copy(path.join(desktop, 'resources/bin'), path.join(res, 'bin')); copy(path.join(desktop, 'resources/whisper-vulkan'), path.join(res, 'whisper-vulkan')); copy(path.join(desktop, 'dist-office'), path.join(res, 'office'));
 fs.copyFileSync(path.join(repo, 'LICENSE'), path.join(res, 'LICENSE.txt')); fs.copyFileSync(path.join(desktop, 'THIRD_PARTY_LICENSES.md'), path.join(res, 'THIRD_PARTY_LICENSES.md'));
+// The browser extension for the site's download button (releases/latest/download/dispatch-extension.zip): every release carries it.
+fs.mkdirSync(out, { recursive: true });
+execFileSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${path.join(repo, 'extension')}\\*' -DestinationPath '${path.join(out, 'dispatch-extension.zip')}' -Force`], { stdio: 'inherit' });
 if (!only) run(`npx electron-builder --win nsis --prepackaged "${app}" --config native-build.cjs --publish never`, desktop);
