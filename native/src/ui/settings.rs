@@ -226,7 +226,6 @@ impl Render for Settings {
                 .on_click(cx.listener(move |s,_,_,cx| s.set(json!({"usageTracking":!tracking}),cx))).into_any_element();
             let mut rows = vec![
                 self.line("Model selection","Manual by default, and then nothing changes. Suggest only shows which model fits a new agent's task; Automatic picks it from how hard the task is and what is left of your Claude, Codex and Antigravity limits. The boss keeps its model. A model or provider you name, and custom providers, are never changed.",choice,cx),
-                self.line("Track my live usage","Reads how much of each plan is left. Model selection needs it and pauses without it.",track,cx),
                 self.line("Priority","Balanced: the cheapest model that fits the task. Save quota: one step cheaper. Prioritize quality: the strongest model.",policy,cx),
             ];
             let mut coord = vec![];
@@ -241,6 +240,7 @@ impl Render for Settings {
                     .on_click(cx.listener(move |s,_,_,cx| s.route(json!({(key):!on}),cx))).into_any_element();
                 if key == "coordination" { coord.push(self.line(title,note,control,cx)); } else { rows.push(self.line(title,note,control,cx)); }
             }
+            if let Some(g) = groups.last_mut() { g.1.push(self.line("Track my live usage","Shows how much of each plan is left, in the top bar. Off, the limits read 0%. Model selection needs it too.",track,cx)); }
             groups.push(("Model routing",rows));
             groups.push(("Task coordination",coord));
         }

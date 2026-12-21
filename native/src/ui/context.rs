@@ -26,7 +26,12 @@ impl Shell {
         let label = match (&c, p) { (None, _) => "Context: nothing reported yet".to_string(), (_, None) => format!("Context: {} tokens", tokens(used)), (Some(c), Some(p)) => format!("Context: {p:.0}% of {} used", tokens(c["window"].as_f64().unwrap_or(0.))) };
         row().id("ctx-ring").control(label).relative().flex_none().gap(px(6.)).h(px(30.)).pl(px(7.)).pr(px(10.)).rounded_full().cursor_pointer().soft(th.hover).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(if self.ctx { th.text } else { th.text_2 }).child(place("ctx-ring"))
             .child(div().relative().size(px(18.)).flex_none().child(circle(1., track)).child(div().absolute().inset_0().with_spring("ctx-fill", SpringAnimation::new(SpringConfig::new(90., 18., 1.)).to(p.unwrap_or(0.) as f32 / 100.).from(0f32), move |e, v| e.child(circle(v, color))))).child(words)
-            .on_click(cx.listener(|s, _, _, cx| { s.ctx = !s.ctx; cx.notify(); })).into_any_element()
+            .on_click(cx.listener(|s, _, _, cx| { s.ctx = !s.ctx; if s.ctx { s.ctx_windows = s.windows_of(cx); } cx.notify(); })).into_any_element()
+    }
+    /// The context sizes the selected agent's CLI can run with, read once when the panel opens.
+    fn windows_of(&self, cx: &App) -> (String, Vec<u64>, Option<u64>) {
+        let st = self.store.read(cx); let Some(a) = st.agents.iter().find(|a| a.name == st.selected) else { return Default::default() };
+        use crate::back::context_window as w; (a.name.clone(), w::options(&a.provider, &a.model, None), w::chosen(&a.name, &a.provider))
     }
     pub fn context_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.ctx || self.page != "chat" { return None }
@@ -39,6 +44,13 @@ impl Shell {
         let model = c.as_ref().map(|c| ["modelName", "model"].iter().find_map(|k| c[*k].as_str().filter(|x| !x.is_empty())).unwrap_or(&a.model).to_string()).unwrap_or_else(|| a.model.clone()); let effort = c.as_ref().and_then(|c| c["effort"].as_str()).filter(|e| !e.is_empty()).map(|e| format!(", {e} effort")).unwrap_or_default();
         let mut d = col().id("ctx-panel").occlude().w(px(320.)).max_h(px(f32::from(window.viewport_size().height) - 80.)).overflow_y_scroll().px(px(16.)).py(px(14.)).gap(px(10.)).rounded(px(th.shape.md)).border_1().border_color(th.line_strong).bg(surface).shadow_lg().text_size(px(13.))
             .child(row().justify_between().gap(px(12.)).child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.)).child(tr("Context"))).child(small(format!("{model}{effort}")).truncate()));
+        let (ref wname, ref sizes, picked) = self.ctx_windows;
+        if *wname == name && sizes.len() > 1 {
+            let on = picked.unwrap_or(sizes[0]); let base = sizes[0];
+            let pills = sizes.iter().enumerate().map(|(i, &w)| { let n = name.clone(); pill(("ctx-w", i), tokens(w as f64), w == on, cx)
+                .when(!busy && w != on, |b| b.on_click(cx.listener(move |s, _, _, cx| { let v = if w == base { Value::Null } else { json!(w) }; s.ctx_windows.2 = v.as_u64(); let n = n.clone(); s.store.update(cx, |st, cx| st.act("agent:set-context", json!([n, v]), cx)); cx.notify(); }))) }).collect::<Vec<_>>();
+            d = d.child(col().gap(px(6.)).child(row().justify_between().text_color(th.text_2).child(tr("Window size")).child(small(format!("{} {}", tr("Default"), tokens(base as f64))))).child(row().flex_wrap().gap(px(6.)).children(pills)).child(small(tr(if busy { "Wait until it finishes" } else { "Changing it restarts the agent in the same chat." }).to_string())));
+        }
         let Some(c) = c else { return Some(self.ctx_place(d.child(small("Nothing yet. The numbers show up after the first reply, for CLIs that report them.".into())), window, cx)) };
         let (used, cached, size, p) = (n(&c, "used"), n(&c, "cached").min(n(&c, "used")), c["window"].as_f64(), c["percent"].as_f64()); let color = tone(p, cx); let dim: Hsla = motion::mix(surface, color, 0.55).into();
         let part = |x: f64| match size { Some(w) if w > 0. => (x / w * 100.).max(if x > 0. { 0.6 } else { 0. }), _ => if used > 0. { x / used * 100. } else { 0. } };

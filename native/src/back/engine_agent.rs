@@ -199,6 +199,8 @@ impl Engine {
             let table = super::effort::catalog(&provider, account_dir.as_deref());
             if super::effort::levels(&table, &provider, &s(&template["model"])).contains(&effort) { args.extend(super::effort::args(&provider, &effort)); }
         }
+        let window = if provider == "codex" { super::context_window::chosen(name, "codex") } else { None };
+        if !rpc && let Some(w) = window { for (k, v) in super::context_window::codex_settings(w) { args.extend(["-c".into(), format!("{k}={v}")]); } }
         if provider == "codex" && template["extra"]["codex_fast"] == "on" { args.extend(["-c".into(), "service_tier=\"fast\"".into()]); } else if provider == "codex" && template["extra"]["codex_fast"] == "ultra" { args.extend(["-c".into(), "service_tier=\"ultrafast\"".into()]); }
         let permission = s(&template["permission"]);
         if !local && !permission.is_empty() && listed(&providers::permissions(), &provider, &permission) {
@@ -243,7 +245,7 @@ impl Engine {
             env.extend([("DISPATCH_HOME".into(), dot.to_string_lossy().into_owned()), ("MYARMY_HOME".into(), dot.to_string_lossy().into_owned())]);
             let bin_dir = self.bin().parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(); env.push(("PATH".into(), format!("{bin_dir}{}{}", if cfg!(windows) { ";" } else { ":" }, std::env::var("PATH").unwrap_or_default())));
             if rpc {
-                self.connect_codex(serial, r, env, template, &prompt, &mcp, session.clone().filter(|_| resume));
+                self.connect_codex(serial, r, env, template, &prompt, &mcp, session.clone().filter(|_| resume), window);
                 Terminal::Rpc(None)
             } else {
                 let say = say;

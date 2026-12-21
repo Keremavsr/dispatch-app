@@ -1,4 +1,9 @@
 {
+"Shows how much of each plan is left, in the top bar. Off, the limits read 0%. Model selection needs it too.": "Üst barda her planın ne kadarının kaldığını gösterir. Kapalıyken limitler %0 görünür. Model seçimi de buna ihtiyaç duyar.",
+"Window size": "Pencere boyutu",
+"Changing it restarts the agent in the same chat.": "Değiştirince ajan aynı sohbette yeniden başlar.",
+"Wait until it finishes": "İşi bitene kadar bekle",
+"This model does not take that context window": "Bu model bu pencere boyutunu almıyor",
 "Task coordination": "Görev koordinasyonu",
 "Task coordination is off": "Görev koordinasyonu kapalı",
 "Unknown routine mode": "Bilinmeyen rutin modu",
@@ -1484,7 +1489,6 @@
 "Dispatch restarts to install it. Running agents stop and resume afterwards; your chats, templates and settings stay.": "Kurulum için Dispatch yeniden başlar. Çalışan ajanlar durur ve sonrasında devam eder. Sohbetler, şablonlar ve ayarlar korunur.",
 "Plays what Windows is playing: Spotify, YouTube, YouTube Music. The bars follow your system sound.": "Windows’ta çalan Spotify, YouTube veya YouTube Music içeriğini oynatır. Çubuklar sistem sesine göre hareket eder.",
 "Manual by default, and then nothing changes. Suggest only shows which model fits a new agent's task; Automatic picks it from how hard the task is and what is left of your Claude, Codex and Antigravity limits. The boss keeps its model. A model or provider you name, and custom providers, are never changed.": "Varsayılan Elle'dir ve o zaman hiçbir şey değişmez. Yalnızca öner, yeni bir ajanın işine hangi modelin uyduğunu gösterir; Otomatik, işin zorluğuna ve Claude, Codex, Antigravity limitlerinden ne kaldığına bakıp modeli kendisi seçer. Boss'un modeli değişmez. Senin söylediğin model ya da sağlayıcı ve custom provider'lar hiç değiştirilmez.",
-"Reads how much of each plan is left. Model selection needs it and pauses without it.": "Her planın ne kadarının kaldığını okur. Model seçimi buna ihtiyaç duyar, kapalıyken durur.",
 "Balanced: the cheapest model that fits the task. Save quota: one step cheaper. Prioritize quality: the strongest model.": "Dengeli: işe yeten en ucuz model. Kotayı koru: bir basamak daha ucuzu. Kaliteye öncelik ver: en güçlü model.",
 "Off by default. For several agents coding at once: each claims the files it changes, can work in its own copy of the project, and the lead accepts or sends back the work. While it is off, agents get no extra instructions and none of it runs.": "Varsayılan olarak kapalıdır. Aynı anda kod yazan birden fazla ajan için: her ajan değiştireceği dosyaları sahiplenir, projenin kendi kopyasında çalışabilir ve lead işi kabul eder ya da geri gönderir. Kapalıyken ajanlara ek talimat gitmez ve bunların hiçbiri çalışmaz.",
 "Model selection may pick it.": "Model seçimi bunu seçebilir.",

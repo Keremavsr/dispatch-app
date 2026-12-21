@@ -26,6 +26,7 @@ impl Engine {
                 return self.send_message(&name, &task, "you", "", move |_, r| reply(r.map(|_| out)))
             }
             "agent:set-model" | "agent:set-effort" | "agent:set-permission" => return self.set_setting(channel, a, reply),
+            "agent:set-context" => return reply(self.set_window(&a)),
             _ => {}
         }
         let Some(reply) = self.call2(channel, &a, reply) else { return };
@@ -331,6 +332,15 @@ impl Engine {
         let slash = if field == "model" { format!("/model {value}") } else { format!("/effort {}", if value.is_empty() { "auto" } else { value }) };
         if let Some(x) = self.agent_mut(name) { x.terminal.write(&format!("{slash}\r")); x.at_prompt = false; }
         self.notify("agent-setting-applied", json!({ "name": name, "field": field, "value": value }));
+    }
+    /// A new context window is a launch setting: kept for next time, and a running agent restarts in the same conversation.
+    fn set_window(&mut self, a: &Value) -> Result<Value> {
+        let name = s(&arg(a, 0)); let Some(sv) = self.saved(&name).cloned() else { bail!("Agent not found") };
+        let p = s(&sv["template"]["provider"]); let w = arg(a, 1).as_u64().filter(|w| *w > 0);
+        if let Some(w) = w && !super::context_window::options(&p, &s(&sv["template"]["model"]), self.agent(&name).and_then(|x| x.account_dir.as_deref())).contains(&w) { bail!("This model does not take that context window") }
+        super::context_window::set(&name, &p, w)?;
+        if js::truthy(&sv["stopped"]) || self.agent(&name).is_none() { return Ok(json!({ "mode": "saved" })) }
+        self.switch_restart(&name)
     }
     fn switch_restart(&mut self, name: &str) -> Result<Value> {
         self.clear_switches(name); let fresh = !self.keeps_chat(name);

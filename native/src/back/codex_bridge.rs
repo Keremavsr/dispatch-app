@@ -81,6 +81,7 @@ impl Engine {
         prompt: &str,
         mcp: &Value,
         resume_thread_id: Option<String>,
+        window: Option<u64>,
     ) {
         let chosen = |k: &str| {
             t[k].as_str()
@@ -91,6 +92,7 @@ impl Engine {
         if mcp["codexServers"].is_object() {
             config["mcp_servers"] = mcp["codexServers"].clone();
         }
+        if let Some(w) = window { for (k, v) in crate::back::context_window::codex_settings(w) { config[k] = v.into(); } }
         match t["extra"]["codex_fast"].as_str() {
             Some("on") => config["service_tier"] = "fast".into(),
             Some("ultra") => config["service_tier"] = "ultrafast".into(),
