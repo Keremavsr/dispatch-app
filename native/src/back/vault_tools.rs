@@ -113,10 +113,62 @@ pub fn task(v: &Vault, a: &Value, c: &Ctx) -> Result<Value> {
     }
 }
 /// knowledge/dersler/ or knowledge/kaliplar/: every other project sees a line about it at start.
+fn lesson_basis(a: &Value) -> Result<Value> {
+    let mut basis = json!({});
+    for key in ["source","condition","revisit","review_at"] {
+        let value = s(a,key);
+        if value.is_empty() { continue }
+        if value.len()>500 || value.chars().any(char::is_control) { bail!("invalid {key}") }
+        if key=="review_at" && (value.len()!=10 || date_in(&value)!=value || js::from_iso(&format!("{value}T00:00:00Z")).is_none()) { bail!("invalid review_at") }
+        basis[key]=value.into();
+    }
+    let complete = ["source","condition","revisit"].iter().all(|k| basis[*k].as_str().is_some_and(|v| !v.trim().is_empty()));
+    basis["validity"]=match a["validity"].as_str() {
+        Some("conflict") => "conflict",
+        Some("needs_review") => "needs_review",
+        Some("current") if !complete => bail!("current lessons need source, condition and revisit"),
+        None | Some("current") => "current",
+        _ => bail!("invalid validity")
+    }.into();
+    Ok(basis)
+}
+
+#[test]
+fn only_explicit_current_requires_evidence() {
+    assert_eq!(lesson_basis(&json!({})).unwrap()["validity"],"current");
+    assert!(lesson_basis(&json!({"validity":"current"})).is_err());
+    assert_eq!(lesson_basis(&json!({"source":"test","condition":"windows","revisit":"upgrade"})).unwrap()["validity"],"current");
+    assert_eq!(lesson_basis(&json!({"validity":"conflict"})).unwrap()["validity"],"conflict");
+    assert!(lesson_basis(&json!({"review_at":"invalid"})).is_err());
+}
+
+#[test]
+fn lesson_keeps_summary_when_body_and_evidence_are_provided() {
+    let root = std::env::temp_dir().join(js::uuid());
+    std::fs::create_dir_all(&root).unwrap();
+    let v = Vault::open(&super::vault::Options {
+        root: root.to_string_lossy().into_owned(),
+        state_dir: root.join("state"),
+        companion: "Main".into(),
+        no_secret_filter: false,
+        watch: false,
+    }).unwrap();
+    let args = json!({"title":"Sample", "summary":"Short version", "body":"Longer explanation", "source":"Test"});
+    let result = learn(&v, &args, &Ctx::default()).unwrap();
+    let note = content(&v, result["path"].as_str().unwrap()).unwrap().unwrap();
+    drop(v);
+    std::fs::remove_dir_all(root).unwrap();
+    let meta = parse_note(&note).meta;
+    assert_eq!(meta["summary"], "Short version");
+    assert_eq!(meta["source"], "Test");
+    assert!(note.contains("Longer explanation"));
+}
+
 pub fn learn(v: &Vault, a: &Value, c: &Ctx) -> Result<Value> {
     let title = req(&a["title"], "title")?; let kind = if s(a, "kind") == "pattern" { "pattern" } else { "lesson" }; let summary = cut(&req(&a["summary"], "summary")?.replace('\n', " "), 200);
     let rel = format!("knowledge/{}/{}.md", if kind == "pattern" { "kaliplar" } else { "dersler" }, slug(&title)); let project = if a["project"] == json!("") { String::new() } else { or_s(&s(a, "project"), &c.project) };
-    let meta = json!({ "kind": kind, "summary": summary, "project": project, "created": today(), "visibility": "internal" }); let body = or_s(&s(a, "body"), &summary); v.create(&rel, &format!("{}# {title}\n\n{}\n", frontmatter(meta.as_object().unwrap()), trim(&body)))
+    let mut meta = json!({ "kind": kind, "summary": summary, "project": project, "created": today(), "visibility": "internal" });
+    meta.as_object_mut().unwrap().extend(lesson_basis(a)?.as_object().unwrap().clone()); let body = or_s(&s(a, "body"), &summary); v.create(&rel, &format!("{}# {title}\n\n{}\n", frontmatter(meta.as_object().unwrap()), trim(&body)))
 }
 /// A reading of the user, written only after they approve it.
 pub fn observation(v: &Vault, a: &Value) -> Result<Value> {

@@ -52,7 +52,7 @@ impl Sheet {
     fn line(&self, i: usize, key: String, mark: Option<AnyElement>, name: String, small: String, current: bool, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let on = key == if self.by_account { self.account.clone() } else { self.model.clone() };
         row().id(("switch", i)).control(name.clone()).flex_none().w_full().px(px(12.)).py(px(9.)).gap(px(10.)).rounded(px(th.shape.sm)).cursor_pointer().when(on, |d| d.bg(th.selected)).when(!on, |d| d.soft(th.hover)).children(mark)
-            .child(col().min_w_0().gap(px(2.)).child(row().gap(px(8.)).text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(name).when(current, |d| d.child(div().px(px(7.)).rounded_full().border_1().border_color(th.line_strong).text_size(px(11.)).text_color(th.text_2).child("Current")))).when(!small.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(th.text_3).child(small)))).child(div().flex_1()).when(on, |d| d.child(icon("check", 14., th.text)))
+            .child(col().min_w_0().gap(px(2.)).child(row().gap(px(8.)).text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(name).when(current, |d| d.child(div().px(px(7.)).rounded_full().border_1().border_color(th.line_strong).text_size(px(11.)).text_color(th.text_2).child(crate::lang::literal("Current"))))).when(!small.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(th.text_3).child(small)))).child(div().flex_1()).when(on, |d| d.child(icon("check", 14., th.text)))
             .on_click(cx.listener(move |s, _, _, cx| { if s.busy { return } if s.by_account { s.account = key.clone(); } else { s.model = key.clone(); } cx.notify(); })).into_any_element()
     }
 }

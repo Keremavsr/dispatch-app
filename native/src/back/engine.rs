@@ -89,6 +89,19 @@ pub type TimerId = u64;
 #[derive(Default)]
 struct Timers { heap: BinaryHeap<Reverse<(Instant, TimerId)>>, jobs: HashMap<TimerId, Job>, next: TimerId }
 
+#[cfg(test)]
+pub(super) fn isolated_test_engine(folder:&Path,bin:PathBuf)->(Engine,impl FnMut(&mut Engine)){
+    struct Silent;
+    impl Host for Silent {fn send(&self,_:&str,_:Value){}}
+    let (tx,rx)=mpsc::channel();
+    let mut e=Engine::new(Arc::new(Silent),Opts{test_home:Some(folder.into()),bin:Some(bin),..Default::default()},Handle{tx});
+    e.workspace=folder.to_string_lossy().into_owned();
+    let pump=move |e:&mut Engine| {
+        while let Ok(Msg::Job(job))=rx.try_recv(){job(e)}
+    };
+    (e,pump)
+}
+
 /// Starts an engine on a thread of its own.
 pub fn start(host: Arc<dyn Host>, opts: Opts, init: Option<String>) -> Handle {
     let (tx, rx) = mpsc::channel::<Msg>(); let handle = Handle { tx };
@@ -118,7 +131,7 @@ pub struct Engine {
     pub workspace: String, pub needs_folder: bool, pub demo: bool,
     pub operation: Option<Value>,
     pub processes: indexmap_lite::Map<Agent>,
-    pub exited: Vec<String>, pub pending_asks: HashSet<String>, pub notified: HashSet<String>, pub quiet_notes: HashMap<String, String>,
+    pub exited: Vec<String>, pub routing_path: PathBuf, pub routing_config: Value, pub recent_spawns: Vec<(i64,String)>, pub pending_asks: HashSet<String>, pub notified: HashSet<String>, pub quiet_notes: HashMap<String, String>,
     pub roster_hint: Vec<String>, pub sent_files: HashSet<String>, pub tg_waiting: i64, /// Whole answers of which the phone got a short form: (button, text).
     pub tg_whole: Vec<(String, String)>, pub tg_told_boss: bool,
     pub board: tasks::Board, term_batch: Vec<(String, String)>, term_timer: Option<TimerId>,
@@ -152,7 +165,7 @@ fn write_pretty(f: &Path, v: &Value) { if let Some(d) = f.parent() { let _ = fs:
 impl Engine {
     fn new(host: Arc<dyn Host>, opts: Opts, me: Handle) -> Self {
         let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
+        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], routing_path:PathBuf::new(), routing_config:Value::Null, recent_spawns: vec![], pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
             roster_hint: vec![], servers_bridge: Default::default(), connector_hub: None, sent_files: HashSet::new(), tg_waiting: 0, tg_whole: vec![], tg_told_boss: false, board: tasks::Board::default(), term_batch: vec![], term_timer: None, installed: HashMap::new(), watcher: None, era_no: 0, added: HashSet::new(), intervals: vec![], serial: 0, local: super::local_ai::LocalAi::new(super::local_ai::Vault::default()), shells: Default::default(), shell_seq: 0, side: None, lsp: None, media_stop: None, outputs_offset: 0, code_index: None, gallery: Default::default(), index_timer: None, account_moves: HashMap::new(), mock_previous: None }
     }
 
@@ -171,7 +184,11 @@ impl Engine {
     }
 
     // ── Places ──
-    pub fn global_dir(&self) -> PathBuf { js::dispatch_home() }
+    pub fn global_dir(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(home)=&self.opts.test_home { return home.join(".dispatch") }
+        js::dispatch_home()
+    }
     pub fn dot(&self) -> PathBuf { Path::new(&self.workspace).join(".dispatch") }
     pub fn operations_dir(&self) -> PathBuf { self.dot().join("operations") }
     pub fn log_path(&self) -> PathBuf { self.dot().join("log.jsonl") }
@@ -292,6 +309,7 @@ impl Engine {
     pub fn lead_of(&self, name: &str) -> Option<String> {
         if name == "boss" { return None } let saved = self.saved(name)?;
         let by = Some(s(&saved["enlistedBy"])).filter(|b| !b.is_empty()).or_else(|| self.processes.get(name).and_then(|a| a.enlisted_by.clone())).unwrap_or_default();
+        if self.routing_config["coordination"]==true && saved["template"]["extra"]["dispatch_routine"]=="once" && matches!(by.as_str(),"you"|"user") {return Some(by)}
         Some(if !by.is_empty() && by != "you" && by != "user" && self.saved(&by).is_some() { by } else { "boss".into() })
     }
     fn task_event(&mut self, channel: &str, v: &Value) {
@@ -303,7 +321,10 @@ impl Engine {
             "agent-action" if matches!(v["action"].as_str(), Some("stop" | "dismiss" | "restart")) => self.board.stopped(&s(&v["name"]), if v["action"] == "restart" { "Restarted" } else { "Stopped" }, t),
             _ => false,
         };
-        if changed { self.board_changed(); }
+        if changed {
+            if self.routing_config["coordination"]==true {self.cleanup_workspaces(t)}
+            self.board_changed();
+        }
     }
     /// Terminal text goes to the window in batches (every 30 ms), not one event per chunk.
     pub fn terminal_out(&mut self, name: &str, data: &str) {
@@ -361,7 +382,13 @@ impl Engine {
     }
 
     // ── The inbox: messages agents and the CLI drop as files, and the template folders ──
+    pub(crate) fn routing_enabled(&self) -> bool {
+        self.routing_config["auto"] == true || self.routing_config["hints"] == true
+    }
     pub fn watch(&mut self) {
+        self.routing_path = self.routing_file();
+        self.routing_config = self.load_routing();
+        self.recent_spawns.clear();
         self.watcher = None; self.era_no += 1; self.added.clear();
         if !Self::is_mock(&self.workspace) { super::git::exclude_dispatch(Path::new(&self.workspace)); }
         let _ = super::small::migrate(&self.workspace);

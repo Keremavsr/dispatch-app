@@ -38,9 +38,9 @@ impl Enlist {
         store.update(cx, |s, cx| { s.load_page("connectors:list", cx); s.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); });
         let first = strings(&store.read(cx).templates["models"]["claude"]).first().cloned().unwrap_or_default(); let s2 = store.clone();
         let picker = cx.new(|cx| Picker::new(s2, Choice { provider: "claude".into(), model: first, ..Default::default() }, window, cx));
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter templates")); let name = cx.new(|cx| InputState::new(window, cx));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal("Filter templates"))); let name = cx.new(|cx| InputState::new(window, cx));
         let identity = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 7));
-        let task = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 7).placeholder("What should this agent start with?"));
+        let task = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 7).placeholder(crate::lang::literal("What should this agent start with?")));
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()), cx.observe(&filter, |_, _, cx| cx.notify()), cx.observe(&name, |_, _, cx| cx.notify()), cx.observe(&identity, |_, _, cx| cx.notify()),
             cx.subscribe(&picker, |s: &mut Self, p, _: &Changed, cx| { let p = p.read(cx).value.provider.clone(); s.check(p, cx); cx.notify(); }),
@@ -78,7 +78,7 @@ impl Enlist {
         col().w(px(300.)).flex_none().h_full().px(px(8.)).py(px(12.)).gap(px(8.)).border_r_1().border_color(th.line)
             .child(row().h(px(34.)).flex_none().pl(px(10.)).gap(px(4.)).rounded(px(12.)).bg(th.bg).border_1().border_color(th.line_strong).text_size(px(13.)).child(icon("search", 14., th.text_3)).child(div().flex_1().child(Input::new(&self.filter).appearance(false).bordered(false))))
             .child(div().id("tpl-list").flex_1().min_h_0().overflow_y_scroll().child(col().gap(px(1.)).child(line("tpl-new".into(), "New agent template".into(), quick).child(row().size(px(18.)).flex_none().justify_center().child(icon("plus", 14., th.text))).child(words("New agent".into(), "Choose a provider and model".into())).on_click(cx.listener(|s, _, w, cx| s.pick(None, w, cx))))
-                .when(rows.is_empty(), |d| d.child(div().px(px(8.)).py(px(6.)).text_size(px(12.5)).text_color(th.text_3).child("No templates match."))).children(rows))).into_any_element()
+                .when(rows.is_empty(), |d| d.child(div().px(px(8.)).py(px(6.)).text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("No templates match.")))).children(rows))).into_any_element()
     }
     fn health_line(&self, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let p = self.provider(cx); let n = provider_name(&p); let h = self.health.get(&p).and_then(|h| h.as_ref()); let dot = |c: Hsla, x: String| row().flex_1().min_w_0().gap(px(6.)).text_size(px(12.5)).text_color(th.text_2).child(div().size(px(6.)).flex_none().rounded_full().bg(c)).child(div().min_w_0().child(x));
@@ -95,7 +95,7 @@ impl Enlist {
         let all: Vec<String> = conns.iter().map(|c| c.0.clone()).collect();
         let seg = row().relative().w(px(380.)).h(px(34.)).p(px(3.)).rounded_full().bg(th.bg).border_1().border_color(th.line_strong).child(motion::glide_x(div().top(px(3.)).h(px(26.)).rounded_full().bg(th.text), "apps-seg", 3. + 124. * self.apps as usize as f32, 124., cx))
             .children([(Apps::All, "All apps"), (Apps::Pick, "Only these"), (Apps::None, "None")].into_iter().enumerate().map(|(i, (a, n))| { let all = all.clone(); row().id(("apps", i)).control(n).relative().w(px(124.)).h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(if self.apps == a { th.bg } else { th.text_3 }).child(n).on_click(cx.listener(move |s, _, _, cx| { if a == Apps::Pick && s.apps != a { s.picked = all.clone(); } s.apps = a; cx.notify(); })) }));
-        let list = if conns.is_empty() { div().text_size(px(12.5)).text_color(th.text_3).child("No apps are connected yet. Connect them under Extensions, Plugins.").into_any_element() } else { row().flex_wrap().gap(px(6.)).children(conns.into_iter().enumerate().map(|(i, (id, n))| { let on = self.picked.contains(&id); let th = th.clone();
+        let list = if conns.is_empty() { div().text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("No apps are connected yet. Connect them under Extensions, Plugins.")).into_any_element() } else { row().flex_wrap().gap(px(6.)).children(conns.into_iter().enumerate().map(|(i, (id, n))| { let on = self.picked.contains(&id); let th = th.clone();
             motion::rise(row().id(("app", i)).control(n.clone()).h(px(38.)).px(px(12.)).gap(px(9.)).rounded(px(12.)).bg(if on { th.selected } else { th.bg }).border_1().border_color(if on { th.text_3 } else { th.line }).cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(if on { th.text } else { th.text_2 }).child(row().size(px(14.)).when(on, |d| d.child(icon("check", 14., th.text)))).child(n).on_click(cx.listener(move |s, _, _, cx| { if s.picked.contains(&id) { s.picked.retain(|x| *x != id); } else { s.picked.push(id.clone()); } cx.notify(); })), ("app-in", i), 6., 18 * i.min(12) as u64, cx) })).into_any_element() };
         motion::rise(col().gap(px(18.)).child(col().child(head("TOOLS")).children(tools)).child(col().child(head("APPROVALS")).child(approve)).child(col().child(head("CONNECTED APPS")).gap(px(4.)).child(seg).when(self.apps == Apps::Pick, |d| d.child(div().pt(px(6.)).child(list)))), "enlist-more-in", -8., 0, cx).into_any_element()
     }
@@ -113,7 +113,7 @@ impl Enlist {
         d = d.child(self.health_line(cx)); if self.choice.is_some() { d = d.child(name("Agent name")); }
         let chev = icon("chevron-down", 14., th.text_3).with_spring(("enlist-chev", 0usize), SpringAnimation::new(motion::spring(cx)).to(if more { 180f32 } else { 0f32 }), |e, v| e.with_transformation(Transformation::rotate(radians(v.to_radians()))));
         let d = d.child(col().gap(px(6.)).child(row().gap(px(6.)).child(label("First task")).child(div().text_size(px(12.)).text_color(th.text_3).child("optional"))).child(field().child(Textarea::new(&self.task).appearance(false).bordered(false))))
-            .child(row().id("enlist-more").control("All settings").gap(px(10.)).pt(px(10.)).pb(px(4.)).border_t_1().border_color(th.line).cursor_pointer().child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child("All settings")).child(div().flex_1().text_size(px(11.5)).text_color(th.text_3).child("Tools, approvals, connected apps")).child(chev).on_click(cx.listener(|s, _, _, cx| { s.more = !s.more; if s.more { s.scroll.scroll_to_bottom(); } cx.notify(); })))
+            .child(row().id("enlist-more").control("All settings").gap(px(10.)).pt(px(10.)).pb(px(4.)).border_t_1().border_color(th.line).cursor_pointer().child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(crate::lang::literal("All settings"))).child(div().flex_1().text_size(px(11.5)).text_color(th.text_3).child(crate::lang::literal("Tools, approvals, connected apps"))).child(chev).on_click(cx.listener(|s, _, _, cx| { s.more = !s.more; if s.more { s.scroll.scroll_to_bottom(); } cx.notify(); })))
             .when(more, |d| d.child(self.settings(cx)));
         motion::rise(d, key, 8., 0, cx).into_any_element()
     }

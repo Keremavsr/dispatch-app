@@ -46,7 +46,7 @@ fn has(extra: &Value, key: &str, name: &str) -> bool { g(extra, key).split(',').
 
 impl Roster {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search templates")); let s2 = store.clone(); let picker = cx.new(|cx| Picker::new(s2, Choice::default(), window, cx).inline());
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(crate::lang::literal("Search templates"))); let s2 = store.clone(); let picker = cx.new(|cx| Picker::new(s2, Choice::default(), window, cx).inline());
         let subs = vec![cx.observe(&store, |_, _, cx| cx.notify()), cx.observe(&search, |_, _, cx| cx.notify()),
             cx.subscribe_in(&store, window, |s: &mut Self, _, e: &Feed, w, cx| if let Feed::Files(c) = e { let i = LIST.iter().position(|l| l.starts_with(c.trim_end_matches("-changed"))).unwrap_or(0); s.fetch(i, None, w, cx) }),
             cx.subscribe(&picker, |s: &mut Self, p, _: &Changed, cx| { let c = p.read(cx).value.clone(); for (k, v) in [("provider", &c.provider), ("model", &c.model), ("effort", &c.effort), ("permission", &c.permission)] { s.draft[k] = json!(v); } put(&mut s.draft["extra"], "codex_fast", &c.speed); s.touched(cx); })];
@@ -214,12 +214,12 @@ impl Roster {
         let seg = row().relative().w(px(380.)).h(px(34.)).p(px(3.)).rounded_full().bg(th.bg).border_1().border_color(th.line_strong).child(motion::glide_x(div().top(px(3.)).h(px(26.)).rounded_full().bg(th.text), "ro-apps", 3. + 124. * at as f32, 124., cx))
             .children(["All apps", "Only these", "None"].into_iter().enumerate().map(|(i, n)| { let all = all.clone(); row().id(("ro-app", i)).control(n).relative().w(px(124.)).h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(if at == i { th.bg } else { th.text_3 }).child(n).on_click(cx.listener(move |s, _, _, cx| { if at == i { return } put(&mut s.draft["extra"], "dispatch_apps", match i { 0 => "", 2 => "none", _ => if all.is_empty() { "none" } else { &all } }); s.touched(cx); })) }));
         let rows: Vec<AnyElement> = if at == 1 { conns.into_iter().map(|(id, n)| { let on = has(extra, "dispatch_apps", &id); self.option("app", n, String::new(), None, on, move |s, _, _| { flip(&mut s.draft["extra"], "dispatch_apps", &id, ","); if g(&s.draft["extra"], "dispatch_apps").is_empty() { put(&mut s.draft["extra"], "dispatch_apps", "none"); } }, cx) }).collect() } else { vec![] };
-        col().gap(px(6.)).child(seg).when(all.is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(th.text_3).child("No apps are connected yet. Connect them under Extensions, Connectors."))).children(rows)
+        col().gap(px(6.)).child(seg).when(all.is_empty(), |d| d.child(div().text_size(px(12.5)).text_color(th.text_3).child(crate::lang::literal("No apps are connected yet. Connect them under Extensions, Connectors.")))).children(rows)
     }
     fn follows(&self, extra: &Value, cx: &mut Context<Self>) -> Div {
         let mut names: Vec<(String, String)> = self.lists[2].iter().map(|w| (g(w, "name"), if g(w, "description").is_empty() { scope_name(&g(w, "scope")).to_string() } else { g(w, "description") })).collect();
         for x in g(extra, "workflows").split(',').map(str::trim).filter(|x| !x.is_empty()) { if !names.iter().any(|n| n.0 == x) { names.push((x.into(), "Not found".into())); } }
-        if names.is_empty() { return div().text_size(px(12.5)).text_color(t(cx).text_3).child("No workflows yet. Create one in the Workflows tab.") }
+        if names.is_empty() { return div().text_size(px(12.5)).text_color(t(cx).text_3).child(crate::lang::literal("No workflows yet. Create one in the Workflows tab.")) }
         col().children(names.into_iter().map(|(n, note)| { let on = has(extra, "workflows", &n); let n2 = n.clone(); self.option("flow", n, note, None, on, move |s, _, _| flip(&mut s.draft["extra"], "workflows", &n2, ", "), cx) }).collect::<Vec<_>>())
     }
     fn agents(&self) -> Vec<Value> { self.lists[0].iter().filter(|x| !is_boss(x)).cloned().collect() }

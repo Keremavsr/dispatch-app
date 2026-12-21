@@ -42,7 +42,7 @@ impl Shell {
             return Some(modal("update-notes", format!("What's new in {}", env!("CARGO_PKG_VERSION")), 520., body.into_any_element(), foot.into_any_element(), shut, window, cx))
         }
         let body = col().gap(px(14.)).when(has, |d| d.child(display("What changed", 15., cx).text_color(th.text_3)).child(div().text_size(px(13.5)).line_height(relative(1.55)).child(TextView::new(&n).selectable(true))))
-            .child(div().text_size(px(12.5)).line_height(relative(1.5)).text_color(th.text_2).child("Dispatch restarts to install it. Running agents stop and resume afterwards; your chats, templates and settings stay."));
+            .child(div().text_size(px(12.5)).line_height(relative(1.5)).text_color(th.text_2).child(crate::lang::literal("Dispatch restarts to install it. Running agents stop and resume afterwards; your chats, templates and settings stay.")));
         let foot = row().justify_end().gap(px(8.)).child(button("notes-no", "Cancel", false, false, cx).on_click(move |_, w, cx| s2(w, cx))).child(button("notes-yes", "Update", true, false, cx).on_click(cx.listener(|s, _, _, cx| { s.notes = None; s.store.update(cx, |s, cx| s.act("update:install", json!([]), cx)); cx.notify(); })));
         Some(modal("update-notes", format!("Update to Dispatch {next}"), 520., body.into_any_element(), foot.into_any_element(), shut, window, cx))
     }

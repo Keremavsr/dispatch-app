@@ -26,7 +26,7 @@ import (
 func usage() {
 	fmt.Println(`dispatch - agent orchestration terminal
 
-Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | capabilities | kill | template | schedule | telegram | tool | outputs | beyin
+Usage: dispatch [--demo|--new|-c|--continue|--resume ID] | sessions | workspaces | doctor | spawn | send | ask | reply | list | status | log | tasks | summarize | capabilities | kill | template | schedule | telegram | tool | outputs | beyin
 Run dispatch COMMAND --help for command flags.`)
 }
 func fatal(e error) {
@@ -88,6 +88,11 @@ func main() {
 	b := bus.New(project)
 	if h := envName("DISPATCH_HOME", "MYARMY_HOME"); h != "" {
 		b.Root = h
+	}
+	if len(args) > 0 && args[0] == "summarize" {
+		fatal(requireCoordination(b.Root))
+		fatal(summaryCommand(args[1:], os.Stdin, os.Stdout))
+		return
 	}
 	if len(args) > 0 && args[0] == "capabilities" {
 		home, err := os.UserHomeDir()
@@ -308,6 +313,9 @@ func main() {
 		f.StringVar(&o.Effort, "effort", "", "reasoning effort, e.g. low, medium, high (works with --template too)")
 		f.StringVar(&o.Tools, "tools", "", "comma-separated Dispatch tools, e.g. comfyui,unreal (works with --template too)")
 		taskFile := f.String("task-file", "", "read the task from this file (keeps line breaks and quotes)")
+		f.IntVar(&o.Level, "level", 3, "worker difficulty: 1 mechanical, 2 routine, 3 standard, 4 hard or high-risk")
+		f.StringVar(&o.Kind, "kind", "", "code, analysis, research, writing, ops or visual")
+		f.BoolVar(&o.Routine, "routine", false, "fresh template session, stop after acceptance, rejection or 30 idle minutes")
 		f.BoolVar(&o.AutoApprove, "auto-approve", false, "run without stopping for command approvals (works with --template too)")
 		f.StringVar(&o.Apps, "apps", "", "connected apps (MCP) the agent gets: none, or comma-separated names; default all (works with --template too)")
 		_ = f.Parse(args[1:])
@@ -324,6 +332,15 @@ func main() {
 			*task = readText(*taskFile)
 		} else if *task == "-" {
 			*task = readText("-")
+		}
+		if o.Routine {
+			fatal(requireCoordination(b.Root))
+			if err := preventRepeat(filepath.Join(b.Root, "tasks.json"), envName("DISPATCH_AGENT", "MYARMY_AGENT"), *task); err != nil {
+				fatal(err)
+			}
+		}
+		if o.Routine && strings.TrimSpace(*task) == "" {
+			fatal(fmt.Errorf("--routine requires a task"))
 		}
 		if !agentName.MatchString(o.Name) {
 			fatal(fmt.Errorf("--name is required: letters, digits, - and _ only"))
@@ -638,7 +655,16 @@ func main() {
 		// --results adds what each worker reported back to the caller, read from the message log as soon as it is sent.
 		f := flag.NewFlagSet("tasks", flag.ExitOnError)
 		var opt taskOptions
+		workspace := f.String("workspace", "", "start|turn|status|diff|reset|remove a detached checkout for --id (reset retains earlier attempts)")
+		confirmCorrection := f.Bool("confirm-correction", false, "local operator only: confirm current accepted retry corrected its rejected predecessor")
+		history := f.Bool("history", false, "show the assigning lead review history for --id")
+		release := f.String("release", "", "assigning lead: release a claimed file for --id")
+		claim := f.String("claim", "", "coordinate one file writer for an open --id (repeat command per file)")
+		changes := f.Bool("changes", false, "show changes since --id claimed files, regardless of writer")
 		f.BoolVar(&opt.All, "all", false, "also list the last 10 done or stopped tasks")
+		f.StringVar(&opt.Review, "review", "", "lead assessment of closed --id: accepted, rework, rejected (never user authorization)")
+		f.StringVar(&opt.Reason, "reason", "", "review category: tool, context, scope, logic, verification, other")
+		f.StringVar(&opt.RetryOf, "retry-of", "", "link --id to a prior closed task (full IDs, oldest first)")
 		f.BoolVar(&opt.Usage, "usage", false, "show observed worker tokens per task, without task or report text")
 		f.BoolVar(&opt.Brief, "brief", false, "show a short preview of the latest report per task (implies --results)")
 		f.BoolVar(&opt.Results, "results", false, "show the reports the workers sent back to you on the tasks you handed out")
@@ -650,6 +676,45 @@ func main() {
 		}
 		opt.Caller = envName("DISPATCH_AGENT", "MYARMY_AGENT")
 		board := filepath.Join(b.Root, "tasks.json")
+		if *release != "" {
+			if *claim != "" {
+				fatal(fmt.Errorf("use --claim or --release alone"))
+			}
+			opt.Release = true
+			*claim = *release
+		}
+		if *confirmCorrection || *history || *changes || *claim != "" || *workspace != "" || opt.Review != "" || opt.Reason != "" || opt.RetryOf != "" {
+			fatal(requireCoordination(b.Root))
+		}
+		if *confirmCorrection {
+			if *workspace != "" || *history || *changes || *claim != "" {
+				fatal(fmt.Errorf("conflicting actions"))
+			}
+			fatal(linkCorrection(board, opt, os.Stdout))
+			return
+		}
+		if *workspace != "" {
+			if *history || *changes || *claim != "" {
+				fatal(fmt.Errorf("use --workspace with --id only"))
+			}
+			fatal(workspaceAction(board, project, opt, *workspace, os.Stdout))
+			return
+		}
+		if *history {
+			if *changes || *claim != "" {
+				fatal(fmt.Errorf("use --history with --id only"))
+			}
+			fatal(reviewHistory(board, opt, os.Stdout))
+			return
+		}
+		if *claim != "" || *changes {
+			fatal(taskFiles(board, opt, *claim, *changes, os.Stdout))
+			return
+		}
+		if opt.Review != "" || opt.Reason != "" || opt.RetryOf != "" {
+			fatal(updateReview(board, opt))
+			return
+		}
 		if opt.Usage {
 			fatal(printTaskUsage(board, opt, time.Now(), os.Stdout))
 		} else if opt.Results || opt.Brief {

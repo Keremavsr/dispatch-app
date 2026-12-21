@@ -75,6 +75,10 @@ impl Board {
     pub fn stopped(&mut self, name: &str, reason: &str, now: i64) -> bool { let Some(t) = self.of(name) else { return false }; close(t, "stopped", Some(reason), now); self.commit() }
     /// Cards still open for agents that are no longer around.
     pub fn reconcile(&mut self, gone: impl Fn(&str) -> bool, now: i64) -> bool { if self.from.is_none() { return false } let mut any = false; for t in &mut self.tasks { if open(t) && gone(t["agent"].as_str().unwrap_or("")) { close(t, "stopped", Some("Stopped"), now); any = true; } } any && self.commit() }
+    pub(super) fn closed_at(&self,at:i64)->impl Iterator<Item=&Value> {
+        let stamp=iso(at);
+        self.tasks.iter().filter(move |t|t["endedAt"]==stamp)
+    }
     pub fn list(&self) -> Vec<Value> { self.tasks.clone() }
 }
 

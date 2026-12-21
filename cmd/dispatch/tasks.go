@@ -23,6 +23,7 @@ type observedUsage struct {
 }
 
 type taskCard struct {
+	Text          string                   `json:"text"`
 	ObservedUsage map[string]observedUsage `json:"observedUsage"`
 	ID            string                   `json:"id"`
 	Agent         string                   `json:"agent"`
@@ -37,13 +38,15 @@ type taskCard struct {
 // taskOptions selects cards. ID matches a card id or a unique prefix of at least 4 characters; Agent matches the worker.
 // Caller is who runs the command: --results shows only the reports written to it.
 type taskOptions struct {
-	All     bool
-	Results bool
-	Brief   bool
-	Usage   bool
-	ID      string
-	Agent   string
-	Caller  string
+	Release                 bool
+	Review, Reason, RetryOf string
+	All                     bool
+	Results                 bool
+	Brief                   bool
+	Usage                   bool
+	ID                      string
+	Agent                   string
+	Caller                  string
 }
 
 func readCards(file string) ([]taskCard, error) {

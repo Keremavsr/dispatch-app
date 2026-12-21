@@ -103,8 +103,16 @@ impl Shell {
             let who = a.name.clone(); title = title.child(row().relative().id("agent-id").gap(px(8.)).mr(px(6.)).flex_none().child(place("agent-id")).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Agent(who.clone()), *h, placed("agent-id"), cx))).child(provider(&a.provider, 18.)).when(wide > 420., |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))).when(wide > 600., |d| d.child(pick("agent-model", "model", &a.model)))
                 .when(has("efforts") && !narrow, |d| d.child(pick("agent-effort", "effort", &a.effort))).when(has("permissions") && wide > 520., |d| d.child(pick("agent-permission", "permission", &a.permission)));
         }
+        let show_routing=s.selected=="boss";
+        let tracking=s.prefs["usageTracking"]==true;
+        let routing_cfg=s.pages.get("routing:get").and_then(|r|r.as_ref().ok()).cloned();
         let files = self.files.read(cx).open; row().h(px(52.)).flex_none().px(px(16.)).gap(px(14.)).when(!files, |d| d.child(row().id("show-files").control("Show files").h(px(30.)).px(px(10.)).gap(px(6.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).child(icon("code", 15., th.text_2)).when(!narrow, |d| d.child(tr("Files"))).tooltip(|_, cx| super::picker::hint("Files, editor and terminal (Ctrl E)", cx)).on_click(cx.listener(|s, _, w, cx| s.show_files(true, w, cx))))).child(title).child(tabs).child(div().flex_1())
             .child(self.ring(cx))
+            .when(show_routing,|d|{
+                let cfg=routing_cfg.as_ref();
+                let label=if !tracking && cfg.is_some_and(|v|v["auto"]==true||v["hints"]==true){"Paused"}else if cfg.is_some_and(|v|v["auto"]==true){"Auto"}else if cfg.is_some_and(|v|v["hints"]==true){"Suggest"}else{"Manual"};
+                d.child(row().id("routing").control("Model routing").relative().child(place("routing")).h(px(30.)).px(px(9.)).gap(px(5.)).flex_none().rounded_full().cursor_pointer().bg(th.raised).soft(h).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(crate::lang::tr(label)).child(icon("chevron-down",13.,th.text_2)).on_click(cx.listener(|s,_,_,cx| s.routing_menu(placed("routing"),cx))))
+            })
             .map(|d| d.child(row().id("new-chat").control("New chat").h(px(32.)).px(px(10.)).gap(px(7.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).child(icon("plus", 14., th.text_2)).when(!narrow, |d| d.child(tr("New chat"))).on_click(cx.listener(|s, _, _, cx| s.new_chat(cx)))))
             .child({ let on = self.office.read(cx).open; round("office", "cube", if on { "Hide office" } else { "Office view (Ctrl J)" }, cx).when(on, |d| d.bg(th.selected)).on_click(cx.listener(|s, _, w, cx| s.office.update(cx, |o, cx| o.toggle(w, cx)))) })
             .child(round("side", "panel-right", if side { "Hide side panel" } else { "Show side panel" }, cx).on_click(cx.listener(|s, _, _, cx| { s.side = !s.side; cx.notify(); })))
@@ -112,7 +120,7 @@ impl Shell {
     pub fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let th = t(cx); let me = cx.entity().downgrade(); let servers = self.servers.update(cx, |s, cx| s.bar(move |id, w, cx| { let _ = me.update(cx, |s, cx| { s.go("servers", w, cx); s.servers.update(cx, |s, cx| s.open(id, w, cx)); }); }, cx));
         row().h(px(40.)).flex_none().px(px(18.)).gap(px(18.)).child(servers).child(div().flex_1())
-            .child(row().id("site").control("Visit site").cursor_pointer().child(mono("Visit site", 11., cx).text_color(th.text_3)).hover(|s| s.opacity(0.7)).on_click(|_, _, cx| cx.open_url(SITE)))
+            .child(row().id("site").control("Visit site").cursor_pointer().child(mono(crate::lang::literal("Visit site"), 11., cx).text_color(th.text_3)).hover(|s| s.opacity(0.7)).on_click(|_, _, cx| cx.open_url(SITE)))
             .children(self.notes_button(cx)).child(self.version(cx))
     }
 }

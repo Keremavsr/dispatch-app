@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::{fs, path::Path};
 
+#[path="auto_route.rs"] mod auto_route;
 fn s(v: &Value) -> String { js::text(v) }
 fn arg(a: &Value, i: usize) -> Value { a.get(i).cloned().unwrap_or(Value::Null) }
 fn write_pretty(f: &Path, v: &Value) -> Result<()> { if let Some(d) = f.parent() { fs::create_dir_all(d)?; } fs::write(f, serde_json::to_string_pretty(v)?)?; Ok(()) }
@@ -61,6 +62,8 @@ impl Engine {
     fn call(&mut self, channel: &str, a: &Value) -> Result<Value> {
         let name = || s(&arg(a, 0));
         Ok(match channel {
+            "routing:get" => self.routing_config.clone(),
+            "routing:set" => self.set_routing(&arg(a,0))?,
             "app:ready" => json!({ "ok": true, "workspace": self.workspace, "needsFolder": self.needs_folder, "indexStarted": self.needs_folder, "mainQuietMs": 1000 }),
             "info" => json!({ "workspace": self.workspace, "needsFolder": self.needs_folder, "demo": self.demo, "mock": Engine::is_mock(&self.workspace), "operations": self.list_operations(), "workspaces": self.recent_workspaces() }),
             "workspace" => {
@@ -149,7 +152,7 @@ impl Engine {
             "teams:remove" => { teams::remove(Path::new(&self.workspace), &s(&arg(a, 0)))?; self.notify("teams-changed", Value::Null); true.into() }
             "tasks:list" => {
                 self.board_open();
-                if self.operation.is_some() { let running = self.processes.keys(); let roster = self.roster(); self.board.reconcile(|n| !running.iter().any(|r| r == n) && roster.iter().find(|x| x["name"] == n).is_none_or(|x| js::truthy(&x["stopped"])), now()); }
+                if self.operation.is_some() { let running = self.processes.keys(); let roster = self.roster(); let at=now(); if self.board.reconcile(|n| !running.iter().any(|r| r == n) && roster.iter().find(|x| x["name"] == n).is_none_or(|x| js::truthy(&x["stopped"])), at) && self.routing_config["coordination"]==true { self.cleanup_workspaces(at) } }
                 self.board.list().into()
             }
             "agent:working" => self.is_working(&name()).into(),
