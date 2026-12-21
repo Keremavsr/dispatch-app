@@ -49,7 +49,16 @@ function setState(s) { wsState = s; broadcast(); }
 // Keep the worker (and the socket) alive: an open socket with traffic keeps an MV3 worker running; the alarm
 // brings it back (and reconnects) if the browser stopped it anyway.
 chrome.alarms.create('keepalive', { periodInMinutes: 0.5 });
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'keepalive') { if (wsState === 'online') send({ type: 'ping' }); else connect(); } });
+// Updates itself: when the files in its folder change (a Dispatch update, or new files copied in), it reloads from them.
+// An unpacked extension reads its own folder from disk, so build.js on disk is the newest build there is.
+async function checkBuild() {
+  try {
+    const text = await (await fetch(chrome.runtime.getURL('build.js'), { cache: 'no-store' })).text();
+    const disk = (text.match(/BUILD\s*=\s*'([^']+)'/) || [])[1];
+    if (disk && disk !== BUILD) { saveTabs(); setTimeout(() => chrome.runtime.reload(), 150); }
+  } catch {}
+}
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'keepalive') { checkBuild(); if (wsState === 'online') send({ type: 'ping' }); else connect(); } });
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 
