@@ -9,8 +9,7 @@ for d in (r'\app\resources\bin',r'\app\resources\assets',r'\home\.dispatch',r'\d
 def put(f,v): os.makedirs(os.path.dirname(f),exist_ok=True); open(f,'w',encoding='utf8').write(v if isinstance(v,str) else json.dumps(v))
 shutil.copy(drive.exe,app); shutil.copy(os.path.join(root,'..','desktop','resources','bin','dispatch.exe'),H+r'\app\resources\bin'); shutil.copytree(os.path.join(root,'assets','builtin-agents'),H+r'\app\resources\assets\builtin-agents')
 for f in ('local-icons.json','market-tools.json'): shutil.copy(os.path.join(root,'assets',f),H+r'\app\resources\assets')
-P=H+r'\elma'; boss={'name':'boss','description':'Leads','provider':'claude','model':'claude-haiku-5-5','body':'Lead.','extra':{}}
-put(P+'/.dispatch/operations/11111111-1111-4111-8111-111111111111.json',{'id':'11111111-1111-4111-8111-111111111111','name':'Elma','created':'2026-12-19T10:00:00.000Z','agents':[{'name':'boss','template':boss,'provider':'claude','model':'claude-haiku-5-5'}],'segments':[{'start':0,'end':None}]})
+P=H+r'\elma' # a project without a chat: this Dispatch works for real, and an agent of an open chat would start with it
 put(P+'/.dispatch/trust.json',{'trusted':True}); put(home+'/.dispatch/tabs.json',{'tabs':[P],'active':P}); put(home+'/.dispatch/bellyflop.json',{'goggles':'off'})
 # The installer: it fails the first time, then puts "the new version" where the old one is, which only works once that one is closed.
 put(H+'/setup.rs','''use std::{env,fs,io::Write}; fn main(){ let dir=env::var("TEST_UPDATE").unwrap(); let log=format!("{dir}/setup.log"); let app=format!("{dir}/app/Dispatch.exe"); let n=fs::read_to_string(&log).unwrap_or_default().lines().count();
