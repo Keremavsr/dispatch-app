@@ -165,6 +165,12 @@ pub fn describe_tool(name: &Value, input: &Value) -> (String, Value, Value) {
             let text = todos.iter().map(|t| { let s = js::lit(Some(&t["status"])); format!("{} {}", if s.contains("complete") { "[x]" } else if s.contains("progress") { "[~]" } else { "[ ]" }, st(&some(t, &["content", "step", "activeForm"]))) }).collect::<Vec<_>>().join("\n");
             o(act, "".into(), json!({ "text": head(&text, DETAIL_MAX) }))
         }
+        // A tool of a connected app comes through the gateway: name the app and the tool, not the gateway.
+        _ if n.ends_with("app_call") || n.ends_with("app_tools") => {
+            let more = first(&i, &["tool", "query"]); let more = if js::truthy(&more) { format!(" · {}", js::lit(Some(&more)).replace(['_', '-'], " ")) } else { String::new() };
+            let text = if i["arguments"].as_object().is_some_and(|a| !a.is_empty()) { serde_json::to_string_pretty(&i["arguments"]).unwrap_or_default() } else { String::new() };
+            o("other", format!("{}{more}", js::text(&i["app"])).into(), json!({ "text": head(&text, DETAIL_MAX) }))
+        }
         _ => {
             let arg = if js::truthy(&file) { file } else if !command.is_empty() { command.into() } else { first(&i, &["url", "query", "pattern", "description"]) };
             let mut rest = i.as_object().cloned().unwrap_or_default(); rest.shift_remove("raw");

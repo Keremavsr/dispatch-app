@@ -53,16 +53,16 @@ pub fn configure(provider: &str, template: &Value, resolve: &dyn Fn(&str) -> Res
     // Connectors (MCP page): every agent on a supported CLI gets them; other CLIs simply go without. A template may limit them: dispatch_apps is unset (all), "none", or a comma list of connection ids.
     let rule = js::trim(&js::text(&template["extra"]["dispatch_apps"])).to_string();
     let allowed: Option<Vec<String>> = if rule.is_empty() || rule == "all" { None } else if rule == "none" { Some(vec![]) } else { Some(rule.split(',').map(|x| slug(js::trim(x))).filter(|x| !x.is_empty()).collect()) };
-    // Claude Code defers tool schemas itself, so it gets each app directly. Every other CLI puts every schema in every request, so it gets one gateway
-    // that shows only the app names and looks tools up on demand.
-    let via_gateway = provider != "claude"; let (mut gateway, mut connected) = (vec![], vec![]);
+    // Every agent gets one gateway that shows only the app names and looks tools up on demand: most CLIs put every tool's schema in every request, and
+    // Claude Code, which leaves the schemas out, still lists every tool name (Vercel alone has over 300).
+    let (mut gateway, mut connected) = (vec![], vec![]);
     if ok { for c in o.connectors.iter().filter(|c| allowed.as_ref().is_none_or(|a| a.contains(&js::lit(c.get("id"))))) {
         let app = if js::truthy(&c["url"]) { json!({ "url": c["url"] }) } else {
             let Ok(spec) = resolve(&js::text(&c["command"])) else { continue };
             let extra: Vec<String> = match &c["args"] { Value::Array(a) => a.iter().map(|x| js::lit(Some(x))).collect(), Value::String(s) => s.chars().map(String::from).collect(), _ => continue };
             let all = [spec.args, extra].concat(); let mut a = json!({ "command": spec.file, "args": all }); if js::truthy(&c["env"]) { a["env"] = c["env"].clone(); } a
         };
-        if via_gateway { gateway.push(spread(json!({ "id": c["id"], "name": c["name"], "desc": js::or(&c["desc"], &json!("")) }), &app)); } else { servers.insert(format!("mcp_{}", js::text(&c["id"])), app); }
+        gateway.push(spread(json!({ "id": c["id"], "name": c["name"], "desc": js::or(&c["desc"], &json!("")) }), &app));
         connected.push(c["name"].clone());
     } }
     // The app list goes in a file: on the command line it passed cmd.exe's 8191-character limit and the agent died at once.
@@ -92,3 +92,16 @@ pub fn configure(provider: &str, template: &Value, resolve: &dyn Fn(&str) -> Res
 }
 /// Every preset as the window's status list sees it: id → { remote, builtin, command }.
 pub fn presets() -> Vec<(String, Value)> { PRESETS.iter().map(|p| (p.0.to_string(), match &p.2 { Kind::Program(c, _) => serde_json::json!({ "command": c }), Kind::Builtin => serde_json::json!({ "builtin": true }), Kind::Remote => serde_json::json!({ "remote": true }) })).collect() }
+
+#[cfg(test)] mod apps {
+    use super::*;
+    #[::core::prelude::v1::test] fn claude_gets_one_gateway_and_no_app_of_its_own() {
+        let dir = std::env::temp_dir().join(js::uuid()); let app = |id: &str| json!({ "id": id, "name": id, "url": "http://127.0.0.1:1/x" });
+        for provider in ["claude", "codex"] {
+            let o = Opts { exe: "dispatch.exe".into(), connectors: vec![app("vercel"), app("framer")], apps_dir: Some(dir.to_string_lossy().into_owned()), agent: Some("boss".into()), ..Opts::default() };
+            let r = configure(provider, &json!({ "extra": {} }), &|_: &str| bail!("none"), None, &o).unwrap(); let args = r["args"].to_string();
+            assert!(args.contains("dispatch_apps") && !args.contains("mcp_vercel") && !args.contains("mcp_framer"), "{provider}: {args}"); assert_eq!(r["connected"], json!(["vercel", "framer"]));
+        }
+        let listed = fs::read_to_string(dir.join("boss.json")).unwrap(); assert!(listed.contains("vercel") && listed.contains("framer")); let _ = fs::remove_dir_all(&dir);
+    }
+}

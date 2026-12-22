@@ -1,4 +1,4 @@
-0.2.26
-- **Agents start with less to read.** Rare subjects such as diagrams, schedules and the browser, and the long notes of your own tools, are now looked up when they are needed. The instructions Dispatch gives the boss are about a quarter shorter, those of other agents a little more.
-- **Claude Opus 5.6 and Sonnet 5.6** are also offered when the model list of Claude Code cannot be read.
-- **Small fix.** The details of a custom tool no longer lose an address that is followed by a comma.
+0.2.27
+- **Connected apps no longer fill every Claude chat.** Claude used to get the name of every tool of every connected app at the start of each chat; Vercel alone has over 300. It now sees only the names of the apps and looks a tool up when it needs one. With Vercel, Framer, PubMed and Open Targets connected, that is about 200 tokens instead of 8,900.
+- **Connected apps work better for all agents.** Looking up a tool shows the best matches first, an app's own instructions reach the agent, and an app that ended the session is connected again by itself.
+- **Chat.** Steps name the app and the tool that was used, and the header shows a setting only when its words fit.

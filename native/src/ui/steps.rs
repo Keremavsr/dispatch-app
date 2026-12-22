@@ -27,6 +27,7 @@ pub fn describe(s: &Step) -> (String, String) {
         "edit" => v("Edited", tg.split(", ").map(base).collect::<Vec<_>>().join(", ")), "write" => v("Wrote", base(tg)), "run" => v("Ran", tg.lines().next().unwrap_or("").into()), "read" => v("Read", base(tg)), "list" => v("Listed", if tg.is_empty() { ".".into() } else { base(tg) }), "search" => v("Searched", tg.into()),
         "web" => match s.detail["url"].as_str() { Some(u) => { let x = u.split_once("://").map_or(u, |x| x.1); let x = x.split(['?', '#']).next().unwrap_or(x); v("Fetched", x.strip_prefix("www.").unwrap_or(x).trim_end_matches('/').into()) } None => v("Searched the web", tg.into()) },
         "agent" => v("Started an agent", tg.into()), "todo" => v("Updated the plan", String::new()), "ask" => v("Asked you", tg.into()),
+        "other" if s.tool.ends_with("app_call") => v("Used", if tg.is_empty() { "an app".into() } else { tg.into() }), "other" if s.tool.ends_with("app_tools") => v("Looked up tools", tg.into()),
         "other" => { let x = if s.tool.starts_with("mcp__") { s.tool[5..].split_once("__").map_or(&s.tool[5..], |x| x.1) } else { &s.tool }; let x = x.replace(['_', '-'], " "); let x = x.trim(); let mut c = x.chars(); v(&c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_else(|| "Tool".into()), tg.into()) }
         _ => s.text.split_once(" · ").map(|(a, b)| v(a, b.into())).unwrap_or_else(|| v(s.text.lines().next().unwrap_or(""), String::new())),
     }
@@ -123,7 +124,7 @@ mod tests {
     }
     #[::core::prelude::v1::test] fn a_call_says_what_it_touched() {
         assert_eq!(describe(&s("edit", "src/App.tsx, b/c.ts")), ("Edited".into(), "App.tsx, c.ts".into())); let old = Step { kind: "tool".into(), text: "Bash · npm test".into(), ..Step::default() }; assert_eq!(describe(&old), ("Bash".into(), "npm test".into()));
-        let mcp = Step { act: "other".into(), tool: "mcp__mcp_canva__create-design".into(), ..Step::default() }; assert_eq!(describe(&mcp).0, "Create design"); let web = Step { act: "web".into(), detail: serde_json::json!({ "url": "https://www.a.b/c/?q=1" }), ..Step::default() }; assert_eq!(describe(&web).1, "a.b/c");
+        let mcp = Step { act: "other".into(), tool: "mcp__mcp_canva__create-design".into(), ..Step::default() }; assert_eq!(describe(&mcp).0, "Create design"); let app = Step { act: "other".into(), tool: "mcp__dispatch_apps__app_call".into(), target: "vercel · list projects".into(), ..Step::default() }; assert_eq!(describe(&app), ("Used".into(), "vercel · list projects".into())); let web = Step { act: "web".into(), detail: serde_json::json!({ "url": "https://www.a.b/c/?q=1" }), ..Step::default() }; assert_eq!(describe(&web).1, "a.b/c");
     }
     #[::core::prelude::v1::test] fn a_call_runs_until_its_result() { let mut a = s("run", "x"); a.id = "1".into(); let mut l = vec![a, s("run", "y"), s("run", "z")]; assert_eq!([0, 1, 2].map(|i| state(&l, i, true)), [State::Running, State::Done, State::Running]); l[0].ok = Some(false); assert_eq!(state(&l, 0, true), State::Failed); assert_eq!(state(&l, 2, false), State::Done); }
     #[::core::prelude::v1::test] fn durations_read_like_the_old_app() { assert_eq!(took(Duration::from_secs(7)), "7s"); assert_eq!(took(Duration::from_secs(125)), "2m 5s"); }
