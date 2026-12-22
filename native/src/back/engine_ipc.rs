@@ -299,13 +299,18 @@ impl Engine {
         };
         let reset = field == "model" && !allowed(&value, &s(&sv["template"]["effort"]));
         if let Some(sv) = self.saved_mut(&name) { if reset { sv["template"]["effort"] = "".into(); } sv["template"][field] = value.clone().into(); if field == "model" { sv["model"] = value.clone().into(); } } self.save_operation();
+        if field == "model" {
+            // Who asked for another model: this window or a phone. Kept next to the project's log.
+            use std::io::Write as _; let from = s(&arg(&a, 2)); let line = json!({ "time": js::iso(now()), "agent": name, "from": sv["template"]["model"], "to": value, "by": if from.is_empty() { "window" } else { from.as_str() } });
+            if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(self.dot().join("model-changes.jsonl")) { let _ = writeln!(f, "{line}"); }
+        }
         self.agent_switch(&name, field, &value, reply);
     }
     fn agent_switch(&mut self, name: &str, field: &str, value: &str, reply: Reply) {
         let stopped = self.saved(name).is_none_or(|sv| js::truthy(&sv["stopped"]));
         let Some(x) = self.agent(name) else { return reply(Ok(json!({ "mode": "saved" }))) }; if stopped { return reply(Ok(json!({ "mode": "saved" }))) }
         let provider = s(&self.saved(name).unwrap()["template"]["provider"]); let serial = x.serial;
-        let can_slash = x.ready && !x.submitting && !x.answering && !x.blocked; let timer = x.switch_timer.is_some();
+        let menu = self.own_menu(name); let can_slash = !menu && x.ready && !x.submitting && !x.answering && !x.blocked; let timer = x.switch_timer.is_some();
         let idle = !x.submitting && x.in_flight.is_none() && x.ready && x.at_prompt && !x.answering && !x.blocked;
         if field == "model" || field == "effort" {
             if LIVE_SLASH.contains(&provider.as_str()) {
@@ -330,8 +335,17 @@ impl Engine {
     }
     fn apply_slash(&mut self, name: &str, field: &str, value: &str) {
         let slash = if field == "model" { format!("/model {value}") } else { format!("/effort {}", if value.is_empty() { "auto" } else { value }) };
-        if let Some(x) = self.agent_mut(name) { x.terminal.write(&format!("{slash}\r")); x.at_prompt = false; }
+        if let Some(x) = self.agent_mut(name) { x.terminal.write(&format!("{slash}\r")); x.at_prompt = false; let serial = x.serial; if field == "model" { self.confirm_model(name, serial, 0); } }
         self.notify("agent-setting-applied", json!({ "name": name, "field": field, "value": value }));
+    }
+    /// Claude asks once more ("Switch model?") when the conversation is cached for the old one. The user chose it in Dispatch, so the answer is yes.
+    fn confirm_model(&mut self, name: &str, serial: u64, tries: u32) {
+        if self.demo || tries >= 16 { return } let n = name.to_string();
+        self.later(500, move |e| {
+            let Some(x) = e.agent(&n).filter(|x| x.serial == serial && x.command == "claude") else { return };
+            if super::screen::asks_model_switch(super::screen::parse_menu(&x.view.lines()).as_ref()) { x.terminal.write("\r"); return }
+            e.confirm_model(&n, serial, tries + 1);
+        });
     }
     /// A new context window is a launch setting: kept for next time, and a running agent restarts in the same conversation.
     fn set_window(&mut self, a: &Value) -> Result<Value> {
@@ -355,7 +369,7 @@ impl Engine {
             use std::sync::atomic::Ordering::SeqCst;
             let stopped = e.saved(&n).is_none_or(|sv| js::truthy(&sv["stopped"]));
             if !e.same(&n, serial) || stopped || tries.fetch_add(1, SeqCst) + 1 > 1200 { if e.same(&n, serial) { e.clear_switches(&n); } return }
-            if draining.load(SeqCst) { return }
+            if draining.load(SeqCst) || e.own_menu(&n) { return }
             let x = e.agent(&n).unwrap(); let Some(pending) = x.pending_switches.clone() else { e.clear_switches(&n); return };
             let provider = s(&e.saved(&n).unwrap()["template"]["provider"]);
             let slash_now = LIVE_SLASH.contains(&provider.as_str()) && x.ready && !x.submitting && !x.answering && !x.blocked;

@@ -2,7 +2,7 @@
 name: boss
 description: Leads the operation. Breaks the mission into tasks, enlists specialists from templates, coordinates them and reports to you.
 provider: claude
-model: claude-opus-5-5
+model: claude-opus-5-6
 role: boss
 ---
 

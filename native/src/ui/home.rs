@@ -6,7 +6,8 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::{Value, json};
 
 pub enum HomeEvent { Menu(Bounds<Pixels>, Vec<Item>), Started, Resume(String), Delete(String), Project(Option<String>) }
-pub struct Home { store: Entity<Store>, boss: String, provider: String, model: String, team: String, _sub: Subscription }
+pub struct Home { store: Entity<Store>, boss: String, provider: String, model: String, /// The user chose the provider or model here; a template list that loads later must not undo it.
+    picked: bool, team: String, _sub: Subscription }
 impl EventEmitter<HomeEvent> for Home {}
 fn g(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or("").to_string() }
 
@@ -24,12 +25,13 @@ pub fn scope_name(s: &str) -> &'static str { match s { "built-in" => "Default", 
 impl Home {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&store, |s: &mut Self, _, cx| { s.fill(cx); cx.notify(); });
-        let mut s = Self { store, boss: String::new(), provider: String::new(), model: String::new(), team: String::new(), _sub: sub }; s.fill(cx); s
+        let mut s = Self { store, boss: String::new(), provider: String::new(), model: String::new(), picked: false, team: String::new(), _sub: sub }; s.fill(cx); s
     }
     pub fn load(&self, cx: &mut Context<Self>) { self.store.update(cx, |s, cx| { for c in ["operations:list", "teams:list", "ui:get"] { s.load_page(c, cx); } s.load_recent(cx); }); }
     /// The first boss template is chosen until the user picks another.
     fn fill(&mut self, cx: &mut Context<Self>) {
-        let list = bosses(&self.store.read(cx).templates); if list.is_empty() || list.iter().any(|b| g(b, "file") == self.boss) { return } self.choose(&list[0].clone());
+        let list = bosses(&self.store.read(cx).templates); if list.is_empty() || list.iter().any(|b| g(b, "file") == self.boss) { return }
+        let (provider, model) = (self.provider.clone(), self.model.clone()); self.choose(&list[0].clone()); if self.picked { self.provider = provider; self.model = model; }
     }
     fn choose(&mut self, b: &Value) { self.boss = g(b, "file"); self.provider = g(b, "provider"); self.model = if g(b, "model").is_empty() { "default".into() } else { g(b, "model") }; }
     fn page(&self, channel: &str, cx: &App) -> Value { self.store.read(cx).pages.get(channel).and_then(|r| r.as_ref().ok()).cloned().unwrap_or(Value::Null) }
@@ -42,7 +44,7 @@ impl Home {
     fn who(&self, cx: &App) -> String { self.store.read(cx).templates["localProviders"].as_array().into_iter().flatten().find(|p| g(p, "id") == self.provider).map(|p| g(p, "name")).unwrap_or_else(|| provider_name(&self.provider).into()) }
     fn start(&mut self, cx: &mut Context<Self>) {
         let Some(mut b) = bosses(&self.store.read(cx).templates).into_iter().find(|b| g(b, "file") == self.boss) else { return }; b["provider"] = json!(self.provider); b["model"] = json!(self.model);
-        let args = if self.team.is_empty() { json!([b]) } else { json!([b, self.team]) }; self.store.update(cx, |s, cx| s.start(args, cx)); cx.emit(HomeEvent::Started);
+        let args = if self.team.is_empty() { json!([b]) } else { json!([b, self.team]) }; self.store.update(cx, |s, cx| s.start(args, cx)); self.picked = false; cx.emit(HomeEvent::Started);
     }
     fn hero(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let th = t(cx); let templates = self.store.read(cx).templates.clone(); let teams = self.page("teams:list", cx).as_array().cloned().unwrap_or_default(); let team = teams.iter().find(|x| g(x, "file") == self.team).cloned();
@@ -58,9 +60,9 @@ impl Home {
             let who = x["members"].as_array().into_iter().flatten().map(|m| g(m, "name")).collect::<Vec<_>>().join(", ");
             line = line.child(div().flex_1().pb(px(8.)).text_size(px(12.5)).text_color(th.text_2).child(format!("Boss ({}) with {}. Edit it in Agents, Teams.", g(&x["boss"], "template"), if who.is_empty() { "no members".into() } else { who })));
         } else {
-            line = line.child(self.field("Boss template", boss, move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on) = (me.clone(), g(&b, "file") == s.boss); Item::new(format!("{} · {}", g(&b, "name"), scope_name(&g(&b, "scope"))), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.choose(&b); cx.notify(); }); }).on(on) }).collect() }, cx))
-                .child(self.field("Provider", self.who(cx), move |s, cx| { let me = b.clone(); let models = s.store.read(cx).templates["models"].clone(); ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"].into_iter().filter(|p| models[*p].is_array()).map(|p| { let (me, first) = (me.clone(), models[p][0].as_str().unwrap_or("default").to_string()); Item::new(provider_name(p), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.provider = p.into(); s.model = first.clone(); cx.notify(); }); }).provider(p).on(p == s.provider) }).chain(s.store.read(cx).templates["localProviders"].as_array().into_iter().flatten().map(|p| { let (me, id, model) = (me.clone(), g(p, "id"), g(p, "model")); let (on, mark) = (id == s.provider, id.clone()); Item::new(g(p, "name"), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.provider = id.clone(); s.model = model.clone(); cx.notify(); }); }).provider(&mark).on(on) })).collect() }, cx))
-                .child(self.field("Model", self.model.clone(), move |s, cx| { let me = c.clone(); let mut v: Vec<String> = s.store.read(cx).templates["models"][&s.provider].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect(); if !v.contains(&s.model) { v.push(s.model.clone()); } v.into_iter().map(|m| { let (me, on) = (me.clone(), m == s.model); Item::new(m.clone(), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.model = m.clone(); cx.notify(); }); }).on(on) }).chain(std::iter::once({ let (me, now) = (me.clone(), s.model.clone()); Item::new("Custom…", move |s, w, cx| { let me = me.clone(); s.open_sheet(super::windows::Kind::Model(Some(std::rc::Rc::new(move |m, cx| { let _ = me.update(cx, |s, cx| { s.model = m; cx.notify(); }); }))), now.clone(), w, cx) }) })).collect() }, cx));
+            line = line.child(self.field("Boss template", boss, move |s, cx| { let me = a.clone(); bosses(&s.store.read(cx).templates).into_iter().map(|b| { let (me, on) = (me.clone(), g(&b, "file") == s.boss); Item::new(format!("{} · {}", g(&b, "name"), scope_name(&g(&b, "scope"))), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = false; s.choose(&b); cx.notify(); }); }).on(on) }).collect() }, cx))
+                .child(self.field("Provider", self.who(cx), move |s, cx| { let me = b.clone(); let models = s.store.read(cx).templates["models"].clone(); ["claude", "codex", "antigravity", "opencode", "qoder", "gemini", "copilot"].into_iter().filter(|p| models[*p].is_array()).map(|p| { let (me, first) = (me.clone(), models[p][0].as_str().unwrap_or("default").to_string()); Item::new(provider_name(p), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.provider = p.into(); s.model = first.clone(); cx.notify(); }); }).provider(p).on(p == s.provider) }).chain(s.store.read(cx).templates["localProviders"].as_array().into_iter().flatten().map(|p| { let (me, id, model) = (me.clone(), g(p, "id"), g(p, "model")); let (on, mark) = (id == s.provider, id.clone()); Item::new(g(p, "name"), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.provider = id.clone(); s.model = model.clone(); cx.notify(); }); }).provider(&mark).on(on) })).collect() }, cx))
+                .child(self.field("Model", self.model.clone(), move |s, cx| { let me = c.clone(); let mut v: Vec<String> = s.store.read(cx).templates["models"][&s.provider].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect(); if !v.contains(&s.model) { v.push(s.model.clone()); } v.into_iter().map(|m| { let (me, on) = (me.clone(), m == s.model); Item::new(m.clone(), move |_, _, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.model = m.clone(); cx.notify(); }); }).on(on) }).chain(std::iter::once({ let (me, now) = (me.clone(), s.model.clone()); Item::new("Custom…", move |s, w, cx| { let me = me.clone(); s.open_sheet(super::windows::Kind::Model(Some(std::rc::Rc::new(move |m, cx| { let _ = me.update(cx, |s, cx| { s.picked = true; s.model = m; cx.notify(); }); }))), now.clone(), w, cx) }) })).collect() }, cx));
         }
         let go = if team.is_some() { "Start team" } else { "Start operation" };
         let line = line.child(row().id("start").control(go).h(px(34.)).px(px(16.)).flex_none().rounded_full().bg(th.primary).text_color(th.on_primary).text_size(px(13.)).font_weight(FontWeight::MEDIUM).cursor_pointer().hover(|s| s.opacity(0.88)).active(|s| s.opacity(0.75)).child(go).on_click(cx.listener(|s, _, _, cx| s.start(cx))));

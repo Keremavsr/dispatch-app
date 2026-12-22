@@ -247,9 +247,9 @@ impl Store {
     /// field: model, effort or permission. The core says whether it applied at once, waits, or restarted the agent.
     pub fn set(&mut self, name: String, field: &'static str, value: String, cx: &mut Context<Self>) {
         let channel = match field { "model" => "agent:set-model", "effort" => "agent:set-effort", _ => "agent:set-permission" };
-        self.call(channel, json!([name, value]), cx, move |s, r, cx| { let mode = r["mode"].as_str().unwrap_or("").to_string(); if mode != "queued" { s.set_field(&name, field, value); }
+        self.call(channel, json!([name, value]), cx, move |s, r, cx| { let mode = r["mode"].as_str().unwrap_or("").to_string(); let chosen = if field == "model" { format!(" ({value})") } else { String::new() }; if mode != "queued" { s.set_field(&name, field, value); }
             let how = match mode.as_str() { "applied" => "switched right away", "queued" => "queued; it applies when the agent is idle", "restarted" => "it restarted in the same conversation", "fresh" => "it cannot reopen this conversation, so it starts a new one", _ => "it applies when the agent starts" };
-            let field = match field { "model" => "Model", "effort" => "Effort", _ => "Permission mode" }; s.say_toast(format!("{field} changed for {name}: {how}."), cx); });
+            let field = match field { "model" => "Model", "effort" => "Effort", _ => "Permission mode" }; s.say_toast(format!("{field} changed for {name}{chosen}: {how}."), cx); });
     }
     /// A new operation: a boss, or a whole team.
     pub fn start(&mut self, args: Value, cx: &mut Context<Self>) { self.call("start", args, cx, |s, _, cx| s.reopen(cx)); }

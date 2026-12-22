@@ -108,6 +108,19 @@ fn inner(rows: &[String], width: usize) -> String {
     }
 }
 
+/// Claude's "Switch model?", with the mark on yes.
+pub fn asks_model_switch(menu: Option<&Menu>) -> bool { menu.is_some_and(|m| m.selected == 0 && m.options.len() == 2 && m.options[0].starts_with("Yes, switch to ")) }
+#[cfg(test)] mod model_lists {
+    fn menu(t: &str) -> Option<super::Menu> { super::parse_menu(&t.split('\n').map(String::from).collect::<Vec<_>>()) }
+    #[test] fn the_model_list_and_its_question_are_seen() {
+        let bar = "─".repeat(60);
+        let list = menu(&format!("❯ /model\n\n{bar}\n  Select model\n  Your pick is the default for new sessions. For other models, use --model.\n\n    1.  Default (recommended)  Opus 5.6 · For complex work\n    2.  Opus 5.6               For complex work\n  ❯ 3.  Sonnet 5.6 ✔           Most efficient for simpler tasks\n    ▸   More models\n\n  ◐ Medium effort (default) ←/→ to adjust\n\n  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel"));
+        assert!(list.is_some()); assert!(!super::asks_model_switch(list.as_ref()));
+        let ask = |a: &str, b: &str| menu(&format!("{bar}\n  Switch model?\n  Your next response will be slower and use more tokens\n\n  This conversation is cached for the current model.\n\n  {a} 1. Yes, switch to Sonnet 5.6\n  {b} 2. No, go back\n\n  enter to confirm · esc to cancel"));
+        assert!(super::asks_model_switch(ask("❯", " ").as_ref())); assert!(!super::asks_model_switch(ask(" ", "❯").as_ref()));
+    }
+}
+
 /// What a menu is about: "Trust folder", "Approve command" (a yes / no choice), "Account" or "Question" (any other choice).
 pub fn menu_kind(menu: Option<&Menu>) -> Option<&'static str> {
     let m = menu?; let all = [m.question.as_str(), &m.body].into_iter().chain(m.options.iter().map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(); let o: Vec<String> = m.options.iter().map(|x| x.to_lowercase()).collect();

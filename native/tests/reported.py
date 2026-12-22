@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -17,7 +17,7 @@ name=sys.argv[1]; H=os.path.join(root,'.preview-home','reported-'+name); shutil.
 def put(f,v): os.makedirs(os.path.dirname(f),exist_ok=True); open(f,'w',encoding='utf8').write(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))
 boss={'name':'boss','description':'Leads','provider':'claude','model':'claude-haiku-5-5','body':'Lead.','extra':{}}
 for i,(d,n) in enumerate(((A,'Elma'),(B,'Armut'))):
-    put(f'{d}/.dispatch/operations/{str(i+1)*8}-1111-4111-8111-111111111111.json',{'id':f'{str(i+1)*8}-1111-4111-8111-111111111111','name':n,'created':'2026-12-19T10:00:00.000Z','agents':[{'name':'boss','template':boss,'provider':'claude','model':'claude-haiku-5-5'}],'segments':[{'start':0,'end':None}]})
+    if name!='model' or d==A: put(f'{d}/.dispatch/operations/{str(i+1)*8}-1111-4111-8111-111111111111.json',{'id':f'{str(i+1)*8}-1111-4111-8111-111111111111','name':n,'created':'2026-12-19T10:00:00.000Z','agents':[{'name':'boss','template':boss,'provider':'claude','model':'claude-haiku-5-5'}],'segments':[{'start':0,'end':None}]})
     if name=='scroll-up' and d==A: put(f'{d}/.dispatch/log.jsonl',''.join(json.dumps({'id':f'm{k}','from':'boss' if k%2 else 'you','to':'you' if k%2 else 'boss','text':f'Message {k}. '+'Some words to fill the line. '*(3+k%4),'kind':'send','time':'2026-12-19T12:00:00.000Z'})+'\n' for k in range(24)))
     put(f'{d}/.dispatch/trust.json',{'trusted':True}); put(f'{d}/.dispatch/memory-candidates.json',{'items':[{'id':f'{n}{k}','t':'2026-12-19T12:00:00Z','by':'boss','tool':'create_entities','scope':'project','status':'pending','note':f'{n} {k}','args':{'entities':[{'name':n,'entityType':'decision','summary':'x','observations':[f'{n} {k}']}]}} for k in (1,2)]} if name=='remember' else {'items':[]})
 put(H+'/.dispatch/tabs.json',{'tabs':[A,B],'active':A})
@@ -38,6 +38,8 @@ if name=='tools':
     os.makedirs(T+'/plain'); git('clone','-q','--depth','3','https://github.com/fatihacan1/dispatch-warden.git',T+'/warden'); newest=git('-C',T+'/warden','rev-parse','HEAD'); git('-C',T+'/warden','reset','-q','--hard','HEAD~1')
     tool=lambda i,n,c,auto:{'id':i,'name':n,'command':c,'cwd':os.path.join(H,'.dispatch','tools-src',i),'note':'n','autostart':auto,'agents':False}
     put(H+'/.dispatch/custom-tools.json',[tool('warden','My Warden','npm run warden',False),tool('plain','Plain','echo started> ran.txt',True)]); os.environ['DISPATCH_TEST_TOOLS']='1'
+if name=='model': put(A+'/.dispatch/agents/boss.md','---\nname: boss\ndescription: x\nprovider: claude\nmodel: claude-haiku-5-5\nrole: boss\n---\n\nLead.\n')
+if name=='model': put(H+'/.claude/cache/model-catalog/test-cc.json',{'fetchedAt':9e12,'catalog':{'config':{'models':[{'id':'claude-'+m,'section':'main' if i<4 else 'overflow'} for i,m in enumerate(('opus-5-6','sonnet-5-6','fable-5-2','haiku-5-5','opus-5-5','sonnet-5-5','fable-5-1','sonnet-5','opus-5'))]}}})
 import drive
 from PIL import ImageChops
 a=drive.App(); st=a.step; BOX='label:"Message boss…"'
@@ -49,6 +51,15 @@ def tab(n): st(f'click label:"{n}"'); time.sleep(.5)
 def say(t): st('click '+BOX); st('type '+t)
 def far(p,q): return sum(ImageChops.difference(p,q).convert('L').point(lambda v:255 if v>40 else 0).histogram()[255:])
 def line(): st('away'); time.sleep(.4); return pic(132,756,700,24)
+def model():
+    # The line under the pointer is the one that is chosen, also when the click comes while the list opens.
+    f=f'{A}/.dispatch/operations/11111111-1111-4111-8111-111111111111.json'; now=lambda:json.load(open(f,encoding='utf8'))['agents'][0]['model']
+    for i in range(12):
+        want='claude-'+('opus-5-6','sonnet-5-6','opus-5-5')[i%3]; st('click id:agent-model'); st(f'click label:"{want}"'); [time.sleep(.2) for _ in range(25) if now()!=want]; check(f'{want} is what the agent gets',now()==want,now())
+    # A model chosen on the start screen stays chosen when another project with other boss templates comes to the front.
+    st('click label:"Home"'); st('see id:start'); time.sleep(.5); st('click id:Model'); time.sleep(.6); st('click label:"claude-opus-5-6"'); time.sleep(.4); st('click id:tab-1'); time.sleep(2.5)
+    if a.bounds('id:start') is None: st('click label:"Home"')
+    st('see id:start'); st('click id:start'); time.sleep(3); p=B+'/.dispatch/operations'; got=[json.load(open(f'{p}/{x}',encoding='utf8'))['agents'][0]['model'] for x in os.listdir(p) if x.endswith('.json')]; check('the start screen starts what was chosen',got==['claude-opus-5-6'],got)
 def drafts():
     none=line(); say('elma icin yarim mesaj'); mine=line(); check('the words are in the box',far(none,mine)>200); tab('armut'); check('the other project has an empty box',far(none,line())<60); say('armut'); tab('elma'); check('back here the words are still there',far(mine,line())<60); tab('armut'); check('and there its own',far(mine,line())>200)
 def links():

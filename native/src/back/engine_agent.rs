@@ -342,7 +342,11 @@ impl Engine {
             match x {
                 activity::Seen::Sample(_) => (),
                 activity::Seen::Usage(u) => self.set_context(name, serial, u, "transcript"),
-                activity::Seen::Live(l) => self.apply_live(name, serial, &l),
+                activity::Seen::Live(mut l) => {
+                    // The last answer still names the old model after a switch; the status line names the chosen one.
+                    if self.agent(name).is_some_and(|a| a.status_at.is_some()) && let Some(m) = l.as_object_mut() { m.shift_remove("model"); }
+                    self.apply_live(name, serial, &l)
+                }
                 activity::Seen::Session(id) => self.on_session(name, &id),
                 activity::Seen::Event(e) => { if let Some(a) = self.agent_mut(name) { a.event_at = now(); } if self.agent(name).is_some_and(|a| a.provider == "antigravity") { self.agy_event(name, serial, e) } else { self.on_turn(name, serial, e) } }
             }
@@ -711,6 +715,8 @@ impl Engine {
     }
     fn paste(&mut self, name: &str, serial: u64, mid_turn: bool) {
         if !self.same(name, serial) { return }
+        // The user has a list open in the terminal (such as /model): Enter would choose its marked line and lose the message.
+        if self.own_menu(name) && !self.limit_menu(name) { let n = name.to_string(); let id = self.later(1200, move |e| { if e.same(&n, serial) { e.deliver(&n) } }); self.agent_mut(name).unwrap().timer = Some(id); return }
         let Some(mut item) = self.agent_mut(name).unwrap().queue.pop_front() else { return };
         let who = s(&item.msg["to"]); let note = if item.msg["from"] != "dispatch" { self.quiet_notes.remove(&who) } else { None };
         let a = self.agent_mut(name).unwrap();
@@ -743,10 +749,12 @@ impl Engine {
             let Some(a) = e.agent(&n).filter(|a| a.serial == serial) else { return };
             if a.blocked || a.submitting || a.turn_at >= pasted_at { return }
             if tries == 3 { if item.retried || a.view.lines().join("").contains(&s(&item.msg["id"])) { return } item.retried = true; let a = e.agent_mut(&n).unwrap(); if let Some(x) = &item.setup { a.setup = Some(x.clone()); } a.queue.push_front(item); e.deliver(&n); return }
-            if e.limit_menu(&n) { e.agent(&n).unwrap().terminal.write("\x1b"); } else { e.agent(&n).unwrap().terminal.write("\r"); }
+            if e.limit_menu(&n) { e.agent(&n).unwrap().terminal.write("\x1b"); } else if !e.own_menu(&n) { e.agent(&n).unwrap().terminal.write("\r"); }
             e.confirm_submit(&n, serial, pasted_at, was_idle, tries + 1, item);
         });
     }
+    /// Claude shows a list that waits for a key.
+    pub fn own_menu(&self, name: &str) -> bool { !self.demo && self.agent(name).is_some_and(|a| a.command == "claude" && screen::parse_menu(&a.view.lines()).is_some()) }
     fn limit_menu(&self, name: &str) -> bool { !self.demo && self.agent(name).is_some_and(|a| a.command == "claude" && screen::is_limit_menu(screen::parse_menu(&a.view.lines()).as_ref())) }
     fn confirm_agy(&mut self, name: &str, serial: u64, mut item: Item, pasted_at: i64, tries: u32) {
         if self.demo || tries >= 12 { return }
@@ -959,6 +967,8 @@ impl Engine {
             "cost": activity::num(n(&st["cost"]["total_cost_usd"])), "durationMs": activity::num(n(&st["cost"]["total_duration_ms"])), "apiMs": activity::num(n(&st["cost"]["total_api_duration_ms"])), "linesAdded": activity::num(n(&st["cost"]["total_lines_added"])), "linesRemoved": activity::num(n(&st["cost"]["total_lines_removed"])), "limits": limits });
         u.as_object_mut().unwrap().extend(metadata.as_object().unwrap().clone());
         self.set_context(name, serial, u, "status");
+        let id = s(&st["model"]["id"]); let id = id.split('[').next().unwrap_or("");
+        if id.starts_with("claude-") { self.apply_live(name, serial, &json!({ "model": id })); }
     }
     /// Is the agent working? Each CLI tells it its own way.
     pub fn is_working(&self, name: &str) -> bool {
