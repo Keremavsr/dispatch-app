@@ -14,7 +14,8 @@ fn note_for<'a>(file: &'a str, version: &str) -> Option<&'a str> { let (head, te
 pub fn words(u: &Value, said: &str) -> (String, bool) {
     let g = |k: &str| u[k].as_str().unwrap_or(""); let now = if g("current").is_empty() { env!("CARGO_PKG_VERSION") } else { g("current") }; let next = g("available");
     if u["ready"] == json!(true) { return (format!("Update to {next}"), true) }
-    let more = if !next.is_empty() { format!(" · downloading {next} · {}%", u["progress"].as_f64().unwrap_or(0.).round()) } else if u["checking"] == json!(true) { " · checking…".into() } else if !said.is_empty() { format!(" · {said}") } else { String::new() };
+    let cut = !g("error").is_empty() && u["checking"] != json!(true);
+    let more = if !next.is_empty() && cut { format!(" · {next} stopped at {}%, goes on by itself", u["progress"].as_f64().unwrap_or(0.).round()) } else if !next.is_empty() { format!(" · downloading {next} · {}%", u["progress"].as_f64().unwrap_or(0.).round()) } else if u["checking"] == json!(true) { " · checking…".into() } else if !said.is_empty() { format!(" · {said}") } else { String::new() };
     (format!("v{now}{more}"), false)
 }
 impl Shell {
@@ -30,7 +31,7 @@ impl Shell {
     pub(super) fn notes_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         note()?; let th = t(cx); let h = th.hover; let seen = self.seen;
         Some(row().relative().id("whats-new").control("What's new").size(px(24.)).flex_none().justify_center().rounded_full().cursor_pointer().soft(h).child(icon("notes", 14., if seen { th.text_3 } else { th.text }))
-            .when(!seen, |d| d.child(div().absolute().top(px(1.)).right(px(1.)).child(motion::pulse(div().size(px(7.)).rounded_full().bg(th.danger), "notes-dot", 0.45, 1400))))
+            .when(!seen, |d| d.child(div().absolute().top(px(1.)).right(px(1.)).child(motion::dot(7., th.danger, None, 0.45, 1400))))
             .tooltip(|_, cx| super::picker::hint(tr("What's new").to_string(), cx))
             .on_click(cx.listener(|s, _, _, cx| { s.seen = true; crate::native::set_pref("notes-seen", env!("CARGO_PKG_VERSION")); s.mine = true; s.notes = Some(cx.new(|cx| TextViewState::markdown(note().unwrap_or(""), cx))); cx.notify(); })).into_any_element())
     }
@@ -55,5 +56,6 @@ mod tests {
     #[::core::prelude::v1::test] fn the_bottom_bar_says_where_an_update_is() {
         assert_eq!(words(&json!({ "current": "0.2.0" }), ""), ("v0.2.0".into(), false)); assert_eq!(words(&json!({ "current": "0.2.0" }), "up to date").0, "v0.2.0 · up to date");
         assert_eq!(words(&json!({ "current": "0.2.0", "available": "0.2.1", "progress": 41.6 }), "").0, "v0.2.0 · downloading 0.2.1 · 42%"); assert_eq!(words(&json!({ "available": "0.2.1", "ready": true }), ""), ("Update to 0.2.1".into(), true));
+        let broken = json!({ "current": "0.2.0", "available": "0.2.1", "progress": 41.6, "error": "The connection broke off." }); assert_eq!(words(&broken, "").0, "v0.2.0 · 0.2.1 stopped at 42%, goes on by itself"); let mut again = broken; again["checking"] = json!(true); assert_eq!(words(&again, "").0, "v0.2.0 · downloading 0.2.1 · 42%");
     }
 }

@@ -1,4 +1,6 @@
 click id:settings
+wait 1
+reach id:zoom-in
 click id:zoom-in
 see label:"110%"
 click id:zoom-out

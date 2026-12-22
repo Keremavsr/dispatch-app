@@ -60,7 +60,9 @@ impl TerminalView {
     }
     fn send(&self, data: String, cx: &mut Context<Self>) {
         let name = self.name.clone();
-        if let Some(core) = self.store.read(cx).core.clone() { cx.background_spawn(async move { let _ = core.send("input", json!([name, data])); }).detach(); }
+        // One thread takes the keys in the order they were pressed; a task for each could overtake the one before it.
+        static KEYS: std::sync::LazyLock<std::sync::mpsc::Sender<(crate::core::Core, Value)>> = std::sync::LazyLock::new(|| { let (tx, rx) = std::sync::mpsc::channel::<(crate::core::Core, Value)>(); std::thread::spawn(move || while let Ok((core, v)) = rx.recv() { let _ = core.send("input", v); }); tx });
+        if let Some(core) = self.store.read(cx).core.clone() { let _ = KEYS.send((core, json!([name, data]))); }
     }
     fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;

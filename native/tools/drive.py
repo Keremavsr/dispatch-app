@@ -3,6 +3,7 @@
   wait 1.5                  seconds
   click id:x | label:Name   move id:x (hover)   type text   key enter   scroll id:x 0 -300
   bounds id:x               where something is and how big
+  reach id:x                scrolls the page until it is in the middle of the window, wherever the page has it now
   away                      the pointer leaves everything
   burst name 14             14 pictures in a row right after the next step, with what moved and what flashed
   hold id:a id:b            these must not move or resize until "free" (a jump is printed as SHIFT)
@@ -71,11 +72,21 @@ class App:
         if l.startswith('wait '): return time.sleep(float(l[5:]))
         if l.startswith('shot '): im=grab(s.hwnd()); im.save(os.path.join(out,l[5:]+'.png')); w=(s.bounds('id:Minimise') or (0,0,0,0)); s.k=u.GetDpiForWindow(s.hwnd())/96; return print(l,im.size,f'a place x,y is at {s.k:g} times x,y in this picture',flush=True)
         if l.startswith('bounds '): return print(l,s.bounds(l[7:]),flush=True)
+        if l.startswith('reach '):
+            for _ in range(60): # the page may still be opening on a busy computer
+                if s.bounds(l[6:]): break
+                time.sleep(.2)
+            for _ in range(8):
+                b=s.bounds(l[6:]); off=b and b[1]+b[3]/2-450
+                if b is None or abs(off)<200: break
+                s.cmd(f'scroll 700 600 0 {-off:.0f}'); time.sleep(.6)
+                if s.bounds(l[6:])==b: break # the page ends here
+            return print(l,s.bounds(l[6:]),flush=True)
         if l.startswith('hold '): s.held={k:s.bounds(k) for k in l[5:].split()}; return print(l,s.held,flush=True)
         if l=='free': s.held={}; return
         if l.startswith('burst '): _,n,c=l.split(); s.next=(n,int(c)); return
         if l=='frames':
-            rows=[tuple(map(float,x.split())) for x in (open(s.frames).read().split('\n') if os.path.exists(s.frames) else []) if x][s.seen:]; s.seen+=len(rows)
+            rows=[tuple(map(float,x.split()[:2])) for x in (open(s.frames).read().split('\n') if os.path.exists(s.frames) else []) if x][s.seen:]; s.seen+=len(rows)
             gaps=sorted(g for g,_ in rows if g<200); cost=sorted(c for _,c in rows); at=lambda v,p:v[min(len(v)-1,int(len(v)*p))] if v else 0
             return print(f'frames {len(rows)}: between frames middle {at(gaps,.5):.1f} worst tenth {at(gaps,.9):.1f} longest {at(gaps,1):.1f} ms; work per frame middle {at(cost,.5):.1f} longest {at(cost,1):.1f} ms',flush=True)
         if l.startswith(('see ','gone ')):

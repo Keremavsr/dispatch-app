@@ -37,13 +37,13 @@ pub fn render(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEle
     let cards = s.agents.iter().enumerate().map(|(i, a)| {
         let on = a.name == s.selected; let busy = s.working(&a.name); let need = s.attention.get(&a.name).cloned(); let (menu_a, menu_b) = (a.name.clone(), a.name.clone()); let dark = black().opacity(0.1);
         let (label, c) = match &need { Some(r) => (r.clone(), th.waiting), None if a.stopped => ("Stopped".into(), th.idle), None if busy => ("Working".into(), th.working), None => ("Idle".into(), th.idle) };
-        let dot = div().size(px(8.)).rounded_full().bg(c).border_1().border_color(th.card_ink.opacity(0.5)); let dot = if busy || need.is_some() { motion::pulse(dot, ("dot", i), 0.35, 1300).into_any_element() } else { dot.into_any_element() };
+        let dot = div().size(px(8.)).rounded_full().bg(c).border_1().border_color(th.card_ink.opacity(0.5)); let dot = if busy || need.is_some() { motion::dot(8., c, Some(th.card_ink.opacity(0.5)), 0.35, 1300).into_any_element() } else { dot.into_any_element() };
         let name = a.name.clone(); let (own, front) = (th.cards[i % th.cards.len()], th.card_front); let paper = div().absolute().inset_0().rounded(px(18.)).with_spring(("paper", i), SpringAnimation::new(SpringConfig::new(200., 28., 1.)).to(if on { 1f32 } else { 0f32 }), move |e, v| e.bg(motion::mix(own, front, v)));
         // The helpers its CLI started lie on its own card, above the strip the next card covers: the kind, what it was asked, and whether it still runs.
         let helpers = s.helpers(&a.name); let tall = helpers_height(helpers.len()); let ink = th.card_ink;
         let subs = col().relative().w_full().overflow_hidden().pl(px(28.)).gap(px(2.)).children(helpers.into_iter().enumerate().map(|(k, (kind, what, ok))| {
             let dot = div().flex_none().size(px(6.)).rounded_full().bg(match ok { None => th.working, Some(true) => th.idle, Some(false) => th.waiting }).border_1().border_color(ink.opacity(0.5));
-            let dot = if ok.is_none() { motion::pulse(dot, ("sub-dot", i * 8 + k), 0.35, 1300).into_any_element() } else { dot.into_any_element() };
+            let dot = if ok.is_none() { motion::dot(6., th.working, Some(ink.opacity(0.5)), 0.35, 1300).into_any_element() } else { dot.into_any_element() };
             row().id(("sub", i * 8 + k)).control(format!("{kind}: {what}")).flex_none().h(px(22.)).gap(px(8.)).min_w_0().when(ok.is_some(), |d| d.opacity(0.7)).child(dot).child(mono(kind, 11., cx).flex_none().text_color(ink)).child(div().min_w_0().truncate().text_size(px(12.)).text_color(ink.opacity(0.8)).child(what))
         })).with_spring(("subs", i), SpringAnimation::new(SpringConfig::new(300., 34., 1.)).to(tall), |e, v| e.h(px(v.max(0.))));
         let top = row().relative().items_start().w_full().min_h(px(45.)).gap(px(10.))

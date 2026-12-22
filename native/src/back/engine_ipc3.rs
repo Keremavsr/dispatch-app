@@ -43,11 +43,8 @@ impl Engine {
 
     pub fn call3(&mut self, channel: &str, a: &Value, reply: Reply) -> Option<Reply> {
         let r: Result<Value> = (|| Ok(match channel {
-            "git:changes" => if self.workspace.is_empty() { json!([]) } else { super::git::changes(self.ws()) },
-            "files:list" => files::list(self.ws(), &s(&arg(a, 0)))?.into(),
             "files:read" => files::read(self.ws(), &s(&arg(a, 0)))?,
             "files:write" => super::activity::num(files::write(self.ws(), &s(&arg(a, 0)), &s(&arg(a, 1)))?),
-            "files:head" => files::head(self.ws(), &s(&arg(a, 0)))?.map_or(Value::Null, Value::from),
             "files:media" => {
                 let Some(info) = chat_image::workspace_media(&files::resolve(self.ws(), &js::lit(a.get(0)))?.to_string_lossy(), &self.workspace) else { return Ok(Value::Null) };
                 json!({ "kind": info["kind"], "size": info["size"], "url": format!("dispatch-media://workspace?path={}&v={}", enc(&s(&info["path"])), info["mtime"].as_f64().unwrap_or(0.).round() as i64) }) // later (remote): data URL for another computer
@@ -66,8 +63,6 @@ impl Engine {
                 }
                 n_out.into()
             }
-            "files:all" => files::all(self.ws(), &self.indexing()).into(),
-            "files:search" => { let o = arg(a, 1); files::search(self.ws(), &js::lit(a.get(0)), js::truthy(&o["exact"]), &self.indexing()).into() }
             "files:watch" => { let key = format!("engine-{}", self as *const _ as usize); if js::truthy(&arg(a, 0)) { let me = self.me.clone(); files::watch(self.ws(), &key, &self.indexing(), move |b| me.post(move |e| e.notify("files-changed", b.into()))); } else { files::unwatch(&key); } true.into() }
             "files:reveal" => { let f = files::resolve(self.ws(), &s(&arg(a, 0)))?; self.host.reveal(&f.to_string_lossy()); true.into() }
             "files:act" => {
@@ -123,7 +118,12 @@ impl Engine {
                 match self.host.image_url(&actual, if js::truthy(&arg(a, 1)) { 2200 } else { 480 }) { Some(u) => json!({ "name": name, "image": u }), None => json!({ "name": name }) }
             }
             // ── Outputs ──
-            "outputs:list" => { let l = self.read_outputs(false); l[l.len().saturating_sub(300)..].to_vec().into() }
+            "outputs:list" => {
+                // The window asks every few seconds and the file grows to a megabyte: it is read again only when it changed.
+                let now = fs::metadata(self.outputs_file()).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()));
+                if let (Some(n), Some((k, v))) = (now, &self.outputs_seen) && n == *k { return Ok(v.clone()) }
+                let l = self.read_outputs(false); let v = Value::from(l[l.len().saturating_sub(300)..].to_vec()); self.outputs_seen = now.map(|n| (n, v.clone())); v
+            }
             "outputs:preview" => { let f = js::full(&s(&arg(a, 0))); if !inside(&self.outputs_dir().to_string_lossy(), &f) || !regex::Regex::new(r"(?i)\.(png|jpe?g|webp|gif)$").unwrap().is_match(&f) { return Ok(Value::Null) } self.host.image_url(&f, 96).map_or(Value::Null, Value::from) }
             "outputs:reveal" => { let f = if js::truthy(&arg(a, 0)) { js::full(&s(&arg(a, 0))) } else { String::new() }; if !f.is_empty() && inside(&self.outputs_dir().to_string_lossy(), &f) && Path::new(&f).exists() { self.host.reveal(&f); return Ok(true.into()) } let d = self.outputs_dir(); let _ = fs::create_dir_all(&d); self.host.open_path(&d.to_string_lossy()); false.into() }
             // ── Music scene ──
@@ -139,6 +139,12 @@ impl Engine {
         match r { Err(e) if e.to_string() == "\u{0}" => {} r => { reply(r); return None } }
         let a = a.clone();
         match channel {
+            // These run git or walk the whole project: on a thread of their own, so the agents' news never waits for them.
+            "git:changes" => { let ws = self.workspace.clone(); go(reply, move || Ok(if ws.is_empty() { json!([]) } else { super::git::changes(Path::new(&ws)) })) }
+            "files:list" => { let ws = self.workspace.clone(); go(reply, move || Ok(files::list(Path::new(&ws), &s(&arg(&a, 0)))?.into())) }
+            "files:head" => { let ws = self.workspace.clone(); go(reply, move || Ok(files::head(Path::new(&ws), &s(&arg(&a, 0)))?.map_or(Value::Null, Value::from))) }
+            "files:all" => { let (ws, skip) = (self.workspace.clone(), self.indexing()); go(reply, move || Ok(files::all(Path::new(&ws), &skip).into())) }
+            "files:search" => { let (ws, skip) = (self.workspace.clone(), self.indexing()); go(reply, move || Ok(files::search(Path::new(&ws), &js::lit(a.get(0)), js::truthy(&arg(&a, 1)["exact"]), &skip).into())) }
             "files:lint" => { let (ws, rel, text) = (self.workspace.clone(), s(&arg(&a, 0)), js::text(&arg(&a, 1))); go(reply, move || Ok(lint::lint(Path::new(&ws), &rel, &text).unwrap_or_default().into())) }
             "lsp:resolve" => { let l = self.lsp_hub(); let ws = self.workspace.clone(); go(reply, move || l.resolve(&s(&arg(&a, 0)), &ws, &s(&arg(&a, 1)), &arg(&a, 2))) }
             "lsp:request" => { let m = s(&arg(&a, 1)); if !regex::Regex::new(r"^textDocument/(completion|hover|signatureHelp)$").unwrap().is_match(&m) { reply(Err(anyhow!("Not allowed"))); return None } let l = self.lsp_hub(); let ws = self.workspace.clone(); go(reply, move || l.request(&s(&arg(&a, 0)), &ws, &m, &s(&arg(&a, 2)), &arg(&a, 3))) }
@@ -162,4 +168,31 @@ pub fn pathdiff(from: &str, to: &str) -> String {
     if fa.first().map(|x| x.to_lowercase()) != ta.first().map(|x| x.to_lowercase()) { return t }
     let mut i = 0; while i < fa.len() && i < ta.len() && fa[i].eq_ignore_ascii_case(ta[i]) { i += 1; }
     let mut out: Vec<&str> = vec![".."; fa.len() - i]; out.extend(&ta[i..]); out.join(&js::SEP.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn folder() -> std::path::PathBuf { let d = std::env::temp_dir().join(js::uuid()); fs::create_dir_all(d.join(".dispatch")).unwrap(); d }
+    /// The answer, and whether it was made on the thread that asked: that is where the engine lives.
+    fn ask(e: &mut Engine, channel: &str, a: Value) -> (Value, bool) {
+        let (tx, rx) = std::sync::mpsc::channel(); let here = std::thread::current().id();
+        assert!(e.call3(channel, &a, Box::new(move |r| { let _ = tx.send((r.unwrap(), std::thread::current().id() == here)); })).is_none(), "{channel} is not known");
+        rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap()
+    }
+    #[test] fn the_engine_does_not_wait_for_git_or_a_search() {
+        let d = folder(); fs::write(d.join("not.txt"), "bir\nelma agaci\n").unwrap(); let (mut e, _) = super::super::engine::isolated_test_engine(&d, Default::default());
+        for (channel, a) in [("git:changes", json!([])), ("files:list", json!(["."])), ("files:head", json!(["not.txt"])), ("files:all", json!([])), ("files:search", json!(["elma"]))] {
+            let (v, here) = ask(&mut e, channel, a); assert!(!here, "{channel} holds the engine");
+            if channel == "files:all" { assert_eq!(v, json!(["not.txt"])); } if channel == "files:search" { assert_eq!((v[0]["path"].as_str(), v[0]["line"].as_u64(), v.as_array().map(Vec::len)), (Some("not.txt"), Some(2), Some(1))); }
+        }
+        let _ = fs::remove_dir_all(d);
+    }
+    #[test] fn the_outputs_are_read_again_when_there_is_a_new_one() {
+        use std::io::Write as _; let d = folder(); let (mut e, _) = super::super::engine::isolated_test_engine(&d, Default::default()); let f = d.join(".dispatch").join("outputs.jsonl");
+        assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([])); fs::write(&f, "{\"id\":\"a\"}\n").unwrap();
+        for _ in 0..2 { assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([{ "id": "a" }])); }
+        writeln!(fs::OpenOptions::new().append(true).open(&f).unwrap(), "{{\"id\":\"b\"}}").unwrap(); assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([{ "id": "a" }, { "id": "b" }]));
+        fs::remove_file(&f).unwrap(); assert_eq!(ask(&mut e, "outputs:list", json!([])).0, json!([])); let _ = fs::remove_dir_all(d);
+    }
 }

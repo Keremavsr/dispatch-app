@@ -30,7 +30,8 @@ struct Shelf {
 
 pub struct Store {
     /// The tab in front, and the others by their number. `behind` is on while news of one of those is written down.
-    tab: u64, shelves: HashMap<u64, Shelf>, behind: bool,
+    /// `unwoken`: read in the background, never shown yet, so their agents have not been woken.
+    tab: u64, shelves: HashMap<u64, Shelf>, behind: bool, unwoken: HashSet<u64>,
     pub core: Option<Core>, pub link: Link, pub project: PathBuf, pub workspace: String, pub operation: Option<String>, pub title: String,
     pub agents: Vec<Agent>, pub selected: String, pub messages: Vec<Message>, pub trails: HashMap<String, Trail>, pub attention: HashMap<String, String>, /// What each agent asks the user, and how full its conversation is.
     /// The provider of every agent seen in this operation, kept after it leaves the team, so its old messages keep its logo.
@@ -51,7 +52,7 @@ pub fn steps_of(v: &Value) -> Vec<Step> { v.as_array().into_iter().flatten().map
 impl Store {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let home = home(); let tabs: Value = std::fs::read(home.join(".dispatch/tabs.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); let project = tabs["active"].as_str().or(tabs["tabs"][0].as_str()).map(String::from).filter(|_| crate::core::live()).map_or_else(|| std::fs::read_to_string(home.join("last-project")), Ok).map(PathBuf::from).ok().filter(|p| p.is_dir()).unwrap_or_else(|| home.join("project"));
-        let mut s = Self { tab: 0, shelves: HashMap::new(), behind: false, core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), words: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, starting: HashSet::new(), opening: None };
+        let mut s = Self { tab: 0, shelves: HashMap::new(), behind: false, core: None, link: Link::Starting, workspace: project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), project: project.clone(), operation: None, title: String::new(), agents: vec![], selected: "boss".into(), messages: vec![], trails: HashMap::new(), attention: HashMap::new(), words: HashMap::new(), questions: HashMap::new(), providers: HashMap::new(), contexts: HashMap::new(), usage: Value::Null, changes: Value::Null, outputs: vec![], shells: Value::Null, prefs: Value::Null, pages: HashMap::new(), error: None, toast: None, templates: Value::Null, tabs: Value::Null, side: Value::Null, recent: vec![], loading: HashSet::new(), pending: 0, dims: HashMap::new(), heard: HashMap::new(), needs_folder: false, update: Value::Null, remote: Value::Null, turn: 0, unwoken: HashSet::new(), starting: HashSet::new(), opening: None };
         if let Some((op, messages)) = crate::native::last_operation(&project) { s.take_operation(&op); s.messages = messages; }
         s.boot(home, project, cx); s
     }
@@ -88,8 +89,8 @@ impl Store {
             if !ok { return }
             while let Some(e) = rx.next().await { if this.update(cx, |s, cx| s.on_event(e, cx)).is_err() { break } }
         }).detach();
-        // Small data that the old interface also asked for every few seconds.
-        cx.spawn(async move |this, cx| { let mut n = 0u32; loop { cx.background_executor().timer(Duration::from_secs(1)).await; n += 1; if this.update(cx, |s, cx| { s.follow_quiet(cx); if n % 5 == 0 { s.refresh(cx); } }).is_err() { break } } }).detach();
+        // Small data that the old interface also asked for every few seconds. Nobody sees it while the window is hidden: then it waits, and is read at once when the window is back.
+        cx.spawn(async move |this, cx| { let (mut n, mut seen) = (0u32, true); loop { cx.background_executor().timer(Duration::from_secs(1)).await; n += 1; let now = crate::shell::shown(); let back = now && !std::mem::replace(&mut seen, now); let (all, who, limits) = beat(n, now, back); if this.update(cx, |s, cx| { s.follow_quiet(cx); if all { s.refresh(cx); } if who { s.who_works(cx); } if limits { s.limits(cx); } }).is_err() { break } } }).detach();
     }
     fn started(&mut self, name: String, cx: &mut Context<Self>) { cx.emit(Feed::Restarted(name.clone())); self.wake(name, cx); }
     /// Some programs draw nothing after their first question until their screen changes size (Claude's "trust this
@@ -105,7 +106,7 @@ impl Store {
     }
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.pages.contains_key("routing:get"){ self.load_page("routing:get",cx); }
-        self.fetch("usage:get", json!([]), cx, |s, v| { let v = keep_usage(&s.usage, v, false); let new = s.usage != v; s.usage = v; new });
+        self.limits(cx);
         if self.templates.is_null() { self.fetch("templates:list", json!([]), cx, |s, v| { s.learn(v); true }); }
         self.fetch("tabs:list", json!([]), cx, |s, v| { let v = std::env::var("DISPATCH_NATIVE_TABS").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(v); let new = s.tabs != v; s.tabs = v; new });
         if self.remote.is_null() { self.fetch("remote:state", json!([]), cx, |s, v| { s.remote = v; true }); }
@@ -119,7 +120,10 @@ impl Store {
         self.fetch("questions:list", json!([]), cx, |s, v| { let v: HashMap<String, Value> = serde_json::from_value(v).unwrap_or_default(); let new = s.questions != v; s.questions = v; new });
         self.fetch("context:list", json!([]), cx, |s, v| { let v: HashMap<String, Value> = serde_json::from_value(v).unwrap_or_default(); let new = s.contexts != v; s.contexts = v; new });
         self.fetch("attention:list", json!([]), cx, |s, v| { let v: HashMap<String, String> = serde_json::from_value(v).unwrap_or_default(); let new = s.attention != v; s.attention = v; new });
+        self.who_works(cx);
     }
+    /// The limits of the providers. Also read while nobody looks: new workers go where there is room, and numbers older than ten minutes do not count.
+    fn limits(&mut self, cx: &mut Context<Self>) { self.fetch("usage:get", json!([]), cx, |s, v| { let v = keep_usage(&s.usage, v, false); let new = s.usage != v; s.usage = v; new }); }
     /// Shown at once and saved; what the core answers is what counts.
     pub fn prefer(&mut self, patch: Value, cx: &mut Context<Self>) { if let (Some(v), Some(p)) = (self.prefs.as_object_mut(), patch.as_object()) { for (k, x) in p { v.insert(k.clone(), x.clone()); } } cx.notify(); }
     /// Makes everything in the window bigger, smaller or normal again.
@@ -137,12 +141,25 @@ impl Store {
         let job = cx.background_spawn(async move { core.invoke(channel, json!([])) }); let turn = self.turn;
         cx.spawn(async move |this, cx| { let r = job.await; let _ = this.update(cx, |s, cx| { if s.turn != turn { return } s.loading.remove(&key); s.pages.insert(channel.into(), r.map_err(|e| e.to_string())); cx.notify(); }); }).detach();
     }
+    /// The core knows who works. Whoever does and is not shown working here (its news was missed, the chat was read again) is shown again.
+    fn who_works(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os("DISPATCH_NATIVE_REHEARSAL").is_some() { return }
+        self.fetch("working:list", json!([]), cx, |s, v| {
+            let mut new = false;
+            for (name, ms) in v.as_object().into_iter().flatten() {
+                // A turn that ended a moment ago may not have ended for the core yet.
+                if s.trails.get(name).is_some_and(|t| t.live || t.since.elapsed().saturating_sub(t.took.unwrap_or_default()) < Duration::from_secs(4)) { continue }
+                let since = Instant::now().checked_sub(Duration::from_millis(ms.as_u64().unwrap_or(0))).unwrap_or_else(Instant::now);
+                s.trails.insert(name.clone(), Trail { steps: vec![], live: true, since, took: None, followed: false }); new = true;
+            } new
+        });
+    }
     /// Agents whose CLI reports no steps: ask whether they still work.
     fn follow_quiet(&mut self, cx: &mut Context<Self>) {
-        let names: Vec<String> = self.trails.iter().filter(|(_, t)| t.live && !t.followed && t.since.elapsed() > Duration::from_secs(2)).map(|(n, _)| n.clone()).collect();
+        let names: Vec<(String, Instant)> = self.trails.iter().filter(|(_, t)| t.live && !t.followed && t.since.elapsed() > Duration::from_secs(2)).map(|(n, t)| (n.clone(), t.since)).collect();
         let Some(core) = self.core.clone() else { return };
-        for name in names { let (c, n) = (core.clone(), name.clone()); let job = cx.background_spawn(async move { c.invoke("agent:working", json!([n])) });
-            cx.spawn(async move |this, cx| { if let Ok(v) = job.await && v == json!(false) { let _ = this.update(cx, |s, cx| { s.end_turn(&name); cx.notify(); }); } }).detach(); }
+        for (name, since) in names { let (c, n) = (core.clone(), name.clone()); let job = cx.background_spawn(async move { c.invoke("agent:working", json!([n])) });
+            cx.spawn(async move |this, cx| { if let Ok(v) = job.await && v == json!(false) { let _ = this.update(cx, |s, cx| if s.trails.get(&name).is_some_and(|t| !t.followed && t.since == since) /* not a newer turn */ { s.end_turn(&name); cx.notify(); }); } }).detach(); }
     }
     fn end_turn(&mut self, name: &str) { if let Some(t) = self.trails.get_mut(name) && t.live { t.live = false; t.took = Some(t.since.elapsed()); } }
 
@@ -169,7 +186,8 @@ impl Store {
                 let t = self.trails.entry(name).or_insert_with(|| Trail { steps: vec![], live: true, since: Instant::now(), took: None, followed: true });
                 t.followed = true;
                 if v["turn"] == json!(true) { if !t.live || !t.steps.is_empty() { t.since = Instant::now(); } t.steps.clear(); t.live = true; t.took = None; }
-                t.steps.extend(steps_of(&v["steps"]));
+                let steps = steps_of(&v["steps"]); if !t.live && !steps.is_empty() && v["turn"].is_null() { t.live = true; t.took = None; } // it goes on
+                t.steps.extend(steps);
                 for r in v["results"].as_array().into_iter().flatten() { if let Some(s) = t.steps.iter_mut().find(|s| !s.id.is_empty() && Some(s.id.as_str()) == r["id"].as_str()) { s.ok = r["ok"].as_bool(); s.output = r["output"].as_str().map(String::from); } }
                 if v["dropLastText"] == json!(true) && let Some(i) = t.steps.iter().rposition(|s| s.kind == "text") { t.steps.remove(i); }
                 let extra = t.steps.len().saturating_sub(80); t.steps.drain(..extra);
@@ -177,8 +195,16 @@ impl Store {
             }
             "attention" => { match v["reason"].as_str() { Some(r) => { self.attention.insert(name, r.into()); } None => { self.attention.remove(&name); } } }
             "question" => { if v["question"].is_null() { self.questions.remove(&name); } else { self.questions.insert(name, v["question"].clone()); } }
+            // The same team in a new chat. Without its id the next look at this project took the chat for another one and dropped what was going on in it.
+            "operation-reset" => { self.operation = v["id"].as_str().map(Into::into); self.title = v["title"].as_str().unwrap_or("").into(); self.clear_chat(); }
             "core:gone" => { cx.quit(); return }
             "tab-shown" => { self.show_tab(&v, cx); return }
+            "tab-loaded" => {
+                let Some(id) = v["id"].as_u64().filter(|id| *id != self.tab && self.shelves.get(id).is_none_or(|o| o.operation.is_none())) else { return };
+                let mut o = self.shelves.remove(&id).unwrap_or_else(|| Shelf { selected: "boss".into(), ..Default::default() }); self.swap(&mut o);
+                let early = std::mem::take(&mut self.messages); self.take_operation(&v["operation"]); self.take_messages(&v["messages"]); for m in early { if !self.messages.iter().any(|x| x.id == m.id) { self.messages.push(m); } }
+                self.swap(&mut o); self.shelves.insert(id, o); self.unwoken.insert(id); return
+            }
             "behind" => { if let Some(id) = v["id"].as_u64() && id != self.tab { self.note_behind(id, Event { channel: v["channel"].as_str().unwrap_or("").into(), value: v["value"].clone() }, cx); } return }
             "desk" => { if v["op"] == json!("panel") { cx.emit(Feed::Note(e.channel, v)); } else if let Some(c) = self.core.clone() { crate::desk::on(v, c); } return }
             "window:show" => { crate::shell::show(); return }
@@ -187,7 +213,7 @@ impl Store {
             "moved-in" => { crate::lang::load(); cx.refresh_windows(); }
             "update" => self.update = v,
             // Another computer is there now, or this one again: everything on screen belongs to it.
-            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.shelves.clear(); self.tab = 0; self.operation = None; self.reopen(cx); } }
+            "remote:state" => { crate::core::set_away(&v); let was = std::mem::replace(&mut self.remote, v); let now = self.remote["state"].as_str().unwrap_or(""); if (now == "connected" || now == "local") && was["state"].as_str().is_some_and(|w| w != now) { self.shelves.clear(); self.unwoken.clear(); self.tab = 0; self.operation = None; self.clear_chat(); self.reopen(cx); } }
             "status-line" => { let new = v["word"].as_str().map(|w| (w.to_string(), v["tokens"].as_str().unwrap_or("").to_string())); if self.words.get(&name) == new.as_ref() { return } match new { Some(x) => { self.words.insert(name, x); } None => { self.words.remove(&name); } } }
             "starting" => { if v["on"] == json!(true) { self.starting.insert(name); } else { self.starting.remove(&name); } }
             "context" => { self.contexts.insert(name, v["context"].clone()); }
@@ -263,11 +289,14 @@ impl Store {
         self.selected = "boss".into(); self.trails.remove("boss"); self.questions.remove("boss"); self.contexts.remove("boss"); self.started("boss".into(), cx); self.refresh(cx); cx.notify();
     }
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
-        self.call("operation:reset", json!([]), cx, |s, r, cx| {
-            s.remember_providers(); s.agents = agents_of(&json!({ "agents": r })); s.remember_providers(); s.messages.clear(); s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); for a in s.agents.clone() { s.started(a.name, cx); } if !s.agents.iter().any(|a| a.name == s.selected && !a.stopped) { s.selected = "boss".into(); }
+        let (tab, old) = (self.tab, self.operation.clone());
+        self.call("operation:reset", json!([]), cx, move |s, r, cx| {
+            if s.tab != tab { return } // another project is in front now
+            s.remember_providers(); s.agents = agents_of(&json!({ "agents": r })); s.remember_providers(); if s.operation == old { s.clear_chat(); } for a in s.agents.clone() { s.started(a.name, cx); } if !s.agents.iter().any(|a| a.name == s.selected && !a.stopped) { s.selected = "boss".into(); }
             let bad: Vec<_> = r.as_array().into_iter().flatten().filter_map(|a| a["error"].as_str()).collect(); if !bad.is_empty() { s.error = Some(bad.join(" ")); }
         });
     }
+    fn clear_chat(&mut self) { self.messages.clear(); self.trails.clear(); self.attention.clear(); self.questions.clear(); self.contexts.clear(); }
     fn swap(&mut self, o: &mut Shelf) {
         use std::mem::swap; swap(&mut self.operation, &mut o.operation); swap(&mut self.title, &mut o.title); swap(&mut self.agents, &mut o.agents); swap(&mut self.selected, &mut o.selected); swap(&mut self.messages, &mut o.messages); swap(&mut self.trails, &mut o.trails); swap(&mut self.attention, &mut o.attention); swap(&mut self.words, &mut o.words); swap(&mut self.questions, &mut o.questions); swap(&mut self.providers, &mut o.providers); swap(&mut self.contexts, &mut o.contexts); swap(&mut self.starting, &mut o.starting); swap(&mut self.heard, &mut o.heard); swap(&mut self.dims, &mut o.dims); swap(&mut self.outputs, &mut o.outputs); swap(&mut self.changes, &mut o.changes); swap(&mut self.shells, &mut o.shells); swap(&mut self.needs_folder, &mut o.needs_folder);
     }
@@ -284,7 +313,7 @@ impl Store {
             let mut o = self.shelves.remove(&id).unwrap_or_else(|| Shelf { selected: "boss".into(), ..Default::default() });
             self.swap(&mut o); if self.tab != 0 { self.shelves.insert(self.tab, o); }
             self.needs_folder = v["needsFolder"] == json!(true); self.take_folder(path); self.pages.clear(); self.templates = Value::Null;
-            if self.operation.is_some() { cx.emit(Feed::Note("opened".into(), json!(true))); } cx.notify();
+            if self.operation.is_some() { cx.emit(Feed::Note("opened".into(), json!(true))); } if self.unwoken.remove(&id) { for a in self.agents.clone() { self.started(a.name, cx); } } cx.notify();
         }
         if id != 0 { self.tab = id; } self.reopen(cx);
     }
@@ -300,9 +329,10 @@ impl Store {
         self.call("info", json!([]), cx, move |s, info, cx| {
             if s.turn != turn { return } // yet another tab came to the front meanwhile
             s.needs_folder = info["needsFolder"] == json!(true); let any = info["operations"][0]["id"].is_string(); let same = any && info["operations"][0]["id"].as_str() == s.operation.as_deref() && info["workspace"].as_str().is_some_and(|w| s.project == std::path::Path::new(w));
-            if !same { s.operation = None; cx.emit(Feed::Note("opened".into(), json!(any))); if !any { s.opening = None; }
+            // The first look at a project: what its agents told meanwhile is about the conversation that is read now.
+            let first = s.operation.is_none() && any; if !same { s.operation = None; cx.emit(Feed::Note("opened".into(), json!(any))); if !any { s.opening = None; }
             if let Some(w) = info["workspace"].as_str() { s.take_folder(w.into()); }
-            s.agents.clear(); s.messages.clear(); s.trails.clear(); s.attention.clear(); s.questions.clear(); s.contexts.clear(); s.pages.clear(); s.templates = Value::Null; s.selected = "boss".into(); } s.refresh(cx);
+            s.agents.clear(); if first { s.messages.clear(); } else { s.clear_chat(); } s.pages.clear(); s.templates = Value::Null; s.selected = "boss".into(); } s.refresh(cx);
             if let Some(id) = info["operations"][0]["id"].as_str() { if s.opening.is_some() { s.opening = Some("Resuming operation"); } s.call("operations:resume", json!([id]), cx, move |s, r, cx| { if s.turn != turn { return } s.opening = None; s.take_operation(&r["operation"]); s.take_messages(&r["messages"]); if !same { for a in s.agents.clone() { s.started(a.name, cx); } } }); }
         });
     }
@@ -324,8 +354,14 @@ pub fn keep_usage(old: &Value, new: Value, add: bool) -> Value {
     }
     Value::Object(out)
 }
+/// What is due in second `n`: everything, only who works, the limits. While the window is hidden only what others need goes on.
+fn beat(n: u32, shown: bool, back: bool) -> (bool, bool, bool) { let five = n.is_multiple_of(5); (back || shown && five, !shown && five, !shown && n.is_multiple_of(60)) }
 #[cfg(test)] mod usage_kept {
     use serde_json::json;
+    #[test] fn a_hidden_window_still_reads_the_limits() {
+        assert_eq!(super::beat(5, true, false), (true, false, false)); assert_eq!(super::beat(7, true, true), (true, false, false)); assert_eq!(super::beat(7, true, false), (false, false, false));
+        let hidden: Vec<_> = (1..=600).map(|n| super::beat(n, false, false)).collect(); assert!(hidden.iter().all(|b| !b.0)); assert_eq!((hidden.iter().filter(|b| b.1).count(), hidden.iter().filter(|b| b.2).count()), (120, 10));
+    }
     #[test] fn a_failed_refresh_keeps_the_last_numbers() {
         let old = json!({ "codex": { "windows": [{ "used": 40 }] }, "antigravity": { "windows": [{ "used": 10 }] } });
         let r = super::keep_usage(&old, json!({ "codex": { "windows": [], "error": "timeout" }, "antigravity": { "windows": [{ "used": 12 }] } }), false);

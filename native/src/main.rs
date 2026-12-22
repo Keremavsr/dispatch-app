@@ -30,7 +30,7 @@ fn main() {
         gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(move |_, _| { let ms = start.elapsed().as_millis(); let _ = std::fs::write(core::own_files().join("first-frame-ms"), ms.to_string()); });
             let ui: serde_json::Value = std::fs::read(core::home().join(".dispatch/ui.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(); shell::begin(window, cx); #[cfg(windows)] if quiet { shell::aside(window); } zoom::begin(window, zoom::known(ui["zoom"].as_f64().unwrap_or(1.)));
-            cx.new(|cx| ui::Shell::new(window, cx))
+            cx.new(|cx| ui::Frame::new(window, cx))
         }).detach_and_log_err(cx);
     });
 }

@@ -84,6 +84,8 @@ pub fn begin(win: &mut Window, _: &mut App) { if let Ok(h) = HasWindowHandle::wi
 // From another thread: Windows answers these calls with messages that the app handles between two of its own steps.
 pub fn show() { if let Some(w) = window() { let w = w.0 as isize; std::thread::spawn(move || unsafe { let w = HWND(w as *mut _); let _ = ShowWindow(w, if IsIconic(w).as_bool() { SW_RESTORE } else { SW_SHOW }); let _ = SetForegroundWindow(w); }); } }
 pub fn hide() { if let Some(w) = window() { let w = w.0 as isize; std::thread::spawn(move || unsafe { let _ = ShowWindow(HWND(w as *mut _), SW_HIDE); }); } }
+/// Whether anybody can see the window: not in the tray, not minimised.
+pub fn shown() -> bool { use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible; window().is_none_or(|w| unsafe { IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() }) }
 /// A small sign on the button in the taskbar: talking, muted or deafened in a call. Empty takes it away.
 pub fn badge(png: Vec<u8>, text: &str) {
     let Some(w) = window() else { return }; let w = w.0 as isize; let text = HSTRING::from(text);

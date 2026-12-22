@@ -594,7 +594,7 @@ fn last_usage(provider: &str, file: &Path, meter: &mut super::task_usage::Meter)
 #[derive(Debug, Clone)]
 pub enum Seen { Sample(super::task_usage::Sample), Event(Value), Session(String), Usage(Value), Live(Value) }
 impl Seen { pub fn json(&self) -> Value { match self { Seen::Sample(s) => json!({"sampleAt":s.at}), Seen::Event(v) => json!({ "event": v }), Seen::Session(s) => json!({ "session": s }), Seen::Usage(v) => json!({ "usage": v }), Seen::Live(v) => json!({ "live": v }) } } }
-enum Kind { Lines { claude: bool, file: Option<PathBuf>, pos: Option<u64>, rest: String, searched_at: i64 }, Agy { file: Option<PathBuf>, last: Option<i64>, ended_at: i64, sig: String, read_at: i64, last_usage: String, memo: Memo }, Open { id: Option<String>, from: Option<i64>, sig: String, read_at: i64, states: HashMap<String, (HashSet<String>, bool, bool)> }, Nothing }
+enum Kind { Lines { claude: bool, file: Option<PathBuf>, pos: Option<u64>, rest: Vec<u8>, searched_at: i64 }, Agy { file: Option<PathBuf>, last: Option<i64>, ended_at: i64, sig: String, read_at: i64, last_usage: String, memo: Memo }, Open { id: Option<String>, from: Option<i64>, sig: String, read_at: i64, states: HashMap<String, (HashSet<String>, bool, bool)> }, Nothing }
 /// Follows one agent's transcript. `tick` reads what is new (the engine calls it every second or so); `stop` lets go of it.
 pub struct Watch { meter: super::task_usage::Meter, kind: Kind, cwd: String, session: Option<String>, name: String, account_dir: Option<String>, since: i64, live: bool }
 impl Watch {
@@ -603,8 +603,8 @@ impl Watch {
         let kind = match provider {
             "antigravity" => { let file = session.as_ref().map(|s| agy_file(s, account.as_deref())); if let Some(f) = &file { claim(&f.to_string_lossy()); } Kind::Agy { file, last: None, ended_at: -1, sig: String::new(), read_at: 0, last_usage: String::new(), memo: Memo::default() } }
             p if p == "opencode" || p == "local" || p.starts_with("local:") => { if let Some(s) = &session { claim(&format!("opencode:{s}")); } Kind::Open { id: session.clone(), from: if session.is_some() { None } else { Some(0) }, sig: String::new(), read_at: 0, states: HashMap::new() } }
-            "claude" if session.is_some() => Kind::Lines { claude: true, file: None, pos: None, rest: String::new(), searched_at: 0 },
-            "codex" => Kind::Lines { claude: false, file: None, pos: None, rest: String::new(), searched_at: 0 },
+            "claude" if session.is_some() => Kind::Lines { claude: true, file: None, pos: None, rest: vec![], searched_at: 0 },
+            "codex" => Kind::Lines { claude: false, file: None, pos: None, rest: vec![], searched_at: 0 },
             _ => Kind::Nothing,
         };
         Self { meter: Default::default(), kind, cwd: cwd.into(), session, name: name.into(), account_dir: account, since: js::now(), live }
@@ -628,8 +628,9 @@ impl Watch {
                 };
                 let at = if size < at { rest.clear(); self.meter = Default::default(); 0 } else { at }; if size == at { *pos = Some(at); return None }
                 let mut f = fs::File::open(&path).ok()?; f.seek(SeekFrom::Start(at)).ok()?; let mut buf = vec![0; (size - at) as usize]; f.read_exact(&mut buf).ok()?; *pos = Some(size);
-                let text = format!("{rest}{}", String::from_utf8_lossy(&buf)); let mut ls: Vec<&str> = text.split('\n').collect(); *rest = ls.pop().unwrap_or("").to_string();
-                for line in ls {
+                // Only whole lines become text: the file may end in the middle of a letter that takes several bytes.
+                rest.append(&mut buf); let Some(end) = rest.iter().rposition(|b| *b == b'\n') else { return Some(()) }; let tail = rest.split_off(end + 1); let whole = std::mem::replace(rest, tail); let text = String::from_utf8_lossy(&whole);
+                for line in text.split('\n') {
                     if js::trim(line).is_empty() { continue } let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
                     if !*claude { self.meter.context(&o); }
                     if self.live && *claude && let Some(l) = claude_live(&o) { out.push(Seen::Live(l)); }
@@ -811,6 +812,15 @@ fn watch_counts_new_worker_events_once_without_rebilling_history() {
     }
 }
 
+#[test]
+fn a_letter_written_in_two_parts_stays_whole() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(js::uuid()); let base = dir.to_str().unwrap(); let file = claude_file(base, "s", Some(base)); fs::create_dir_all(file.parent().unwrap()).unwrap(); fs::write(&file, "").unwrap();
+    let mut w = Watch::new("claude", base, Some("s"), "boss", Some(base), true); w.tick();
+    let line = format!("{}\n", json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "çalışıyor" }] } })); let cut = line.find('ş').unwrap() + 1;
+    let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap(); f.write_all(&line.as_bytes()[..cut]).unwrap(); let first = w.tick(); f.write_all(&line.as_bytes()[cut..]).unwrap(); let second = w.tick(); let _ = fs::remove_dir_all(&dir);
+    let said: Vec<String> = first.iter().chain(&second).filter_map(|s| if let Seen::Event(e) = s { e["steps"][0]["text"].as_str().map(String::from) } else { None }).collect(); assert_eq!(said, ["çalışıyor"]);
+}
 #[cfg(test)] mod turns {
     #[test] fn a_summary_claude_makes_by_itself_does_not_end_the_turn() {
         let l = |by: &str| super::parse_claude(&serde_json::json!({ "type": "system", "subtype": "compact_boundary", "compactMetadata": { "trigger": by } }));

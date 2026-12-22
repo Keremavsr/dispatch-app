@@ -51,6 +51,8 @@ pub fn show() { main_thread(|| unsafe {
     let _: () = msg_send![a, activateIgnoringOtherApps: true];
 }) }
 pub fn hide() { main_thread(|| unsafe { if let Some(w) = win() { let _: () = msg_send![w, orderOut: std::ptr::null_mut::<AnyObject>()]; } }) }
+/// Whether anybody can see the window. Here it always counts as seen.
+pub fn shown() -> bool { true }
 /// A small sign on the Dock icon: talking, muted or deafened in a call. Empty takes it away. The Dock shows text, not a picture.
 pub fn badge(_png: Vec<u8>, text: &str) {
     let t = text.chars().next().map(|c| c.to_string()).unwrap_or_default();

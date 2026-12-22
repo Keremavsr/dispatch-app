@@ -1,4 +1,6 @@
-0.2.24
-- **The boss starts with the model you chose.** On the start screen, going to another project put the model back to the template's, so Opus 5.6 could start as 5.5. Your choice now stays, and new projects suggest Opus 5.6.
-- **A message no longer changes the model.** With Claude's /model list open in the terminal, a message sent from the chat pressed Enter in that list and got lost. It now waits until the list is closed.
-- **The model shown is the one in use.** Chat and Team follow a change made in the terminal at once, and Claude's "Switch model?" question is answered when you pick a model in Dispatch.
+0.2.25
+- **Projects are ready when you switch to them.** The first look at a project that was open in the background started from nothing: what its agent was doing was gone and came back late. The chat and the "working" line are now there at once, also after New chat.
+- **Lighter while agents work.** A moving light or dot no longer redraws the whole window, and checking for changed files no longer holds up the news from your agents. Dispatch uses about half the processor it did.
+- **Updates look after themselves.** A download that breaks off goes on where it stopped, one that hangs is started again, and an installation that fails is tried a second time. When something goes wrong, Dispatch says so.
+- **Work is shared out more evenly.** With automatic selection on, the agents started in all open projects count together, so several projects no longer lean on the same provider at once.
+- **Small fixes.** Fast typing in the terminal keeps its order, and letters such as ş and ğ no longer break in the steps of an agent.

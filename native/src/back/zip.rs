@@ -26,3 +26,14 @@ pub fn read(b: &[u8], files: usize, most: u64) -> Result<Vec<(String, Vec<u8>)>>
     } Ok(out)
 }
 pub fn safe_name(n: &str) -> bool { let b = n.as_bytes(); !(b.len() > 1 && b[0].is_ascii_alphabetic() && b[1] == b':') && n.split(['/', '\\']).all(|s| !s.is_empty() && s != "..") && !n.chars().any(|c| c < ' ' || "<>:\"|?*".contains(c)) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn what_goes_in_comes_out() { let e = vec![("a.txt".to_string(), "çok ".repeat(5000).into_bytes()), ("b/c.bin".to_string(), (0..=255).collect()), ("boş".to_string(), vec![])]; assert_eq!(read(&write(&e).unwrap(), 10, 1 << 20).unwrap(), e); }
+    /// A pack comes from other people: nothing in it may land outside the folder it is unpacked to, nor fill the disk.
+    #[test] fn a_pack_cannot_reach_out_of_its_folder() {
+        for n in ["../x", "a/../../x", "/etc/x", "C:/x", "c:x", "a\\..\\x", "a//b", ""] { assert!(!safe_name(n), "{n}"); assert!(!read(&write(&[(n.to_string(), b"x".to_vec())]).unwrap_or_default(), 10, 1000).is_ok_and(|l| l.iter().any(|e| e.0 == n)), "{n}"); }
+        assert!(safe_name("skills/çeviri/SKILL.md")); let big = write(&[("a".into(), vec![0; 100_000])]).unwrap(); assert!(read(&big, 10, 50_000).is_err()); assert!(read(&write(&[("a".into(), vec![1]), ("b".into(), vec![1])]).unwrap(), 1, 1000).is_err()); for cut in [0, 10, big.len() / 2, big.len() - 5] { assert!(read(&big[..cut], 10, 1 << 20).is_err()); }
+    }
+}

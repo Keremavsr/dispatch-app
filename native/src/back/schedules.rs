@@ -47,7 +47,7 @@ pub fn access(from: &str, agents: &Value) -> Value {
 
 pub struct Store { dir: PathBuf }
 fn view(s: &Value) -> Value { let mut v = s.clone(); v["when"] = describe(s).into(); v }
-fn find(all: &[Value], id: &str) -> Result<usize> { all.iter().position(|s| text(s, "id") == id || text(s, "id").starts_with(id)).ok_or_else(|| anyhow!("No schedule {id}.")) }
+fn find(all: &[Value], id: &str) -> Result<usize> { all.iter().position(|s| !id.is_empty() && text(s, "id").starts_with(id)).ok_or_else(|| anyhow!("No schedule {id}.")) }
 /// What the form gives, checked: interval, time of day, single time.
 fn timing(i: &Value, none: &str, both: &str) -> Result<(i64, String, i64)> {
     let (ms, at) = (parse_every(text(i, "every"))?, parse_at(text(i, "at"))?); if ms == 0 && at.is_null() { bail!("{none}") } let once = num(&at, "once"); if once != 0 && ms != 0 { bail!("{both}") }
@@ -89,4 +89,25 @@ impl Store {
         })
     }
     pub fn run_now(&self, id: &str) -> Result<Value> { self.update(id, |s| { match text(s, "status") { "pending" => bail!("Approve it first."), "done" => bail!("It already ran."), _ => {} } s["status"] = "active".into(); s["next"] = now().into(); Ok(()) }) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn store() -> (Store, PathBuf) { let d = std::env::temp_dir().join(format!("dispatch schedules {}", super::super::js::hex(4))); std::fs::create_dir_all(&d).unwrap(); (Store::new(&d), d) }
+    fn change(d: &Path, f: impl FnOnce(&mut Value)) { let file = d.join("schedules.json"); let mut v = read_json(&file).unwrap(); f(&mut v[0]); write_json(&file, &v).unwrap(); }
+    #[test] fn runs_missed_while_dispatch_was_closed_run_once() {
+        let (s, d) = store(); let id = text(&s.add(&json!({ "task": "video", "every": "1d", "at": "09:00" }), &json!({ "by": "you", "approved": true })).unwrap(), "id").to_string();
+        assert!(s.due(now()).unwrap().is_empty()); change(&d, |x| x["next"] = (now() - 3 * DAY).into()); assert_eq!(s.due(now()).unwrap().len(), 1); assert!(s.due(now()).unwrap().is_empty(), "three missed days are one run");
+        let x = s.get(&id).unwrap(); let next = num(&x, "next"); assert!(next > now() && next <= now() + DAY); assert_eq!((num(&x, "runs"), text(&x, "when")), (1, "every day at 09:00")); let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test] fn a_single_run_is_done_after_it_and_one_that_waits_for_approval_does_not_run() {
+        let (s, d) = store(); let far = json!({ "task": "x", "why": "y", "at": "2099-01-01 10:00" }); let id = text(&s.add(&far, &json!({ "by": "lead", "approved": false })).unwrap(), "id").to_string();
+        change(&d, |x| x["next"] = 1.into()); assert!(s.due(now()).unwrap().is_empty() && s.run_now(&id).is_err()); s.set_status(&id, "active").unwrap(); change(&d, |x| x["next"] = 1.into());
+        assert_eq!(s.due(now()).unwrap().len(), 1); assert_eq!(text(&s.get(&id).unwrap(), "status"), "done"); assert!(s.due(i64::MAX).unwrap().is_empty() && s.run_now(&id).is_err()); let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test] fn what_is_no_time_is_refused_and_no_id_is_no_schedule() {
+        for x in ["1m", "x", "5", "-5m"] { assert!(parse_every(x).is_err(), "{x}"); } for x in ["24:00", "9", "12:60", "2026-13-01 10:00", "tomorrow", "2026-1-1 10:00"] { assert!(parse_at(x).is_err(), "{x}"); } assert_eq!(parse_every("2 h").unwrap(), 7_200_000); assert_eq!(parse_at("9:05").unwrap()["time"], "09:05");
+        let (s, d) = store(); let me = json!({ "by": "you", "approved": true }); assert!(s.add(&json!({ "task": "x", "at": "2020-01-01 10:00" }), &me).is_err(), "in the past"); s.add(&json!({ "task": "x", "every": "1h" }), &me).unwrap(); assert!(s.remove("").is_err()); assert_eq!(s.list().len(), 1); let _ = std::fs::remove_dir_all(&d);
+    }
 }

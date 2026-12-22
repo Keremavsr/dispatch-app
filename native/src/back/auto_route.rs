@@ -7,6 +7,9 @@ use std::path::PathBuf;
 const PROVIDERS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 const TEN_MIN: i64 = 600_000;
+/// The workers started lately, for each settings folder. Every open project has an engine of its own, but they all use the same
+/// limits: a worker of one project counts for the next one of another too.
+static SPAWNS: std::sync::Mutex<Vec<(PathBuf, i64, String)>> = std::sync::Mutex::new(Vec::new());
 fn automatic(levels: &[String], want: &str) -> Option<String> {
     let order = match want {
         "xhigh" => ["xhigh", "high", "medium", "low"],
@@ -372,6 +375,15 @@ impl Engine {
         Ok(c)
     }
 
+    pub(crate) fn spawned(&self, provider: &str) {
+        SPAWNS.lock().unwrap().push((self.global_dir(), now(), provider.into()));
+    }
+    fn recent(&self, provider: &str) -> usize {
+        let (dir, stamp) = (self.global_dir(), now());
+        let mut all = SPAWNS.lock().unwrap();
+        all.retain(|(_, at, _)| stamp - *at < TEN_MIN);
+        all.iter().filter(|(d, _, p)| *d == dir && p == provider).count()
+    }
     fn choose_route(&mut self, t: &Value, unknown: &mut Vec<String>) -> Option<Pick> {
         let c = self.routing_config.clone();
         let mode = s(&c["mode"]);
@@ -393,7 +405,7 @@ impl Engine {
         let mut best: Option<Pick> = None;
         let stamp = now();
 
-        self.recent_spawns.retain(|(at, _)| stamp - *at < TEN_MIN);
+
         for p in PROVIDERS {
             if c[p] == false || !self.provider_enabled(p) || !self.provider_installed(p) {
                 continue;
@@ -432,7 +444,7 @@ impl Engine {
                     a.provider == p && (self.is_working(name) || !a.queue.is_empty())
                 })
                 .count();
-            let recent = self.recent_spawns.iter().filter(|(_, id)| id == p).count();
+            let recent = self.recent(p);
             let account_dir = acct.as_ref().and_then(|a| a["dir"].as_str());
             #[cfg(test)]
             let test_dir = ctx.home.join(format!(".{p}"));
@@ -539,6 +551,48 @@ mod tests {
         assert!(pick(&v).is_none());
     }
 
+    /// With the same limits everywhere nobody is preferred: not by its place in the list, nor by how hard the work is.
+    #[test]
+    fn equal_limits_are_shared_equally() {
+        let at = now();
+        let models = [
+            json!(["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]),
+            json!(["gpt-luna", "gpt-terra", "gpt-sol", "gpt-astra"]),
+            json!(["gemini-4-hydrogen-low", "gemini-flash-low", "gemini-neon", "gemini-neon-high"]),
+        ];
+        for level in 1..=4 {
+            for still_working in [false, true] {
+                let mut got = [0usize; 3];
+                for _ in 0..9 {
+                    let mut best: Option<(usize, f64)> = None;
+                    for (i, p) in PROVIDERS.iter().enumerate() {
+                        let v = if *p == "antigravity" { agy(at) } else { usage(at, 85., 4., 85.) };
+                        let load = if still_working { got[i] } else { 0 };
+                        let Some(x) = provider_pick(p, &models[i], &v, at, level, "balanced", load, got[i], &mut vec![]) else { continue };
+                        if best.is_none_or(|(_, score)| x.score > score) {
+                            best = Some((i, x.score));
+                        }
+                    }
+                    got[best.expect("somebody has room").0] += 1;
+                }
+                assert_eq!(got, [3, 3, 3], "level {level}, still working: {still_working}");
+            }
+        }
+    }
+    /// The one with more left gets more, and one that is nearly empty gets nothing.
+    #[test]
+    fn more_room_means_more_work() {
+        let at = now();
+        let left = [97., 60., 3.];
+        let mut got = [0usize; 3];
+        for _ in 0..9 {
+            let best = (0..3)
+                .filter_map(|i| rank("codex", "gpt-sol", &usage(at, left[i], 4., left[i]), at, 3, got[i], 0).map(|x| (i, x.score)))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            got[best.unwrap().0] += 1;
+        }
+        assert!(got[0] > got[1] && got[1] > 0 && got[2] == 0, "{got:?}");
+    }
     #[test]
     fn excludes_invalid_readings_and_charges_concurrent_work() {
         let at = now();
@@ -840,14 +894,20 @@ mod tests {
             if picked["provider"] == "codex" {
                 assert_eq!(picked["model"], "gpt-7-sol");
             }
-            e.recent_spawns.push((at, s(&picked["provider"])));
+            e.spawned(&s(&picked["provider"]));
+        }
+        // Another project of the same user has an engine of its own; it goes on where this one is.
+        let other = root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        let (mut e2, _) = crate::back::engine::isolated_test_engine(&root, PathBuf::new());
+        e2.demo = true;
+        e2.routing_config = e.routing_config.clone();
+        for _ in 0..3 {
+            let picked = e2.route_worker(requested.clone());
+            e2.spawned(&s(&picked["provider"]));
         }
         for p in PROVIDERS {
-            assert!(
-                e.recent_spawns.iter().any(|(_, id)| id == p),
-                "{:?}",
-                e.recent_spawns
-            )
+            assert_eq!((e.recent(p), e2.recent(p)), (2, 2), "{p}")
         }
         e.routing_config["codex"] = false.into();
         e.routing_config["claude"] = false.into();

@@ -14,7 +14,7 @@ struct Row { key: u64, id: String, mine: bool, from: String, to: String, text: S
 struct Drop { name: String, dir: bool, mention: bool, over: bool }
 /// The message box grows up to this many lines, then it scrolls.
 const ROWS: usize = 9;
-pub struct Chat { sending: bool, ticking: bool, drop: Option<Drop>, store: Entity<Store>, agent: String, rows: Vec<Row>, scroller: Entity<MessageScrollerState>, input: Entity<TextareaState>, next: u64, tail: bool, opened: Instant, sent: u64, copied: Option<u64>, files: Vec<PathBuf>, strip: Option<Entity<Strip>>, voice: Voice,
+pub struct Chat { sending: bool, ticking: bool, /* nothing of the chat's own lies over the end of the conversation: not the message box while it is scrolled up, not the list for "@" */ pub(super) bare: bool, drop: Option<Drop>, store: Entity<Store>, agent: String, rows: Vec<Row>, scroller: Entity<MessageScrollerState>, input: Entity<TextareaState>, next: u64, tail: bool, opened: Instant, sent: u64, copied: Option<u64>, files: Vec<PathBuf>, strip: Option<Entity<Strip>>, voice: Voice,
     /// What is open (a turn, a step, a folded message), what is closing, and how tall each one is.
     pub(super) shown: HashSet<u64>, pub(super) shut: HashMap<u64, Instant>, pub(super) heights: RefCell<HashMap<u64, Rc<Cell<f32>>>>, pub(super) notes: HashMap<u64, (String, Entity<TextViewState>)>,
     pics: HashMap<String, Load>, question: Option<Entity<Question>>, mention: Entity<Mention>, at_sign: Option<usize>, jump: u64,
@@ -79,7 +79,7 @@ impl Chat {
             cx.observe(&scroller, |_, _, cx| cx.notify()), cx.observe(&input, |_, i, cx| i.update(cx, |i, cx| { let color = Some(t(cx).link); let l = link_spots(&i.value()).into_iter().map(|r| input::TextDecoration::new(r, HighlightStyle { color, ..Default::default() })).collect(); i.set_decorations(l, cx); })), cx.subscribe_in(&mention, window, |s: &mut Self, _, e: &Picked, w, cx| s.insert(&e.0, w, cx)),
             cx.subscribe_in(&input, window, |s: &mut Self, _, e: &InputEvent, w, cx| match e { InputEvent::PressEnter { shift: false, .. } => s.submit(w, cx), InputEvent::Change => s.typed(cx), _ => {} }),
         ];
-        let place = store.read(cx).project.clone(); let mut s = Self { place, drafts: HashMap::new(), sending: false, ticking: false, drop: None, store, agent: String::new(), rows: vec![], scroller, input, next: 0, tail: false, opened: Instant::now(), sent: 0, copied: None, files: vec![], strip: None, voice: Voice::default(), shown: HashSet::new(), shut: HashMap::new(), heights: RefCell::default(), notes: HashMap::new(), pics: HashMap::new(), question: None, mention, at_sign: None, jump: 0, _subs: subs };
+        let place = store.read(cx).project.clone(); let mut s = Self { place, drafts: HashMap::new(), sending: false, ticking: false, bare: true, drop: None, store, agent: String::new(), rows: vec![], scroller, input, next: 0, tail: false, opened: Instant::now(), sent: 0, copied: None, files: vec![], strip: None, voice: Voice::default(), shown: HashSet::new(), shut: HashMap::new(), heights: RefCell::default(), notes: HashMap::new(), pics: HashMap::new(), question: None, mention, at_sign: None, jump: 0, _subs: subs };
         s.sync(window, cx); s
     }
     pub fn focus(&self, window: &mut Window, cx: &mut App) { self.input.update(cx, |i, cx| i.focus(window, cx)); }
@@ -296,7 +296,7 @@ fn allowed(core: &crate::core::Core, src: &str) -> anyhow::Result<PathBuf> { if 
 
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        motion::layer_clear("chat"); self.bare = self.at_sign.is_none() && !self.scroller.read(cx).is_scrolled_up(); let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
         let th = t(cx); let me = cx.entity(); let store = self.store.read(cx); let speaking = self.voice.phase; let has = speaking == Phase::On || !self.files.is_empty() || !self.input.read(cx).value().trim().is_empty(); let live = store.working(&self.agent); let store_since = store.trails.get(&self.agent).filter(|t| t.live).map(|t| t.since); let blank = self.rows.is_empty() && !self.tail;
         // One clock for the time of the turn, however often the chat is drawn.
         if live && !self.ticking { self.ticking = true; cx.spawn(async move |this, cx| loop { cx.background_executor().timer(Duration::from_secs(1)).await; if !this.update(cx, |s, cx| { s.ticking = s.store.read(cx).working(&s.agent); cx.notify(); s.ticking }).unwrap_or(false) { return } }).detach(); }
@@ -337,7 +337,7 @@ impl Render for Chat {
                 .child(row().gap(px(6.)).ml(px(-8.)).child(round("attach", "paperclip", "Attach files", cx).on_click(cx.listener(|s, _, w, cx| s.attach(w, cx)))).child(row().id("recipient").control("Recipient").gap(px(5.)).h(px(30.)).px(px(12.)).rounded_full().bg(th.surface).cursor_pointer().soft(th.hover).text_size(px(13.)).child(div().text_color(th.text_3).child(crate::lang::literal("To"))).child(div().font_weight(FontWeight::MEDIUM).child(self.agent.clone())).child(div().pl(px(5.)).child(icon("chevron-down", 11., th.text_3))).on_click(cx.listener(|_, e: &ClickEvent, _, cx| cx.emit(Recipients(e.position())))))
                     .child(div().flex_1().min_w_0().truncate().text_right().text_size(px(12.)).text_color(th.text_3).when(speaking == Phase::Off, |d| d.child(crate::lang::literal("Enter to send · Shift Enter for new line"))))
                     .when(live, |d| d.child(motion::slide(row().id("stop").control("Stop").gap(px(6.)).h(px(32.)).px(px(12.)).rounded_full().bg(th.selected).cursor_pointer().text_size(px(12.5)).hover(|s| s.bg(th.line_strong)).child(icon("stop", 13., th.text)).child(tr("Stop")).on_click(move |_, _, cx| { let a = agent.clone(); stop.update(cx, |s, cx| s.act("agent:interrupt", serde_json::json!([a]), cx)); }), "stop-in", 12., 0, cx)))
- .child(mic).child(send)).when_some(store_since, |d, at| d.child(motion::snake("snake", th.shape.lg, at))).child(hint)))
+ .child(mic).child(send)).when_some(store_since, |d, at| d.child(motion::snake("chat", !cx.has_active_drag(), th.shape.lg, at))).child(hint)))
     }
 }
 

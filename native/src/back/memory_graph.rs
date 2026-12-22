@@ -122,3 +122,25 @@ impl Memory for Graph {
     /// One change at a time, also between programs.
     fn change(&self, f: &mut dyn FnMut(&mut Data) -> Result<Value>) -> Result<Value> { let mut lock = self.file.as_os_str().to_owned(); lock.push(".lock"); let _held = Lock::normal(Path::new(&lock))?; let mut d = self.load()?; let r = f(&mut d)?; self.save(&d)?; Ok(r) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn graph() -> (PathBuf, PathBuf) { let d = std::env::temp_dir().join(format!("dispatch memory {}", js::hex(4))); fs::create_dir_all(&d).unwrap(); let f = d.join("m.jsonl"); (d, f) }
+    /// The boss, the window and other programs write the same file: no fact may get lost.
+    #[test] fn many_writers_lose_nothing() {
+        let (d, f) = graph(); Graph::new(&f).create_entities(&[json!({ "name": "user", "entityType": "user", "observations": [] })]).unwrap();
+        let l: Vec<_> = (0..8).map(|w| { let f = f.clone(); std::thread::spawn(move || for i in 0..5 { Graph::new(&f).add_observations(&[json!({ "entityName": "user", "contents": [format!("yazar {w} söz {i}")] })]).unwrap(); }) }).collect(); for t in l { t.join().unwrap(); }
+        assert_eq!(Graph::new(&f).load().unwrap().entities[0].facts.len(), 40); assert!(!d.join("m.jsonl.lock").exists()); let _ = fs::remove_dir_all(&d);
+    }
+    #[test] fn a_line_nobody_can_read_and_fields_of_a_newer_version_stay() {
+        let (d, f) = graph(); fs::write(&f, "{\"type\":\"entity\",\"name\":\"a\",\"entityType\":\"t\",\"observations\":[\"x\"],\"later\":7}\n{broken\n").unwrap(); let g = Graph::new(&f);
+        g.add_observations(&[json!({ "entityName": "a", "contents": ["y", "x"] })]).unwrap(); let t = fs::read_to_string(&f).unwrap(); assert!(t.contains("{broken") && t.contains("\"later\":7") && t.contains(r#"["x","y"]"#), "{t}");
+        assert!(g.add_observations(&[json!({ "entityName": "nobody", "contents": ["z"] })]).is_err()); assert_eq!(fs::read_to_string(&f).unwrap(), t, "a change that fails writes nothing"); let _ = fs::remove_dir_all(&d);
+    }
+    /// A program that was ended while it wrote leaves its lock behind; that must not hold up the others for half a minute.
+    #[test] fn the_lock_of_a_program_that_is_gone_is_taken_over() {
+        let (d, f) = graph(); let mut c = std::process::Command::new(if cfg!(windows) { "whoami" } else { "true" }).stdout(std::process::Stdio::null()).spawn().unwrap(); let pid = c.id(); c.wait().unwrap(); drop(c);
+        fs::write(d.join("m.jsonl.lock"), json!({ "pid": pid, "hostname": computer(), "token": "x" }).to_string()).unwrap(); let t = Instant::now(); Graph::new(&f).create_entities(&[json!({ "name": "a", "entityType": "t", "observations": [] })]).unwrap(); assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed()); let _ = fs::remove_dir_all(&d);
+    }
+}

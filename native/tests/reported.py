@@ -2,7 +2,7 @@
 Off screen, with two made-up projects and stand-in agents; `sh tools/check.sh` runs all of them."""
 import sys,os,time,json,shutil,subprocess
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0,os.path.join(root,'tools'))
-names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model']
+names=['drafts','links','long-text','switch','behind','scroll-up','frames','remember','question','video','tools','model','new-chat','first-look','moving','late-step','leave-new-chat']
 if len(sys.argv)!=2:
     todo=sys.argv[1:] or names; bad=0; runs={}
     while todo or runs:
@@ -27,7 +27,9 @@ def play(*lines):
 step=lambda i:{'kind':'tool','id':f's{i}','tool':'Bash','act':'run','target':f'cargo check {i}','detail':{'text':'x'}} if i%3 else {'kind':'text','id':f't{i}','text':f'Step {i}: reading the code and checking the lines.'}
 work=[(200,'activity',{'turn':True,'steps':[step(i) for i in range(12)]}),(50,'status-line',{'word':'Thundering','tokens':'↓ 7 tokens'})]
 if name in('scroll-up','frames'): play(*work,*[(400,'activity',{'steps':[step(i)]}) for i in range(12,60)])
-if name=='switch': play(*work)
+if name in('switch','new-chat','moving'): play(*work)
+if name=='late-step': play(*work,(1500,'activity',{'turn':False}),(2500,'activity',{'steps':[step(13)]}))
+if name=='first-look': os.environ['DISPATCH_TEST_HOOK']='1'; put(B+'/.dispatch/log.jsonl',''.join(json.dumps({'id':f'm{k}','from':'boss' if k%2 else 'you','to':'you' if k%2 else 'boss','text':f'Armut sozu {k}.','kind':'send','time':'2026-12-19T12:00:00.000Z'})+'\n' for k in range(8)))
 if name=='long-text':
     import wave,struct,math
     w=wave.open(H+'/ses.wav','w'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b''.join(struct.pack('<h',int((9000*math.sin(i*.09)*abs(math.sin(i*.0006)) if 8000<i<40000 else 0)+20*math.sin(i*1.7))) for i in range(48000))); w.close(); os.environ.update(DISPATCH_TEST_HOOK='1',DISPATCH_NATIVE_MIC_FILE=H+'\\ses.wav')
@@ -71,6 +73,31 @@ def long_text():
     st('click id:mic'); time.sleep(6); st('away'); now=area(); check('spoken words do not move what is read',far(top,now)<60,far(top,now)); st(f'scroll {x} {y} 0 -3000'); st('away'); time.sleep(.6); check('and they are at the end',far(area(),end)>100)
 def switch():
     say('basla'); st('key enter'); st('see label:"Steps"'); time.sleep(1); tab('armut'); check('the other project is not working',a.bounds('label:"Steps"') is None); tab('elma'); check('the steps are there at once',a.bounds('label:"Steps"') is not None)
+def new_chat():
+    # After "New chat" the window kept the old conversation's name: the next look at another project then took this one for a stranger and dropped what the agent was doing.
+    st('click id:new-chat'); st('see id:confirm-yes'); st('click id:confirm-yes'); time.sleep(3); say('basla'); st('key enter'); st('see label:"Steps"'); time.sleep(1); tab('armut'); time.sleep(1); tab('elma')
+    check('the steps are there at once, also in a new chat',a.bounds('label:"Steps"') is not None); time.sleep(3); check('and they stay',a.bounds('label:"Steps"') is not None); check('with the message',a.bounds('label:"basla"') is not None)
+def first_look():
+    # A project that was not in front since the start: what was said there and what its agent does are there the moment it is shown, not read anew.
+    time.sleep(4); open(H+'/hook.txt','a',encoding='utf8').write(json.dumps(['tab',{'path':B,'channel':'activity','value':{'name':'boss','turn':True,'steps':[step(i) for i in range(6)]}}])+'\n'); time.sleep(.6)
+    st('click label:"armut"'); check('what was said is there at once',a.bounds('label:"Armut sozu 7."') is not None); time.sleep(.5); check('and what the agent does',a.bounds('label:"Steps"') is not None); time.sleep(3); check('and it stays',a.bounds('label:"Steps"') is not None); check('with the words',a.bounds('label:"Armut sozu 7."') is not None)
+def moving():
+    # What moves while an agent works lies in a thin layer: the app under it is not drawn again for it, and nothing of it shines through what lies over the chat.
+    say('basla'); st('key enter'); st('see label:"Steps"'); st('away'); time.sleep(3)
+    rows=lambda:[l.split() for l in open(a.frames).read().split('\n')[:-1]]; n=len(rows()); time.sleep(5); r=rows()[n:]; drawn=sum(x[2]=='1' for x in r)/max(1,len(r)); check('it moves',len(r)>50,len(r)); check('without drawing the app each time',drawn<.4,f'{drawn:.0%} of {len(r)}')
+    b=a.bounds('label:"Steps"'); light=lambda:pic(180,b[1]-4,420,b[3]+8); one=light(); moved=0
+    for _ in range(8): time.sleep(.15); moved=max(moved,far(one,light()))
+    check('the light runs over the words',moved>0,moved); st('click '+BOX); st('type @'); time.sleep(1); m=a.bounds('id:mic'); lies=lambda:pic(130,b[1]-20,900,b[3]+40); one=lies(); worst=0
+    for _ in range(10): time.sleep(.15); worst=max(worst,far(one,lies()))
+    check('not over the list for "@"',worst==0,worst); st('key escape')
+def late_step():
+    # Steps that come after the end of a turn was told mean that the agent goes on.
+    say('basla'); st('key enter'); st('see id:stop'); st('gone id:stop'); st('see id:stop')
+def leave_new_chat():
+    # A new chat is made while the user already looks at another project: that one keeps its conversation, and the new chat is empty.
+    say('elmada biter'); st('key enter'); st('see label:"Received: elmada biter"'); tab('armut'); say('armutta kalir'); st('key enter'); st('see label:"Received: armutta kalir"'); tab('elma')
+    st('click id:new-chat'); st('see id:confirm-yes'); st('click id:confirm-yes'); st('click label:"armut"'); time.sleep(4); check('the other project keeps its words',a.bounds('label:"Received: armutta kalir"') is not None); tab('elma'); time.sleep(1); check('the new chat is empty',a.bounds('label:"Received: elmada biter"') is None)
+    say('yeni soz'); st('key enter'); st('see label:"Received: yeni soz"'); tab('armut'); tab('elma'); check('and keeps what is said in it',a.bounds('label:"Received: yeni soz"') is not None)
 def behind():
     say('selam'); st('key enter'); st('click label:"armut"'); time.sleep(3); check('the answer stays out of the other chat',a.bounds('label:"Received: selam"') is None); tab('elma'); check('it is there on return',a.bounds('label:"Received: selam"') is not None)
 def scroll_up():

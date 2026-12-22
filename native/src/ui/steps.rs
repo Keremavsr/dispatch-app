@@ -35,8 +35,8 @@ fn glyph(s: &Step) -> &'static str { match s.act.as_str() { "edit" => "edit", "w
 fn opens(s: &Step) -> bool { ["diff", "command", "text"].iter().any(|k| s.detail[*k].as_str().is_some_and(|x| !x.is_empty())) || s.output.as_ref().is_some_and(|x| !x.is_empty()) }
 pub fn took(d: Duration) -> String { let s = d.as_secs_f64().round() as u64; if s < 60 { format!("{s}s") } else { format!("{}m {}s", s / 60, s % 60) } }
 
-/// The small star the CLIs turn while they think. (No U+2733 here: Windows draws that one as a green emoji.)
-fn spark(color: Hsla) -> impl IntoElement { const S: [&str; 10] = ["·", "✢", "✱", "✶", "✻", "✽", "✻", "✶", "✱", "✢"]; row().relative().top(px(-1.5)).w(px(14.)).h(px(16.)).flex_none().justify_center().text_size(px(14.)).line_height(px(16.)).text_color(color).with_animation("spark", Animation::new(Duration::from_millis(1300)).repeat().with_steps(10), |e, v| e.child(S[(v * 10. + 0.05) as usize % 10])) }
+/// The small star the CLIs turn while they think.
+fn spark(color: Hsla, free: bool) -> impl IntoElement { div().relative().top(px(-1.5)).w(px(14.)).h(px(16.)).flex_none().text_size(px(14.)).line_height(px(16.)).child(motion::star("chat", free, color)) }
 fn turning(id: u64, color: Hsla) -> impl IntoElement { crate::motion::ring(("spin", id), 11., color) }
 
 pub struct Turn<'a> { pub key: u64, pub steps: &'a [Step], pub live: bool, pub since: Instant, pub took: Option<Duration> }
@@ -53,8 +53,8 @@ impl Chat {
     pub(super) fn trail(&self, turn: Turn, who: &str, me: &Entity<Self>, cx: &App) -> AnyElement {
         let th = t(cx); let Turn { key, steps, live, since, took: time } = turn; let head_key = key * 1000 + 999; let open = self.is_open(head_key); let tools = steps.iter().filter(|s| s.kind == "tool").count();
         let word = if live && self.is_starting(cx) { format!("Starting {}", super::pages::provider_name(who)) } else { match steps.last().map(|s| s.kind.as_str()) { None | Some("thinking") => "Thinking", Some("tool") => "Working", _ => "Writing" }.to_string() }; let (word, tokens) = self.own_words(who, cx).filter(|_| live && !self.is_starting(cx)).unwrap_or((word, String::new())); let m = me.clone(); let any = !steps.is_empty();
-        let mark = if !live { icon("check", 14., th.text_3).into_any_element() } else if who == "claude" { spark(th.agents[0]).into_any_element() } else { motion::pulse(div().child(provider(who, 14.)), "trail-icon", 0.45, 1400).into_any_element() };
-        let title = if live { gpui_kit::component::shimmer::ShimmerText::new(format!("{word}…")).id("working").text_size(px(13.)).into_any_element() } else { div().font_weight(FontWeight::MEDIUM).child(time.filter(|t| t.as_secs() > 0).map_or("Done".to_string(), |t| format!("Worked for {}", took(t)))).into_any_element() };
+        let free = self.bare; let mark = if !live { icon("check", 14., th.text_3).into_any_element() } else if who == "claude" { spark(th.agents[0], free).into_any_element() } else { div().relative().flex_none().child(provider(who, 14.)).child(motion::veil("chat", "trail-icon", free, th.surface, 0.45, 1400)).into_any_element() };
+        let title = if live { let word = SharedString::from(format!("{word}…")); div().relative().min_w_0().text_size(px(13.)).child(word.clone()).child(motion::shine("chat", word, free, cx)).into_any_element() } else { div().font_weight(FontWeight::MEDIUM).child(time.filter(|t| t.as_secs() > 0).map_or("Done".to_string(), |t| format!("Worked for {}", took(t)))).into_any_element() };
         let head = row().id(("trail-head", key)).control("Steps").group("trail").gap(px(7.)).h(px(24.)).text_size(px(13.)).text_color(th.text_2).when(any, |d| d.cursor_pointer().hover(|s| s.text_color(th.text)).on_click(move |_, _, cx| m.update(cx, |s, cx| s.flip(head_key, cx)))).child(mark).child(title)
             .when(live, |d| d.child(mono(took(since.elapsed()), 11.5, cx).text_color(th.text_3))).when(!tokens.is_empty(), |d| d.child(mono(format!("· {tokens}"), 11.5, cx).text_color(th.text_3))).when(tools > 0, |d| d.child(mono(format!("· {tools} {}", if tools == 1 { "step" } else { "steps" }), 11.5, cx).text_color(th.text_3))).when(any, |d| d.child(self.chevron(head_key, open, -90., 0., th.text_3, cx)));
         let groups = group(steps);

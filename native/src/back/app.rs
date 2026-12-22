@@ -61,7 +61,7 @@ impl Strip for AppStrip {
 }
 
 /// What the window wants to know of a project that is not in front.
-const BEHIND: &[&str] = &["message", "activity", "attention", "question", "status-line", "starting", "context", "enlisted", "agent-action", "agent-setting-applied"];
+const BEHIND: &[&str] = &["message", "activity", "attention", "question", "status-line", "starting", "context", "enlisted", "agent-action", "agent-setting-applied", "operation-reset"];
 /// One project tab's link to the app.
 struct TabHost { app: Weak<App>, id: u64 }
 impl TabHost { fn app(&self) -> Option<Arc<App>> { self.app.upgrade() } }
@@ -504,7 +504,7 @@ impl App {
             "custom-tools:choose-folder" => self.pick(json!({ "mode": "open", "title": "Folder to run it in", "folder": true })).map_or(Value::Null, Value::from),
             "update:status" => self.updater.status(),
             "update:check" => self.updater.check(),
-            "update:install" => { let ok = self.updater.install(); if ok { self.st.lock().unwrap().quitting = true; let me = self.arc(); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(50)); (me.emit)("core:quit", Value::Null); }); } json!(ok) }
+            "update:install" => { let ok = self.updater.install(); if !ok && let Some(e) = self.updater.status()["error"].as_str().filter(|e| !e.is_empty()) { return Some(Err(anyhow!("{e}"))) } if ok { self.st.lock().unwrap().quitting = true; let me = self.arc(); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(50)); (me.emit)("core:quit", Value::Null); }); } json!(ok) }
             "voice:capture" => { self.st.lock().unwrap().voice_capture = js::truthy(&arg(a, 0)); let me = self.arc(); std::thread::spawn(move || me.register_voice_key()); json!(true) }
             "desk:answer" => { if let Some(t) = self.asked.lock().unwrap().remove(&s(&arg(a, 0))) { let _ = t.send(arg(a, 1)); } json!(true) }
             "desk:event" => { let me = self.arc(); let (n, v) = (s(&arg(a, 0)), arg(a, 1)); std::thread::spawn(move || me.desk_event(&n, &v)); json!(true) }
@@ -575,7 +575,10 @@ impl App {
             std::thread::sleep(Duration::from_millis(100));
             let t = std::fs::read_to_string(h.dir.join("hook.txt")).unwrap_or_default(); let l: Vec<&str> = t.split('\n').filter(|x| !x.is_empty()).collect();
             while done < l.len() { let v: Value = serde_json::from_str(l[done]).unwrap_or_default(); done += 1; let op = s(&v[0]);
-                match op.as_str() { "tell" => (me.emit)("desk", v[1].clone()), "voice-key" => me.on_voice_key(true), _ => me.desk_event(&op, &v[1]) } }
+                match op.as_str() { "tell" => (me.emit)("desk", v[1].clone()),
+                    // News of a project, as its agents would bring it.
+                    "tab" => if let Some(t) = me.tabs().into_iter().find(|t| same(&t.info().workspace, &s(&v[1]["path"]))) { me.tab_event(t.id, &s(&v[1]["channel"]), v[1]["value"].clone()) },
+                    "voice-key" => me.on_voice_key(true), _ => me.desk_event(&op, &v[1]) } }
         } });
     }
     fn begin(&self) {
@@ -630,10 +633,15 @@ impl App {
         { let mut st = self.st.lock().unwrap(); if st.restored { return false } st.restored = true; }
         let active = self.st.lock().unwrap().active;
         for t in self.tabs().into_iter().filter(|t| Some(t.id) != active) {
-            if let Ok(info) = t.handle.invoke("info", json!([])) { let id = s(&info["operations"][0]["id"]); if !id.is_empty() && info["needsFolder"] != json!(true) && let Err(e) = t.handle.invoke("operations:resume", json!([id])) { eprintln!("restore {e}"); } }
+            if let Ok(info) = t.handle.invoke("info", json!([])) { let id = s(&info["operations"][0]["id"]); if !id.is_empty() && info["needsFolder"] != json!(true) { match t.handle.invoke("operations:resume", json!([id])) { Ok(r) => self.tab_loaded(t.id, r), Err(e) => eprintln!("restore {e}") } } }
             std::thread::sleep(Duration::from_millis(800));
         }
         true
+    }
+    /// The window gets the conversation of a project behind the one in front too: the first look at it finds everything there.
+    fn tab_loaded(&self, id: u64, r: Value) {
+        let _one = self.front.lock().unwrap(); if self.away.on() || self.st.lock().unwrap().active == Some(id) { return }
+        (self.emit)("tab-loaded", json!({ "id": id, "operation": r["operation"], "messages": r["messages"] }));
     }
     /// Once, on the first start after the old app: what its pages kept for themselves.
     fn move_in(&self) {

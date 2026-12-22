@@ -1,6 +1,7 @@
 click id:settings
 click label:"Notify when the boss finishes"
 click label:"Notify when the boss finishes"
+reach id:zoom-in
 click id:zoom-in
 see label:"110%"
 click id:zoom-reset

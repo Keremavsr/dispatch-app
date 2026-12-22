@@ -126,6 +126,7 @@ impl Render for Memory {
 #[derive(Clone, Copy, PartialEq)] enum Phase { In, Saved, Out }
 pub struct Bubble { place: std::path::PathBuf, store: Entity<Store>, items: Vec<Value>, shown: Option<Value>, phase: Phase, open: bool, over: bool, approved: bool, exact: bool, error: String, ready: bool, turn: usize, nudge: usize, _subs: Vec<Subscription> }
 impl Bubble {
+    pub fn waits(&self) -> bool { self.shown.is_some() }
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subs = vec![cx.observe_in(&store, window, |s: &mut Self, st, w, cx| {
             if !s.ready && st.read(cx).core.is_some() { s.ready = true; s.place = st.read(cx).project.clone(); s.load(w, cx); }

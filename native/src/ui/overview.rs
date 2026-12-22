@@ -41,7 +41,7 @@ impl Overview {
         let tiles = agents.iter().zip(status).enumerate().map(|(i, (a, (busy, need)))| {
             let store = self.store.clone(); let screen = self.screens.entry(a.name.clone()).or_insert_with(|| cx.new(|cx| TerminalView::mini(a.name.clone(), store, cx))).clone(); let (n1, n2) = (a.name.clone(), a.name.clone());
             let (label, c) = match &need { Some(r) => (r.clone(), th.waiting), None if a.stopped => ("Stopped".into(), th.idle), None if busy => ("Working".into(), th.working), None => ("Idle".into(), th.idle) };
-            let dot = div().size(px(6.)).rounded_full().bg(c); let dot = if busy || need.is_some() { motion::pulse(dot, ("tile-dot", i), 0.35, 1600).into_any_element() } else { dot.into_any_element() };
+            let dot = div().size(px(6.)).rounded_full().bg(c); let dot = if busy || need.is_some() { motion::dot(6., c, None, 0.35, 1600).into_any_element() } else { dot.into_any_element() };
             let quiet = |id: &'static str, label: &'static str| { let h = th.hover; let hi = th.text; row().id((id, i)).control(format!("{label} {}", a.name)).h(px(26.)).px(px(14.)).flex_none().rounded_full().cursor_pointer().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).soft(h).hover(move |s| s.text_color(hi)).child(tr(label)) };
             let head = row().h(px(50.)).flex_none().pl(px(16.)).pr(px(10.)).gap(px(8.)).bg(th.raised).rounded_tl(px(22.)).rounded_tr(px(22.)).child({ let (key, who) = (SharedString::from(format!("tile-id-{}", a.name)), a.name.clone()); row().relative().id(("tile-id", i)).gap(px(8.)).flex_none().child(place(key.clone())).on_hover(cx.listener(move |_, h: &bool, _, cx| cx.emit(OverviewEvent::About(who.clone(), *h, placed(&key))))).child(provider(&a.provider, 18.)).child(display(a.name.clone(), 19., cx)) })
                 .child(div().min_w_0().truncate().text_size(px(12.)).text_color(th.text_3).child(a.model.clone())).child(dot).child(div().flex_none().text_size(px(12.5)).text_color(th.text_2).child(tr(label))).child(div().flex_1())
@@ -50,7 +50,7 @@ impl Overview {
             let tile = col().id(("tile", i)).relative().w(px(each)).h(px(high)).rounded(px(22.)).bg(th.term_bg).border_1().border_color(line).hover(move |s| s.border_color(strong).shadow(vec![BoxShadow { color: black().opacity(0.45), offset: point(px(0.), px(22.)), blur_radius: px(50.), spread_radius: px(0.), inset: false }]))
                 .child(head).child(div().flex_1().min_h_0().pl(px(16.)).pt(px(12.)).pb(px(12.)).rounded_bl(px(22.)).rounded_br(px(22.)).child(screen));
             // A working agent's monitor breathes with a soft white ring.
-            let tile = tile.when(busy, |d| d.child(div().absolute().inset_0().rounded(px(22.)).border_2().border_color(th.text.opacity(0.55)).with_animation(("tile-live", i), Animation::new(Duration::from_millis(2400)).repeat().with_max_fps(30.), |e, v| e.opacity(0.5 - 0.5 * (v * std::f32::consts::TAU).cos()))));
+            let tile = tile.when(busy, |d| d.child(motion::breath("overview", ("tile-live", i), 22., 2., th.text.opacity(0.55), 2400)));
             motion::rise(div().flex_none().child(motion::lift(tile, ("tile-lift", i), div(), (0., -3.))), ("tile-in", i), 16., 70 * i.min(3) as u64, cx)
         }).collect::<Vec<_>>();
         let (seen, me) = (self.wide.clone(), cx.entity().downgrade());
@@ -101,7 +101,7 @@ impl Overview {
 }
 impl Render for Overview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let me = cx.entity().downgrade(); let tab = self.tab; let body = match tab { 0 => self.team(window, cx), 1 => self.tasks(cx), _ => self.messages(cx) };
+        motion::layer_clear("overview"); let me = cx.entity().downgrade(); let tab = self.tab; let body = match tab { 0 => self.team(window, cx), 1 => self.tasks(cx), _ => self.messages(cx) };
         col().size_full().child(section_tabs("overview-tab", &["Team", "Tasks", "Messages"], tab, move |i, _, cx| { let _ = me.update(cx, |s, cx| { s.tab = i; if i != 0 { s.screens.clear(); } if i == 1 { s.store.update(cx, |s, cx| s.load_page("tasks:list", cx)); } s.store.update(cx, |_, cx| cx.notify()); cx.notify(); }); }, cx))
             .child(motion::rise(div().flex_1().min_h_0().child(body), ("overview-in", tab), 8., 0, cx))
     }

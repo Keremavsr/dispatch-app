@@ -1080,7 +1080,7 @@ impl Engine {
             let template = if route { self.route_worker(template) } else { template };
             let first_member = !["boss", "you", "user"].contains(&from.as_str()) && !self.roster().iter().any(|a| a["enlistedBy"] == from.as_str());
             self.start_agent(&name, &template, Some(&from), false, true)?;
-            if route { self.recent_spawns.push((now(),s(&template["provider"]))); }
+            if route { self.spawned(&s(&template["provider"])); }
             self.notify("enlisted", json!({ "name": name, "template": template, "enlistedBy": from }));
             if first_member && self.processes.has(&from) { self.send_message(&from, &format!("You now lead a team. {SCHEDULE_HELP} As a team lead, a schedule you add waits until the boss approves it, and you only see your team's schedules."), "dispatch", "", |_, _| {}); }
             let _ = fs::remove_file(file); if !task.is_empty() { self.send_message(&name, &task, &from, "", |_, _| {}); } return Ok(())

@@ -338,3 +338,32 @@ pub fn repo_tools_state(g: &Path, tools: &Value) -> Vec<Value> {
     clean_tools(tools).into_iter().map(|t| { let cmd = s(&t["command"]); let status = if !cmd.is_empty() && portable_command(&cmd).is_none() { "manual" } else if have.get(&s(&t["id"])).is_some_and(|h| js::truthy(&h["cwd"]) && is_dir(Path::new(&s(&h["cwd"])))) { "added" } else { "waiting" }; json!({ "id": t["id"], "name": t["name"], "command": t["command"], "repo": t["repo"], "status": status }) }).collect()
 }
 pub fn repo_list(p: &Pkg) -> Vec<Value> { p.json("repos.json").map(|v| repos::clean(&v["repos"])).unwrap_or_default() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn put(f: PathBuf, d: &str) { fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, d).unwrap(); }
+    /// Made by Python's hashlib.scrypt with the same numbers: a file from another computer, or another version, must stay readable.
+    #[test] fn the_key_is_the_one_every_other_scrypt_makes() { assert_eq!(scrypt(b"correct horse", b"0123456789abcdef").iter().map(|b| format!("{b:02x}")).collect::<String>(), "a6e1c5f30b25e0fe6d47724036c0a579988e41eb3ed39298d8fa076d41293064"); }
+    /// From one computer to another: secrets are in no readable part of the file, a wrong password changes nothing, and what the
+    /// second computer already had stays, or is kept next to it.
+    #[test] fn settings_move_to_another_computer_with_their_secrets() {
+        let dir = std::env::temp_dir().join(format!("dispatch settings {}", js::hex(4))); let (a, b) = (dir.join("a"), dir.join("b")); let (va, vb) = (Seal::new(&dir.join("va")), Seal::new(&dir.join("vb")));
+        put(dir.join("keys/id"), "PRIVATE-KEY-9"); put(a.join("ui.json"), r#"{"accent":"red","terminalShell":"pwsh"}"#); put(a.join("agents/coder.md"), "Çalışkan coder"); put(a.join("memory/global.jsonl"), "{\"type\":\"entity\",\"name\":\"user\",\"observations\":[\"new\"]}\n");
+        put(a.join("servers.json"), &json!([{ "id": "s1", "host": "h", "secret": va.seal("p4ssw0rd-one").unwrap(), "key": dir.join("keys/id") }]).to_string()); put(a.join("telegram.json"), r#"{"token":"tg-secret-77","on":true}"#); put(a.join("remote.json"), r#"{"token":"remote-secret-5","share":true}"#);
+        put(b.join("agents/coder.md"), "mine"); put(b.join("memory/global.jsonl"), "{\"type\":\"entity\",\"name\":\"user\",\"observations\":[\"old\"]}\nnot json, kept\n"); put(b.join("servers.json"), r#"[{"id":"mine","host":"x"}]"#);
+        let make = |password: &str| build(&Build { global_dir: a.clone(), password: password.into(), vault: &va, local: json!({ "dispatch.lang": "tr", "other": "x" }), app_version: "1".into(), host: "A".into(), extra_tools: vec![], repos: json!({}) }); assert!(make("abc").is_err(), "too short a password");
+        let (file, _) = make("doğru parola").unwrap(); let p = open(&file).unwrap();
+        for (n, d) in &p.entries { let t = String::from_utf8_lossy(d); for secret in ["p4ssw0rd-one", "PRIVATE-KEY-9", "tg-secret-77", "remote-secret-5"] { assert!(!t.contains(secret), "{secret} can be read in {n}"); } }
+        let go = |password: &str| apply(&p, &Apply { global_dir: b.clone(), password: password.into(), vault: &vb, projects_root: String::new(), home: dir.join("home"), clone_repos: false });
+        assert!(go("yanlış parola").unwrap_err().to_string().contains("Wrong password")); assert_eq!(fs::read_to_string(b.join("agents/coder.md")).unwrap(), "mine"); assert!(!b.join("telegram.json").exists());
+        let done = go("doğru parola").unwrap(); let servers = read_json(&b.join("servers.json")).unwrap(); let l = servers.as_array().unwrap(); assert_eq!(l.iter().map(|x| s(&x["id"])).collect::<Vec<_>>(), ["mine", "s1"]); assert_eq!(vb.open(&s(&l[1]["secret"])).unwrap(), "p4ssw0rd-one"); assert_eq!(fs::read_to_string(s(&l[1]["key"])).unwrap(), "PRIVATE-KEY-9");
+        assert_eq!(read_json(&b.join("telegram.json")).unwrap()["token"], "tg-secret-77"); assert_eq!(read_json(&b.join("remote.json")).unwrap()["share"], false); assert_eq!(done["local"], json!({ "dispatch.lang": "tr" }));
+        assert_eq!(fs::read_to_string(b.join("agents/coder.md")).unwrap(), "Çalışkan coder"); assert_eq!(fs::read_to_string(b.join("agents/coder.md.bak")).unwrap(), "mine");
+        let m = fs::read_to_string(b.join("memory/global.jsonl")).unwrap(); assert!(m.contains(r#"["old","new"]"#) && m.contains("not json, kept"), "{m}"); let _ = fs::remove_dir_all(&dir);
+    }
+    #[test] fn a_file_that_is_not_ours_or_too_new_says_so() {
+        let made = |m: Value| zip::write(&[("dispatch.json".into(), m.to_string().into_bytes())]).unwrap(); let say = |b: &[u8]| open(b).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(!say(b"hello").is_empty()); assert!(say(&made(json!({ "format": "x" }))).contains("not a Dispatch settings file")); assert!(say(&made(json!({ "format": "dispatch-pack" }))).contains("workspace pack")); assert!(say(&made(json!({ "format": FORMAT, "version": 99 }))).contains("newer Dispatch")); assert!(say(&made(json!({ "format": FORMAT, "version": 1 }))).contains("damaged"));
+    }
+}

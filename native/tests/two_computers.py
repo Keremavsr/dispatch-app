@@ -37,7 +37,7 @@ class Computer:
             time.sleep(.2)
         return False
     def ready(s): ok=s.there('label:"Message boss…"'); time.sleep(2.5); return ok
-    def to_sharing(s): s.app.step('click id:settings'); time.sleep(1); s.app.step('scroll 700 600 0 -520'); time.sleep(1)
+    def to_sharing(s): s.app.step('click id:settings'); time.sleep(1); s.app.step('reach id:rm-share')
     def config(s):
         for f in (s.home+'/.dispatch/remote.json',s.home+'/electron/remote.json'):
             try: v=json.load(open(f,encoding='utf8'))

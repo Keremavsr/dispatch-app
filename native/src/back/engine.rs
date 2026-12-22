@@ -131,12 +131,12 @@ pub struct Engine {
     pub workspace: String, pub needs_folder: bool, pub demo: bool,
     pub operation: Option<Value>,
     pub processes: indexmap_lite::Map<Agent>,
-    pub exited: Vec<String>, pub routing_path: PathBuf, pub routing_config: Value, pub recent_spawns: Vec<(i64,String)>, pub pending_asks: HashSet<String>, pub notified: HashSet<String>, pub quiet_notes: HashMap<String, String>,
+    pub exited: Vec<String>, pub routing_path: PathBuf, pub routing_config: Value, pub pending_asks: HashSet<String>, pub notified: HashSet<String>, pub quiet_notes: HashMap<String, String>,
     pub roster_hint: Vec<String>, pub sent_files: HashSet<String>, pub tg_waiting: i64, /// Whole answers of which the phone got a short form: (button, text).
     pub tg_whole: Vec<(String, String)>, pub tg_told_boss: bool,
     pub board: tasks::Board, term_batch: Vec<(String, String)>, term_timer: Option<TimerId>,
     installed: HashMap<String, (bool, i64)>, watcher: Option<notify::RecommendedWatcher>, pub era_no: u64, added: HashSet<String>,
-    pub intervals: Vec<TimerId>, pub serial: u64, pub servers_bridge: super::engine_servers::Bridge, pub connector_hub: Option<(Arc<super::connectors::Hub>, u64)>, pub local: Arc<super::local_ai::LocalAi>, pub shells: indexmap_lite::Map<super::engine_ipc2::Shell>, pub shell_seq: u64, pub side: Option<Arc<super::side_chat::SideChat>>, pub lsp: Option<Arc<super::lsp::Lsp>>, pub media_stop: Option<Box<dyn FnOnce() + Send>>, pub outputs_offset: usize, pub code_index: Option<super::code_index::CodeIndex>, pub gallery: super::engine_ipc4::Gallery, pub index_timer: Option<TimerId>, pub account_moves: HashMap<String, TimerId>, pub mock_previous: Option<String>,
+    pub intervals: Vec<TimerId>, pub serial: u64, pub servers_bridge: super::engine_servers::Bridge, pub connector_hub: Option<(Arc<super::connectors::Hub>, u64)>, pub local: Arc<super::local_ai::LocalAi>, pub shells: indexmap_lite::Map<super::engine_ipc2::Shell>, pub shell_seq: u64, pub side: Option<Arc<super::side_chat::SideChat>>, pub lsp: Option<Arc<super::lsp::Lsp>>, pub media_stop: Option<Box<dyn FnOnce() + Send>>, pub outputs_offset: usize, pub outputs_seen: Option<((std::time::SystemTime, u64), Value)>, pub code_index: Option<super::code_index::CodeIndex>, pub gallery: super::engine_ipc4::Gallery, pub index_timer: Option<TimerId>, pub account_moves: HashMap<String, TimerId>, pub mock_previous: Option<String>,
 }
 
 /// An ordered map by name (the old Map kept the order agents started in).
@@ -165,8 +165,8 @@ fn write_pretty(f: &Path, v: &Value) { if let Some(d) = f.parent() { let _ = fs:
 impl Engine {
     fn new(host: Arc<dyn Host>, opts: Opts, me: Handle) -> Self {
         let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], routing_path:PathBuf::new(), routing_config:Value::Null, recent_spawns: vec![], pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
-            roster_hint: vec![], servers_bridge: Default::default(), connector_hub: None, sent_files: HashSet::new(), tg_waiting: 0, tg_whole: vec![], tg_told_boss: false, board: tasks::Board::default(), term_batch: vec![], term_timer: None, installed: HashMap::new(), watcher: None, era_no: 0, added: HashSet::new(), intervals: vec![], serial: 0, local: super::local_ai::LocalAi::new(super::local_ai::Vault::default()), shells: Default::default(), shell_seq: 0, side: None, lsp: None, media_stop: None, outputs_offset: 0, code_index: None, gallery: Default::default(), index_timer: None, account_moves: HashMap::new(), mock_previous: None }
+        Self { host, demo: opts.demo, opts, me, timers: Timers::default(), workspace: cwd, needs_folder: false, operation: None, processes: Default::default(), exited: vec![], routing_path:PathBuf::new(), routing_config:Value::Null, pending_asks: HashSet::new(), notified: HashSet::new(), quiet_notes: HashMap::new(),
+            roster_hint: vec![], servers_bridge: Default::default(), connector_hub: None, sent_files: HashSet::new(), tg_waiting: 0, tg_whole: vec![], tg_told_boss: false, board: tasks::Board::default(), term_batch: vec![], term_timer: None, installed: HashMap::new(), watcher: None, era_no: 0, added: HashSet::new(), intervals: vec![], serial: 0, local: super::local_ai::LocalAi::new(super::local_ai::Vault::default()), shells: Default::default(), shell_seq: 0, side: None, lsp: None, media_stop: None, outputs_offset: 0, outputs_seen: None, code_index: None, gallery: Default::default(), index_timer: None, account_moves: HashMap::new(), mock_previous: None }
     }
 
     // ── Timers: setTimeout / setInterval on this thread ──
@@ -388,7 +388,6 @@ impl Engine {
     pub fn watch(&mut self) {
         self.routing_path = self.routing_file();
         self.routing_config = self.load_routing();
-        self.recent_spawns.clear();
         self.watcher = None; self.era_no += 1; self.added.clear();
         if !Self::is_mock(&self.workspace) { super::git::exclude_dispatch(Path::new(&self.workspace)); }
         let _ = super::small::migrate(&self.workspace);

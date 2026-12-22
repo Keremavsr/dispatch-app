@@ -157,6 +157,8 @@ impl Engine {
                 self.board.list().into()
             }
             "agent:working" => self.is_working(&name()).into(),
+            // Everyone who works, and for how long (ms). One that has got nothing to do yet is only starting, whatever its screen looks like.
+            "working:list" => { let t = now(); self.processes.keys().into_iter().filter(|n| self.is_working(n)).filter_map(|n| { let x = self.agent(&n)?; let since = if x.turn_at > x.turn_end_at { x.turn_at } else { x.delivered_at }; (since > 0).then(|| (n, json!((t - since).max(0)))) }).collect::<Map<_, _>>().into() }
             "boss:change" => self.boss_change(arg(a, 0), arg(a, 1).as_str())?,
             "boss:switch" => self.boss_switch(&arg(a, 0))?,
             "agent:action" => self.agent_action(&name(), &s(&arg(a, 1)))?.into(),
@@ -211,7 +213,7 @@ impl Engine {
         let roster: Vec<Value> = self.roster().iter().map(|x| { let mut r = json!({ "name": x["name"], "template": x["template"], "stopped": js::truthy(&x["stopped"]) }); if !x["enlistedBy"].is_null() { r["enlistedBy"] = x["enlistedBy"].clone(); } r }).collect();
         self.stop_agents();
         for x in &roster { if let Ok(rd) = fs::read_dir(self.dot().join("inbox").join(s(&x["name"]))) { for f in rd.flatten() { let _ = fs::remove_file(f.path()); } } }
-        self.new_operation(); self.roster_hint = roster.iter().filter(|x| !js::truthy(&x["stopped"])).map(|x| s(&x["name"])).collect();
+        self.new_operation(); let o = self.operation.as_ref().map_or(Value::Null, |o| json!({ "id": o["id"], "title": o["name"] })); self.notify("operation-reset", o); self.roster_hint = roster.iter().filter(|x| !js::truthy(&x["stopped"])).map(|x| s(&x["name"])).collect();
         let me: *mut Engine = self;
         // Both closures need the engine, one after the other; restart_roster never calls them at the same time.
         let failed = small::restart_roster(&roster, |x| unsafe { (*me).start_agent(&s(&x["name"]), &x["template"], x["enlistedBy"].as_str(), false, true) }, |x| unsafe {

@@ -110,6 +110,74 @@ pub fn settle(id: impl Into<ElementId>, full: std::rc::Rc<std::cell::Cell<f32>>,
 pub fn pulse<E: IntoElement + Styled + 'static>(el: E, id: impl Into<ElementId>, low: f32, ms: u64) -> AnimationElement<E> {
     el.with_animation(id, Animation::new(Duration::from_millis(ms)).repeat().with_max_fps(30.), move |e, v| e.opacity(low + (1. - low) * (0.5 + 0.5 * (v * std::f32::consts::TAU).cos())))
 }
+/// A round dot that breathes between `low` and full. The window fades it in the finished picture, like `ring`: one red dot that waited to be
+/// clicked made the whole window draw itself thirty times a second, also when nothing else happened.
+pub fn dot(size: f32, color: Hsla, line: Option<Hsla>, low: f32, ms: u64) -> Div {
+    let part = |path: &'static str, color: Hsla| svg().path(path).absolute().inset_0().size(px(size)).text_color(color).with_timed_transformation(TimedTransformation::new(Duration::from_millis(ms)).from(Transformation::alpha(1.)).to(Transformation::alpha(low)).with_easing(Easing::EaseInOut).alternate().with_max_fps(30.));
+    div().relative().flex_none().size(px(size)).child(part("icons/dot.svg", color)).children(line.map(|l| part("icons/dot-line.svg", l)))
+}
+
+// ── What moves for as long as an agent works ──
+// The snake, the light over "Thinking…" and the turning star lie in the chat, but whatever moves inside a view makes that view and every one
+// around it draw again: the whole window, sixty times a second, for minutes. So the chat only says where they are, and a thin layer over the
+// window paints them (ui::Frame), while everything under it is used as it was. When something lies over the chat they paint themselves in
+// their own place, so nothing shines through a dialog.
+type Paint = std::rc::Rc<dyn Fn(Bounds<Pixels>, &TextStyle, Pixels, f32, &mut Window, &mut App)>;
+struct Mover { owner: &'static str, id: ElementId, area: Bounds<Pixels>, mask: ContentMask<Pixels>, style: TextStyle, line: Pixels, born: std::time::Instant, paint: Paint }
+#[derive(Default)] struct Layer { free: bool, frame: Option<EntityId>, movers: Vec<Mover>, seen: Vec<(ElementId, std::time::Instant, std::time::Instant)> }
+thread_local! { static LAYER: std::cell::RefCell<Layer> = Default::default(); }
+/// The view that paints the layer.
+pub fn layer_of(frame: EntityId) { LAYER.with_borrow_mut(|l| l.frame = Some(frame)); }
+/// Which page is there, and whether anything lies over it. True when that changed: the page has to be drawn again to follow.
+pub fn layer_for(page: &str, free: bool) -> bool { LAYER.with_borrow_mut(|l| { l.movers.retain(|m| m.owner == page); std::mem::replace(&mut l.free, free) != free }) }
+/// A page starts to draw itself: what moves on it is told anew.
+pub fn layer_clear(page: &str) { LAYER.with_borrow_mut(|l| { let now = std::time::Instant::now(); let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut l.movers).into_iter().partition(|m| m.owner == page); l.movers = kept; for m in gone { l.seen.retain(|s| s.0 != m.id); l.seen.push((m.id, m.born, now)); } l.seen.retain(|s| s.2.elapsed() < Duration::from_millis(400)); }) }
+pub fn layer_busy() -> bool { LAYER.with_borrow(|l| !l.movers.is_empty()) }
+/// Paints everything that moves. `paint` gets its place, the text style there and how far it has faded in.
+pub fn layer() -> impl IntoElement {
+    div().absolute().inset_0().with_animation("moving-layer", Animation::new(Duration::from_secs(4)).repeat().with_max_fps(60.), |e, _| e.child(canvas(|_, _, _| (), |_, _, window, cx| {
+        let l: Vec<_> = LAYER.with_borrow(|l| l.movers.iter().filter(|_| l.free).map(|m| (m.area, m.mask.clone(), m.style.clone(), m.line, m.born, m.paint.clone())).collect());
+        for (area, mask, style, line, born, paint) in l { window.with_content_mask(Some(mask), |window| paint(area, &style, line, (born.elapsed().as_secs_f32() / 0.35).min(1.), window, cx)); }
+    }).size_full()))
+}
+/// Fills its parent with something that moves for a long time. `free` is false where the layer would lie over something the page draws on top.
+pub fn mover(owner: &'static str, id: impl Into<ElementId>, free: bool, paint: impl Fn(Bounds<Pixels>, &TextStyle, Pixels, f32, &mut Window, &mut App) + 'static) -> AnyElement {
+    let (id, paint): (ElementId, Paint) = (id.into(), std::rc::Rc::new(paint));
+    if !free || !LAYER.with_borrow(|l| l.free && l.frame.is_some()) { return div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_secs(4)).repeat().with_max_fps(60.), move |e, _| { let paint = paint.clone(); e.child(canvas(|_, _, _| (), move |b, _, window, cx| { let (style, line) = (window.text_style(), window.line_height()); paint(b, &style, line, 1., window, cx) }).size_full()) }).into_any_element() }
+    canvas(move |area, window, _| {
+        let (mask, style, line) = (window.content_mask(), window.text_style(), window.line_height());
+        let start = LAYER.with_borrow_mut(|l| { let first = l.movers.is_empty(); let born = l.movers.iter().find(|m| m.id == id).map(|m| m.born).or_else(|| l.seen.iter().find(|s| s.0 == id).map(|s| s.1)).unwrap_or_else(std::time::Instant::now); l.movers.retain(|m| m.id != id); l.movers.push(Mover { owner, id, area, mask, style, line, born, paint }); l.frame.filter(|_| first) });
+        if let Some(f) = start { window.on_next_frame(move |_, cx| cx.notify(f)); }
+    }, |_, _, _, _| {}).absolute().inset_0().into_any_element()
+}
+fn clock() -> f32 { static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now); (START.elapsed().as_millis() % 26_000) as f32 / 1000. }
+/// A light that runs over a line of text: the same band as gpui-component's ShimmerText. The text itself is drawn by the page.
+pub fn shine(owner: &'static str, text: SharedString, free: bool, cx: &App) -> AnyElement {
+    use gpui_kit::component::{ActiveTheme as _, Colorize as _}; const LAYERS: usize = 12; let th = cx.theme(); let dark = th.is_dark(); let (near, far) = if dark { (th.foreground, th.background) } else { (th.background, th.foreground) };
+    mover(owner, "shine", free, move |b, style, line, fade, window, cx| {
+        let (from, target) = (style.color, if (near.l - style.color.l).abs() < 0.1 { far } else { near }); let glow = from.mix_oklab(target, 0.2).opacity((1. - (1f32 - if dark { 0.6 } else { 0.75 }).powf(1. / LAYERS as f32)) * fade);
+        let w = f32::from(b.size.width); if w <= 0. { return } let size = style.font_size.to_pixels(window.rem_size()); let run = TextRun { len: text.len(), font: style.font(), color: glow, background_color: None, underline: None, strikethrough: None }; let shaped = window.text_system().shape_line(text.clone(), size, &[run], None);
+        let centre = ((clock() / 2.).fract() * 1.7 - 0.35) * w;
+        for i in 0..LAYERS { let r = w * 0.3 * (1. - i as f32 / LAYERS as f32); let (a, z) = ((centre - r).max(0.), (centre + r).min(w)); if z <= a { continue } let mask = ContentMask { bounds: Bounds::new(point(b.left() + px(a), b.top()), gpui_kit::size(px(z - a), b.size.height)) }; window.with_content_mask(Some(mask), |window| { let _ = shaped.paint(b.origin, line, TextAlign::Left, None, window, cx); }); }
+    })
+}
+/// The small star the CLIs turn while they think. (No U+2733 here: Windows draws that one as a green emoji.)
+pub fn star(owner: &'static str, free: bool, color: Hsla) -> AnyElement {
+    const S: [&str; 10] = ["·", "✢", "✱", "✶", "✻", "✽", "✻", "✶", "✱", "✢"];
+    mover(owner, "spark", free, move |b, style, line, fade, window, cx| {
+        let s = S[((clock() / 1.3).fract() * 10. + 0.05) as usize % 10]; let run = TextRun { len: s.len(), font: style.font(), color: color.opacity(fade), background_color: None, underline: None, strikethrough: None }; let shaped = window.text_system().shape_line(s.into(), style.font_size.to_pixels(window.rem_size()), &[run], None);
+        let _ = shaped.paint(point(b.left() + (b.size.width - shaped.width()) / 2., b.top() + (b.size.height - line) / 2.), line, TextAlign::Left, None, window, cx);
+    })
+}
+/// Makes what lies under it breathe, by a veil in the colour of the ground: a picture cannot be faded without drawing its page again.
+pub fn veil(owner: &'static str, id: impl Into<ElementId>, free: bool, ground: Hsla, low: f32, ms: u64) -> AnyElement {
+    mover(owner, id, free, move |b, _, _, _, window, _| { let v = clock() * 1000. / ms as f32; window.paint_quad(fill(b, ground.opacity((1. - low) * (0.5 - 0.5 * (v * std::f32::consts::TAU).cos())))); })
+}
+
+/// A round frame that comes and goes.
+pub fn breath(owner: &'static str, id: impl Into<ElementId>, radius: f32, wide: f32, color: Hsla, ms: u64) -> AnyElement {
+    mover(owner, id, true, move |b, _, _, fade, window, _| { let v = clock() * 1000. / ms as f32; let c = color.opacity((0.5 - 0.5 * (v * std::f32::consts::TAU).cos()) * fade); window.paint_quad(quad(b, px(radius), transparent_black(), px(wide), c, BorderStyle::Solid)); })
+}
 /// The courier's steps while an agent works: five bars that lift one after another.
 pub fn wave(id: &'static str, color: Hsla) -> impl IntoElement {
     div().flex().items_end().gap(px(3.)).h(px(14.)).children((0..5usize).map(move |i| {
@@ -164,13 +232,13 @@ fn inside(x: f32, y: f32, s: f32, w: f32, h: f32, r: f32) -> bool {
 }
 
 /// The colour snake that runs round the message box while an agent works.
-pub fn snake(id: &'static str, radius: f32, since: std::time::Instant) -> impl IntoElement {
-    div().absolute().inset_0().with_animation(id, Animation::new(Duration::from_secs(4)).repeat().with_max_fps(60.), move |e, _| e.child(canvas(|_, _, _| (), move |b, _, window, _| {
+pub fn snake(owner: &'static str, free: bool, radius: f32, since: std::time::Instant) -> AnyElement {
+    mover(owner, "snake", free, move |b, _, _, shown, window, _| {
         let (w, h, time) = (f32::from(b.size.width), f32::from(b.size.height), since.elapsed().as_secs_f32()); let r = radius.min(w / 2.).min(h / 2.); let perim = 2. * (w - 2. * r + h - 2. * r) + std::f32::consts::TAU * r; if perim <= 1. { return }
-        let long = (perim * 0.24).clamp(140f32.min(perim * 0.42), perim * 0.42); let head = time * 225.; let hue = time * 0.6; let n = (long / 1.5) as usize; let fade = (time * 3.).min(1.);
+        let long = (perim * 0.24).clamp(140f32.min(perim * 0.42), perim * 0.42); let head = time * 225.; let hue = time * 0.6; let n = (long / 1.5) as usize; let fade = (time * 3.).min(1.) * shown;
         for i in 0..n { let u = i as f32 / n as f32; let (x, y) = on_edge(head - long + u * long, w, h, r); let a = (u * 2. + hue) * std::f32::consts::TAU; let c = |k: f32| (135. + 120. * (a + std::f32::consts::TAU * k / 3.).sin()) / 255.;
             window.paint_quad(fill(Bounds::new(point(b.origin.x + px(x - 0.75), b.origin.y + px(y - 0.75)), size(px(1.6), px(1.6))), Rgba { r: c(0.), g: c(1.), b: c(2.), a: u.powf(0.75) * 0.95 * fade })); }
-    }).size_full()))
+    })
 }
 /// A point `s` along the edge of a rounded box, clockwise from its top left.
 fn on_edge(s: f32, w: f32, h: f32, r: f32) -> (f32, f32) {
