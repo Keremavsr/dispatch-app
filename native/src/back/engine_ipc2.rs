@@ -7,7 +7,7 @@ use std::{fs, path::Path, sync::{Arc, Mutex}};
 
 fn s(v: &Value) -> String { js::text(v) }
 fn arg(a: &Value, i: usize) -> Value { a.get(i).cloned().unwrap_or(Value::Null) }
-const MODELS: [(&str, &[&str]); 7] = [("claude", &["claude-fable-5-2", "claude-mythos-5-2", "claude-mythos-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]), ("codex", &["gpt-6.1-terra", "gpt-6.1-sol"]), ("antigravity", &["default"]), ("opencode", &["default"]), ("qoder", &["default"]), ("gemini", &["default"]), ("copilot", &["default"])];
+const MODELS: [(&str, &[&str]); 7] = [("claude", &["claude-fable-5-2", "claude-mythos-5-2", "claude-mythos-5-1", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]), ("codex", &["gpt-6.1-terra", "gpt-6.1-sol"]), ("antigravity", &["default"]), ("opencode", &["default"]), ("qoder", &["default"]), ("gemini", &["default"]), ("copilot", &["default"])];
 const SKILL_SCOPES: [&str; 2] = ["project", "global"];
 const MEMORY_SCOPES: [&str; 2] = ["project", "global"];
 fn skill_scope(v: &Value) -> Result<String> { let x = s(v); if SKILL_SCOPES.contains(&x.as_str()) { Ok(x) } else { bail!("Unknown skill scope") } }

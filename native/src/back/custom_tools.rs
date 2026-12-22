@@ -29,6 +29,22 @@ fn resolve_local(value: &str, origin: &str) -> String {
 }
 fn page_of(t: &Value) -> String { if truthy(&t["hidden"]) { String::new() } else { text(js::or(&t["page"], &t["detectedPage"])) } }
 
+/// What a tool is for: a short note whole, a long one only up to the end of its first sentence, and whether something was left out.
+fn gist(note: &str) -> (String, bool) {
+    let note = note.trim(); if note.chars().count() <= 130 { return (note.into(), false) }
+    let end = note.char_indices().skip(20).find(|(i, c)| matches!(c, '.' | ';') && note[i + 1..].starts_with(' ')).map_or(note.len(), |(i, _)| i);
+    let mut s: String = note[..end].chars().take(170).collect(); if s.len() < end && let Some(i) = s.rfind(' ') { s.truncate(i); } (format!("{} …", s.trim_end_matches([',', ' '])), true)
+}
+#[test]
+fn a_long_note_is_cut_and_says_where_the_rest_is() {
+    assert_eq!(gist("Read only."), ("Read only.".into(), false));
+    let long = format!("The clusters of the user: apps, logs and jobs. {} Never unlock one.", "More words. ".repeat(12)); assert_eq!(gist(&long), ("The clusters of the user: apps, logs and jobs …".into(), true));
+    let (s, cut) = gist(&"şarkı ".repeat(60)); assert!(cut && s.chars().count() <= 172 && s.ends_with("şarkı …"), "{s}");
+    let dir = std::env::temp_dir().join(js::uuid()); fs::create_dir(&dir).unwrap();
+    js::write_json(&dir.join("custom-tools.json"), &json!([{ "name": "Yard", "id": "yard", "agents": true, "command": "x", "note": long }])).unwrap();
+    let p = Tools::new(&dir, Waits::default(), Box::new(|_, _| {})).prompt(true); assert!(p.contains("dispatch capabilities tool") && !p.contains("Never unlock"));
+    fs::remove_dir_all(dir).unwrap();
+}
 #[test]
 fn tool_notes_keep_rules_and_share_log_instructions() {
     let dir = std::env::temp_dir().join(js::uuid());
@@ -163,13 +179,14 @@ impl Tools {
     fn auto(&self, t: &Value) { if truthy(&t["autostart"]) && !truthy(&t["stopped"]) && let Err(e) = self.start(&text(&t["id"]), true) { eprintln!("Custom tool {}: {e}", text(&t["name"])); } }
     /// What agents are told about them. The boss may start and stop them; others report a broken one to their lead.
     pub fn prompt(&self, boss: bool) -> String {
-        let l: Vec<String> = self.read().iter().filter(|t| truthy(&t["agents"])).map(|t| { let id = text(&t["id"]); let w = |k: &str| text(&t[k]);
-            format!("- {}{}{}", w("name"), if truthy(&t["command"]) { format!(" [id {id}]") } else { String::new() }, if truthy(&t["note"]) { format!(": {}", re!(r"\s*\n\s*").replace_all(&w("note"), " ")) } else { String::new() }) }).collect(); if l.is_empty() { return String::new() }
+        let mut cut = false;
+        let l: Vec<String> = self.read().iter().filter(|t| truthy(&t["agents"])).map(|t| { let id = text(&t["id"]); let w = |k: &str| text(&t[k]); let (note, less) = gist(&re!(r"\s*\n\s*").replace_all(&w("note"), " ")); cut |= less;
+            format!("- {}{}{}", w("name"), if truthy(&t["command"]) { format!(" [id {id}]") } else { String::new() }, if note.is_empty() { String::new() } else { format!(": {note}") }) }).collect(); if l.is_empty() { return String::new() }
         let manage = if boss { "If one is down or erroring, run dispatch tool log <id> and dispatch tool restart <id> (also list, start, stop); if its terminal waits for the user (a sign-in, a question), tell the user." } else { "If a custom tool is not running or its terminal waits for the user (a sign-in, a question), tell your lead; do not try to start it yourself." };
         let logs = if l.iter().any(|line| line.contains(" [id ")) {
             format!(" Dispatch runs tools marked [id ...]. Check the end of {} for readiness or prompts.", self.log_file("<id>").display())
         } else { String::new() };
-        format!("\nCustom tools the user added (use them when they fit the task):{logs}\n{}\n{manage}", l.join("\n"))
+        format!("\nCustom tools the user added (use them when they fit the task):{logs}{}\n{}\n{manage}", if cut { " Notes that end in … are only the beginning. Before your first use of such a tool in a chat run dispatch capabilities tool \"<name>\": it shows the address, how to use it and the user's rules for it, and those rules count." } else { "" }, l.join("\n"))
     }
     /// The last lines of a tool's log.
     pub fn tail(&self, id: &str, lines: i64) -> String { let t = match self.live(id) { Some(l) => l.lock().unwrap().log.clone(), None => js::read_text(&self.log_file(id)).unwrap_or_default() }; let l: Vec<&str> = t.split('\n').collect(); l[l.len().saturating_sub(lines.clamp(1, 200) as usize)..].join("\n") }

@@ -69,6 +69,18 @@ func TestLoadToolsKeepsSecretsOutAndRespectsAgentsFlag(t *testing.T) {
 	}
 }
 
+func TestAddressesInANoteStay(t *testing.T) {
+	g := t.TempDir()
+	write(t, filepath.Join(g, "custom-tools.json"), `[{"id":"yard","name":"Yard","agents":true,"note":"Local API at http://127.0.0.1:3270, no token (see http://127.0.0.1:3270/help?key=abc). Read only."}]`)
+	tools, err := LoadTools(g, false)
+	if err != nil || len(tools) != 1 {
+		t.Fatal(err, tools)
+	}
+	if want := "Local API at http://127.0.0.1:3270, no token (see http://127.0.0.1:3270/help). Read only."; tools[0].Note != want {
+		t.Fatalf("note = %q", tools[0].Note)
+	}
+}
+
 func TestLoadToolsWithoutFile(t *testing.T) {
 	tools, err := LoadTools(t.TempDir(), false)
 	if err != nil || len(tools) != 0 {

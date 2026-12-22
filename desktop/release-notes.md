@@ -1,6 +1,4 @@
-0.2.25
-- **Projects are ready when you switch to them.** The first look at a project that was open in the background started from nothing: what its agent was doing was gone and came back late. The chat and the "working" line are now there at once, also after New chat.
-- **Lighter while agents work.** A moving light or dot no longer redraws the whole window, and checking for changed files no longer holds up the news from your agents. Dispatch uses about half the processor it did.
-- **Updates look after themselves.** A download that breaks off goes on where it stopped, one that hangs is started again, and an installation that fails is tried a second time. When something goes wrong, Dispatch says so.
-- **Work is shared out more evenly.** With automatic selection on, the agents started in all open projects count together, so several projects no longer lean on the same provider at once.
-- **Small fixes.** Fast typing in the terminal keeps its order, and letters such as ş and ğ no longer break in the steps of an agent.
+0.2.26
+- **Agents start with less to read.** Rare subjects such as diagrams, schedules and the browser, and the long notes of your own tools, are now looked up when they are needed. The instructions Dispatch gives the boss are about a quarter shorter, those of other agents a little more.
+- **Claude Opus 5.6 and Sonnet 5.6** are also offered when the model list of Claude Code cannot be read.
+- **Small fix.** The details of a custom tool no longer lose an address that is followed by a comma.

@@ -63,6 +63,12 @@ func IsLoopback(raw string) bool {
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
 
+// cleanNoteURL is cleanURL for an address inside a sentence: the comma or bracket after it is not part of it, and stays.
+func cleanNoteURL(raw string) string {
+	bare := strings.TrimRight(raw, ".,:;!?)]}'")
+	return cleanURL(bare) + raw[len(bare):]
+}
+
 // cleanURL drops the query and fragment, so a token in a link is never shown or sent.
 func cleanURL(raw string) string {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(raw), ".:"))
@@ -115,7 +121,7 @@ func LoadTools(global string, all bool) ([]Tool, error) {
 		if r.ID == "" || r.Name == "" || (!all && (r.Agents == nil || !*r.Agents)) {
 			continue
 		}
-		t := Tool{ID: r.ID, Name: r.Name, Kind: "note", Note: noteURL.ReplaceAllStringFunc(strings.TrimSpace(r.Note), cleanURL), Folder: r.Cwd, Autostart: r.Autostart, KeepAlive: r.KeepAlive, Stopped: r.Stopped}
+		t := Tool{ID: r.ID, Name: r.Name, Kind: "note", Note: noteURL.ReplaceAllStringFunc(strings.TrimSpace(r.Note), cleanNoteURL), Folder: r.Cwd, Autostart: r.Autostart, KeepAlive: r.KeepAlive, Stopped: r.Stopped}
 		if !r.Hidden {
 			if r.Page != "" {
 				t.Page = cleanURL(r.Page)

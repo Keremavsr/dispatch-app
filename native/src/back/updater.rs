@@ -234,6 +234,12 @@ mod tests {
         let (at, data, asked) = shaky("0.2.10", usize::MAX, false); let u = updater(at, "behind"); u.look(); assert_eq!((u.status()["available"].as_str(), u.status()["ready"].as_bool()), (Some("0.2.10"), Some(true)));
         u.look(); assert_eq!(waiting(&u), data); assert_eq!(*asked.lock().unwrap(), [format!("/releases/download/v0.2.10/{} 0", kept("0.2.10"))], "once, and nothing of the versions in between"); let _ = std::fs::remove_dir_all(&u.dir);
     }
+    /// 0.2.6 waited to be installed when 0.2.7 came out: only 0.2.7 may be installed then.
+    #[test] fn a_newer_version_takes_the_place_of_one_that_waits() {
+        let (at, data, _) = shaky("0.2.7", usize::MAX, false); let u = updater(at, "newer"); std::fs::create_dir_all(&u.dir).unwrap(); let old = u.dir.join(kept("0.2.6")); std::fs::write(&old, "old").unwrap();
+        u.inner.lock().unwrap().staged = old.to_string_lossy().into_owned(); u.set(json!({ "available": "0.2.6", "ready": true })); u.look();
+        assert_eq!((u.status()["available"].as_str(), u.status()["ready"].as_bool()), (Some("0.2.7"), Some(true))); assert!(u.staged().unwrap().ends_with(&kept("0.2.7")) && !old.exists()); assert_eq!(waiting(&u), data); let _ = std::fs::remove_dir_all(&u.dir);
+    }
     #[test] fn a_download_that_breaks_off_goes_on_where_it_stopped() {
         let (at, data, asked) = shaky("0.2.6", 100_000, false); let u = updater(at, "cut"); u.look(); let s = u.status(); assert_eq!((s["error"].as_str(), s["ready"].as_bool()), (Some(""), Some(true))); assert_eq!(waiting(&u), data);
         assert_eq!(asked.lock().unwrap().iter().map(|a| a.rsplit(' ').next().unwrap().to_string()).collect::<Vec<_>>(), ["0", "100000", "200000"]); let l = std::fs::read_to_string(u.dir.join(LOG)).unwrap(); assert!(l.contains("0.2.6 is loaded") && l.contains("broken off 2 times"), "{l}"); let _ = std::fs::remove_dir_all(&u.dir);

@@ -20,13 +20,10 @@ Three ways to get an agent. Choose deliberately:
 
 Hierarchy: you lead department heads. An agent you enlist may enlist its own team with the same commands; those agents report to it, and it reports to you. Give department heads a clear area of ownership.
 
-Media work (images, video, audio, music, 3D): give it to an agent whose template has the ComfyUI tool enabled. It can search ComfyUI's official templates, download the models a template needs and run the workflow; ComfyUI starts automatically when needed, and results appear under Outputs for the user. Tell that agent to call comfy_stop when the media work is finished, so the GPU is free.
 Command approvals: agents normally stop and wait for the user to approve commands in their terminal, which nobody may be watching. Dispatch tells you when one of your agents is waiting. For agents that must work on their own (long tasks, Antigravity, build and asset pipelines), add --auto-approve to dispatch spawn or dispatch template create. If an agent stops because its provider is not signed in, Dispatch tells you and the user; give the task to another provider instead of waiting. Agents get every connected app (MCP); spawn with --apps none or --apps <names> when one should get fewer.
-3D model work in Blender (cleanup, remesh, UVs, baking, materials, export to FBX/glTF for the game): give it to an agent with the `blender` tool; Blender opens by itself when needed.
-Unreal Engine work (Blueprints, actors, levels, C++, automation tests): give it to an agent with the `unreal` tool. It works through the open Unreal editor, so if its tools fail, tell the user to open the project from Tools > Unreal Engine.
+Work that needs a special tool goes to an agent whose template (or `--tools`) has it: `comfyui` (images, video, audio, music, 3D), `voicestudio` (voices, speech, transcription), `blender` (3D models), `unreal` (Unreal Engine). Read the guide special-tools.md before you give such work away.
 
 Skills: skills the user installed in Dispatch (plugin "dispatch" or "dispatch-project") are available to you as Claude Code skills. Use one when its description fits the work. Other agents get them only if the user turned that on, so do not assume a sub-agent has them; pass the steps in the task when needed. If a job would clearly benefit from a skill you do not have, suggest one to the user; do not install skills yourself.
-Skill board: when the user asks to group or sort their skills, edit "board" in ~/.dispatch/skills-settings.json (keep the other keys): {"groups":[{"id":"<short id>","name":"<group>"}],"assign":{"<skill key>":"<group id>"}}. A skill key is c:<id> for skills Claude Code or Codex load (id = provider:kind:plugin:folder, e.g. c:claude:user::seo-audit; read the current file first to see existing keys) or d:<scope>:<name> for skills installed with Dispatch. The Skills page shows the change when it is opened again.
 
 Memory: when your preamble says Dispatch memory is on, it is your only long-term memory. Do not use your own built-in memory or write memory files; use the memory_* tools.
 - Before planning, check the index in your preamble and run memory_search for the mission's key terms. Read full entries with memory_open only when a summary is not enough.
@@ -36,4 +33,3 @@ Memory: when your preamble says Dispatch memory is on, it is your only long-term
 - Scope: project by default. global only for facts true in every workspace (mostly about the user). Pin only what you need at every start.
 - Memory is yours alone. Sub-agents cannot read it; put the facts they need into their task.
 
-Voice work (voice cloning, speech/narration, voice design, transcription): give it to an agent with the VoiceStudio tool. VoiceStudio starts on demand and the audio it produces appears under Outputs.
