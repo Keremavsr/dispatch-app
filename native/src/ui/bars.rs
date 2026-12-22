@@ -92,7 +92,7 @@ impl Shell {
 
     pub fn head(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let th = t(cx); let s = self.store.read(cx); let agent = s.agents.iter().find(|a| a.name == s.selected).cloned(); let lists = s.templates.clone(); let (mode, side, h) = (self.mode, self.side, th.hover);
-        // Like the old header: with little room the words of the buttons go first, then the effort, then the chips shorten.
+        // With little room the words of the buttons go first, then the chips that would be cut off; the model stays longest.
         let wide = f32::from(window.viewport_size().width) - 100. - if side { 340. } else { 0. }; let wide = wide - if self.files.read(cx).open { let (n, w) = self.files_width(window, cx); (if self.files.read(cx).compact() { n } else { w }) + 10. } else { 0. }; let narrow = wide <= 760.;
         let seg = |label: &'static str, m: Mode| row().id(label).control(label).w(px(76.)).h(px(26.)).justify_center().rounded_full().cursor_pointer().text_size(px(13.)).when(mode == m, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if mode == m { th.text } else { th.text_3 }).child(tr(label)).on_click(cx.listener(move |s, _, w, cx| { s.mode = m; s.visit += 1; s.focus_body(w, cx); cx.notify(); }));
         let tabs = div().relative().flex_none().p(px(3.)).child(motion::glide_x(div().top(px(3.)).h(px(26.)).rounded_full().bg(th.selected), "mode", if mode == Mode::Chat { 3. } else { 79. }, 76., cx)).child(row().relative().child(seg("Chat", Mode::Chat)).child(seg("Terminal", Mode::Terminal)));
@@ -100,8 +100,13 @@ impl Shell {
         if let Some(a) = agent {
             let has = |k: &str| lists[k][&a.provider].as_array().is_some_and(|l| !l.is_empty());
             let pick = |id: &'static str, field: &'static str, value: &str| { let name = setting(field, value); row().id(id).control(name.clone()).relative().h(px(30.)).px(px(9.)).min_w(px(60.)).rounded_full().cursor_pointer().bg(th.raised).soft(h).text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(th.text_2).child(place(id)).child(div().min_w_0().truncate().child(name)).on_click(cx.listener(move |s, _, _, cx| s.pick(field, placed(id), cx))) };
+            // What everything else in this row takes, with the gaps; a chip is shown only when its words fit.
+            let long = |x: &str| x.chars().count() as f32; let chip = |k: &str, v: &str| long(&setting(k, v)) * 7.2 + 26.;
+            let rest = 32. + 158. + 14. * 7. + 44. + if s.selected == "boss" { 100. } else { 0. } + if narrow { 34. } else { 98. } + 64. + if self.files.read(cx).open { 0. } else if narrow { 49. } else { 86. } + 32. + long(&a.name) * 8.2;
+            let mut room = wide - rest - chip("model", &a.model); let mut fits = |k: &str, v: &str| { let w = chip(k, v); if w <= room { room -= w; true } else { false } };
+            let permission = has("permissions") && fits("permission", &a.permission); let effort = has("efforts") && !narrow && fits("effort", &a.effort);
             let who = a.name.clone(); title = title.child(row().relative().id("agent-id").gap(px(8.)).mr(px(6.)).flex_none().child(place("agent-id")).on_hover(cx.listener(move |s, h: &bool, _, cx| s.hover_card(cards::About::Agent(who.clone()), *h, placed("agent-id"), cx))).child(provider(&a.provider, 18.)).when(wide > 420., |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(a.name.clone())))).when(wide > 600., |d| d.child(pick("agent-model", "model", &a.model)))
-                .when(has("efforts") && !narrow, |d| d.child(pick("agent-effort", "effort", &a.effort))).when(has("permissions") && wide > 520., |d| d.child(pick("agent-permission", "permission", &a.permission)));
+                .when(effort, |d| d.child(pick("agent-effort", "effort", &a.effort))).when(permission, |d| d.child(pick("agent-permission", "permission", &a.permission)));
         }
         let show_routing=s.selected=="boss";
         let tracking=s.prefs["usageTracking"]==true;
