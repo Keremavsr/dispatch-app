@@ -6,6 +6,8 @@
 
 <p align="center"><a href="https://dispatch.mehmetfatihacan.com"><b>dispatch.mehmetfatihacan.com</b></a> &nbsp;·&nbsp; <a href="https://github.com/fatihacan1/dispatch-app/releases/latest">Download</a></p>
 
+![Agents at work in the 3D office while their messages arrive in the chat](docs/images/office.gif)
+
 ![Dispatch: files and editor on the left, the Music scene and the team chat in the middle, team and activity on the right](docs/images/hero.png)
 
 ## What it does
