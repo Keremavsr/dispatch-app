@@ -89,3 +89,14 @@ func TestWorkerClassification(t *testing.T) {
 		t.Fatal("invalid kind")
 	}
 }
+
+func TestSpawnRefAccount(t *testing.T) {
+	ref, err := spawnRef(spawnOptions{Name: "a", Template: "coder", Account: "second one", Set: set("account")})
+	if err != nil || ref != "coder+account=second one" {
+		t.Fatalf("%q %v", ref, err)
+	}
+	ref, err = spawnRef(spawnOptions{Name: "a", Prompt: "role", Account: "second", Set: set("prompt", "account")})
+	if err != nil || !strings.Contains(ref, `"account":"second"`) {
+		t.Fatalf("%q %v", ref, err)
+	}
+}

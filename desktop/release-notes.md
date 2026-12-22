@@ -1,4 +1,3 @@
-0.2.27
-- **Connected apps no longer fill every Claude chat.** Claude used to get the name of every tool of every connected app at the start of each chat; Vercel alone has over 300. It now sees only the names of the apps and looks a tool up when it needs one. With Vercel, Framer, PubMed and Open Targets connected, that is about 200 tokens instead of 8,900.
-- **Connected apps work better for all agents.** Looking up a tool shows the best matches first, an app's own instructions reach the agent, and an app that ended the session is connected again by itself.
-- **Chat.** Steps name the app and the tool that was used, and the header shows a setting only when its words fit.
+0.2.28
+- **Two accounts at the same time.** With more than one Claude or Codex account signed in, the New agent window under Team lets you choose which one the agent uses. It stays on that account while the others go on with theirs. With one account nothing changes.
+- **Ask for it in the chat.** The boss knows the names of your accounts, so you can say which one an agent should start on.

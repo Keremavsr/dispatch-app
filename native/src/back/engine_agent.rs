@@ -74,6 +74,8 @@ fn boss_delegation(kind: &str) -> &'static str {
 }
 const APPROVE_FLAGS: [(&str, &str); 5] = [("claude", "--dangerously-skip-permissions"), ("codex", "--dangerously-bypass-approvals-and-sandbox"), ("antigravity", "--dangerously-skip-permissions"), ("gemini", "--yolo"), ("copilot", "--allow-all")];
 fn listed(all: &Value, p: &str, v: &str) -> bool { all[p].as_array().is_some_and(|l| l.iter().any(|x| x == v)) }
+/// The account an agent was put on when it was made. Without one it uses the active account; so does the boss, always.
+pub fn account_pin<'a>(name: &str, t: &'a Value) -> Option<&'a str> { t["extra"]["dispatch_account"].as_str().filter(|x| name != "boss" && !x.is_empty()) }
 fn auto_approve(t: &Value) -> bool { s(&t["extra"]["dispatch_approve"]).to_lowercase() == "auto" }
 pub fn menu_sig(m: Option<&screen::Menu>) -> String { m.map(|m| { let still = |t: &str| t.lines().filter(|l| !screen::live(l)).collect::<Vec<_>>().join("\n"); let mut p = vec![still(&m.title), if m.code.is_empty() { still(&m.body) } else { m.code.clone() }, m.question.clone()]; p.extend(m.options.iter().cloned()); p.join("|") }).unwrap_or_default() }
 const STALL_THINKING: i64 = 6 * 60000; const STALL_TOOL: i64 = 20 * 60000; const QUIET_IDLE: i64 = 60000; const QUIET_ANY: i64 = 4 * 60000;
@@ -129,7 +131,8 @@ impl Engine {
         let memory_on = mcp_ids.iter().any(|i| i == "memory");
         let memory_text = if memory_on { mem.as_ref().and_then(|m| m.prompt_text(&provider, &self.user_home().to_string_lossy()).ok()).unwrap_or_default() } else { String::new() };
         let bp = self.boss_providers();
-        let provider_info = providers::ALL.iter().map(|p| (p.id.to_string(), p.name.to_string())).chain(std::iter::once(("local".to_string(), "Local AI".to_string()))).filter(|(id, _)| self.provider_enabled(id)).map(|(id, n)| { let st = bp.get(&id).cloned().unwrap_or(json!({})); format!("{n} ({id}){}{}", if js::truthy(&st["plan"]) && st["plan"] != "unknown" { format!(" · {}", s(&st["plan"])) } else { String::new() }, if js::truthy(&st["note"]) { format!(" · {}", s(&st["note"])) } else { String::new() }) }).collect::<Vec<_>>().join("\n");
+        let provider_info = providers::ALL.iter().map(|p| (p.id.to_string(), p.name.to_string())).chain(std::iter::once(("local".to_string(), "Local AI".to_string()))).filter(|(id, _)| self.provider_enabled(id)).map(|(id, n)| { let st = bp.get(&id).cloned().unwrap_or(json!({})); format!("{n} ({id}){}{}", if js::truthy(&st["plan"]) && st["plan"] != "unknown" { format!(" · {}", s(&st["plan"])) } else { String::new() }, if js::truthy(&st["note"]) { format!(" · {}", s(&st["note"])) } else { String::new() }) + &account_words(&self.accounts().choices(&id)) }).collect::<Vec<_>>().join("\n");
+        let provider_info = if provider_info.contains(ACCOUNTS) { format!("{provider_info}\nAgents start on the account in use. When the user wants an agent on another account, add --account \"<account name>\" to dispatch spawn (with --template or --prompt); that agent stays on it, and nothing changes for the others. dispatch capabilities agents shows the current accounts.") } else { provider_info };
         let custom_info = if self.provider_enabled("local") { let mut by: Vec<(String, Vec<String>)> = vec![]; for item in self.local.list() { let n = if js::truthy(&item["name"]) { s(&item["name"]) } else { "Local AI".into() }; match by.iter_mut().find(|(k, _)| *k == n) { Some((_, v)) => v.push(js::lit(item.get("model"))), None => by.push((n, vec![js::lit(item.get("model"))])) } } by.iter().map(|(n, ms)| format!("- {n} (custom provider): dispatch spawn --provider local --model <one of: {}>", ms.join(", "))).collect::<Vec<_>>().join("\n") } else { String::new() };
         let provider_text = if custom_info.is_empty() { provider_info } else { format!("{provider_info}\nCustom providers the user added (when the user names one, use exactly this; never swap in another provider):\n{custom_info}") };
         let open_code = provider == "opencode" || (local && !via_codex);
@@ -172,8 +175,8 @@ impl Engine {
             let mut chat = self.create_chat(name);
             if let Some(p) = previous { chat["sessionId"] = p.clone(); if let Some(sv) = self.saved_mut(name) { sv["sessionId"] = p; } self.write_chat(name, &chat); self.save_operation(); }
         }
-        let account = if accounts::PROVIDERS.contains(&provider.as_str()) { self.account_for(&provider, None) } else { None };
-        if let Some(a) = &account && let Some(sv) = self.saved_mut(name) { sv["accountId"] = a["id"].clone(); }
+        let account = if accounts::PROVIDERS.contains(&provider.as_str()) { self.account_for(&provider, account_pin(name, template)) } else { None };
+        if let Some(a) = &account && let Some(sv) = self.saved_mut(name) && sv["accountId"] != a["id"] { sv["accountId"] = a["id"].clone(); self.save_operation(); }
         let session = self.saved(name).map(|a| s(&a["sessionId"])).filter(|x| !x.is_empty());
         let account_dir = account.as_ref().map(|a| s(&a["dir"]));
         if let Some(a) = &account && resume && !self.demo && let Some(sid) = &session { let sources: Vec<String> = self.accounts().list(Some(&provider)).iter().map(|x| s(&x["dir"])).collect(); accounts::carry_session(&provider, sid, &self.workspace, &s(&a["dir"]), &sources); }
@@ -1063,7 +1066,7 @@ impl Engine {
             if tname.is_empty() { bail!("Missing template name") }
             let template = if tname.starts_with('{') {
                 let inline: Value = serde_json::from_str(&tname)?; let parent = self.agent(&from).map(|a| a.template.clone()).unwrap_or(json!({}));
-                let mut extra = Map::new(); if js::truthy(&inline["tools"]) { extra.insert("dispatch_mcp".into(), js::lit(Some(&inline["tools"])).into()); } if js::truthy(&inline["autoApprove"]) { extra.insert("dispatch_approve".into(), "auto".into()); } if js::truthy(&inline["apps"]) { extra.insert("dispatch_apps".into(), js::lit(Some(&inline["apps"])).into()); }
+                let mut extra = Map::new(); if js::truthy(&inline["tools"]) { extra.insert("dispatch_mcp".into(), js::lit(Some(&inline["tools"])).into()); } if js::truthy(&inline["autoApprove"]) { extra.insert("dispatch_approve".into(), "auto".into()); } if js::truthy(&inline["apps"]) { extra.insert("dispatch_apps".into(), js::lit(Some(&inline["apps"])).into()); } if js::truthy(&inline["account"]) { extra.insert("dispatch_account".into(), js::lit(Some(&inline["account"])).into()); }
                 let provider = if js::truthy(&inline["provider"]) { inline["provider"].clone() } else if js::truthy(&parent["provider"]) { parent["provider"].clone() } else { "claude".into() };
                 let model = if js::truthy(&inline["model"]) { inline["model"].clone() } else if !js::truthy(&inline["provider"]) && js::truthy(&parent["model"]) { parent["model"].clone() } else { "default".into() };
                 Some(json!({ "name": if js::truthy(&inline["name"]) { inline["name"].clone() } else { name.clone().into() }, "level":inline["level"], "kind":inline["kind"], "description": "Temporary agent", "scope": "temporary", "temporary": true, "provider": provider, "model": model, "effort": js::text(&inline["effort"]), "body": js::text(&inline["body"]), "extra": extra }))
@@ -1071,7 +1074,9 @@ impl Engine {
                 let candidates = if from == "boss" { self.boss_visible_templates() } else { templates::list(Path::new(&self.workspace)) };
                 Some(templates::for_spawn(candidates, &tname)?)
             };
-            let Some(template) = template else { bail!("Template {tname} not found") };
+            let Some(mut template) = template else { bail!("Template {tname} not found") };
+            // A name the caller knows becomes the id; a wrong one stops here instead of using another account.
+            if let Some(w) = account_pin(&name, &template).map(String::from) { let a = self.accounts().find(&s(&template["provider"]), &w)?; template["extra"]["dispatch_account"] = a["id"].clone(); }
             if template["extra"]["dispatch_routine"]=="once" {
                 if self.routing_config["coordination"]!=true {bail!("{}",crate::lang::literal("Task coordination is off"))}
                 if task.trim().is_empty() || self.saved(&name).is_some() || name=="boss" { bail!("{}",crate::lang::literal("A routine needs a fresh name and a task")) }
@@ -1273,10 +1278,13 @@ fn all_off_prompts_match_285fee5_bytes() {
 
 /// Model selection only picks for a worker nobody chose a model for: a spawn that names its provider or model
 /// (the user asked for it) and any provider outside the three it ranks (Evren, OpenCode, Gemini and the rest) stay as asked.
+const ACCOUNTS: &str = " · accounts: ";
+/// The accounts of a provider for the boss; nothing when there is only one.
+fn account_words(l: &[Value]) -> String { if l.is_empty() { return String::new() } format!("{ACCOUNTS}{}", l.iter().map(|a| format!("\"{}\"{}", s(&a["label"]), if js::truthy(&a["active"]) { " (in use)" } else { "" })).collect::<Vec<_>>().join(", ")) }
 fn routable(reference: &str, template: &Value) -> bool {
     let named = if reference.starts_with('{') {
-        serde_json::from_str::<Value>(reference).is_ok_and(|i| js::truthy(&i["provider"]) || js::truthy(&i["model"]))
-    } else { reference.split('+').skip(1).any(|p| p.starts_with("provider=") || p.starts_with("model=")) };
+        serde_json::from_str::<Value>(reference).is_ok_and(|i| js::truthy(&i["provider"]) || js::truthy(&i["model"]) || js::truthy(&i["account"]))
+    } else { reference.split('+').skip(1).any(|p| p.starts_with("provider=") || p.starts_with("model=") || p.starts_with("account=")) };
     !named && matches!(template["provider"].as_str(), Some("claude" | "codex" | "antigravity"))
 }
 
@@ -1287,6 +1295,7 @@ fn routing_leaves_chosen_and_custom_providers_alone() {
     assert!(routable(r#"{"name":"x","prompt":"role"}"#, &t("claude")));
     assert!(!routable("project:coder+provider=codex", &t("codex")));
     assert!(!routable("project:coder+model=gpt-5.6-terra", &t("codex")));
+    assert!(!routable("project:coder+account=second", &t("codex")));
     assert!(!routable(r#"{"provider":"local","model":"deepseek-v4.1-flash"}"#, &t("local")));
     assert!(!routable(r#"{"model":"claude-opus-5-5"}"#, &t("claude")));
     assert!(!routable("project:helper", &t("local")));
@@ -1303,4 +1312,24 @@ fn the_boss_runs_with_its_template_file_text() {
     assert!(fresh_from_file(&json!({ "body": "A temporary agent's own role." })).is_none());
     assert!(fresh_from_file(&json!({ "scope": "project", "file": dir.join("gone.md").to_string_lossy(), "body": "kept" })).is_none());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_agent_put_on_an_account_stays_there_when_the_others_move() {
+    let root = std::env::temp_dir().join(format!("dispatch-pin-{}", js::hex(6))); fs::create_dir_all(&root).unwrap();
+    let (mut e, _) = super::engine::isolated_test_engine(&root, Default::default());
+    let acc = |id: &str| { let d = root.join(id); fs::create_dir_all(&d).unwrap(); fs::write(d.join("auth.json"), r#"{"tokens":{"access_token":"x"}}"#).unwrap(); json!({ "provider": "codex", "id": id, "label": id.to_uppercase(), "dir": d }) };
+    fs::create_dir_all(e.global_dir()).unwrap(); js::write_json(&e.global_dir().join("accounts.json"), &json!([acc("acc-1"), acc("acc-2")])).unwrap();
+    e.new_operation(); let t = |pin: &str| json!({ "provider": "codex", "extra": { "dispatch_account": pin } });
+    e.operation.as_mut().unwrap()["agents"] = json!([{ "name": "boss", "provider": "codex", "template": t("acc-1") }, { "name": "free", "provider": "codex", "template": { "provider": "codex" } }, { "name": "pinned", "provider": "codex", "accountId": "acc-1", "template": t("acc-1") }]);
+    let at = |e: &Engine, n: &str| s(&e.saved(n).unwrap()["accountId"]);
+    e.accounts().activate("codex", "acc-2").unwrap(); e.on_account_change("codex");
+    assert_eq!((at(&e, "boss"), at(&e, "free"), at(&e, "pinned")), ("acc-2".into(), "acc-2".into(), "acc-1".into()));
+    // Its account is removed: it goes on with the active one.
+    e.accounts().remove("codex", "acc-1").unwrap(); e.on_account_change("codex"); assert_eq!(at(&e, "pinned"), "acc-2");
+    // A name nobody has starts nothing.
+    let spawn = |text: &str| json!({ "from": "boss", "to": "orchestrator", "kind": "spawn", "text": text });
+    let r = e.route(&spawn("x\n{\"provider\":\"codex\",\"account\":\"nobody\",\"body\":\"b\"}\n"), ""); assert!(r.unwrap_err().to_string().contains("ACC-2")); assert!(e.saved("x").is_none());
+    assert_eq!(account_words(&e.accounts().choices("codex")), " · accounts: \"Default\", \"ACC-2\" (in use)"); assert_eq!(account_words(&e.accounts().choices("claude")), "");
+    let _ = fs::remove_dir_all(root);
 }

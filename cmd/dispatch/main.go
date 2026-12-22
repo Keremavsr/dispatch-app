@@ -318,6 +318,7 @@ func main() {
 		f.BoolVar(&o.Routine, "routine", false, "fresh template session, stop after acceptance, rejection or 30 idle minutes")
 		f.BoolVar(&o.AutoApprove, "auto-approve", false, "run without stopping for command approvals (works with --template too)")
 		f.StringVar(&o.Apps, "apps", "", "connected apps (MCP) the agent gets: none, or comma-separated names; default all (works with --template too)")
+		f.StringVar(&o.Account, "account", "", "which signed-in account of the provider the agent uses, by name, e-mail or id; default the one in use (works with --template too)")
 		_ = f.Parse(args[1:])
 		o.Set = map[string]bool{}
 		f.Visit(func(fl *flag.Flag) { o.Set[fl.Name] = true })

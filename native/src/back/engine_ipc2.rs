@@ -120,8 +120,8 @@ impl Engine {
             "accounts:activate" => { let p = s(&arg(a, 0)); self.accounts().activate(&p, &s(&arg(a, 1)))?; self.account_switched(&p); self.accounts().list(Some(&p)).into() }
             "accounts:rename" => { let p = s(&arg(a, 0)); let l = self.accounts().rename(&p, &s(&arg(a, 1)), &arg(a, 2))?; self.notify("accounts-changed", p.into()); l.into() }
             "accounts:remove" => {
-                let (p, id) = (s(&arg(a, 0)), s(&arg(a, 1))); let was = self.accounts().active(&p).is_some_and(|x| x["id"] == id.as_str());
-                let l = self.accounts().remove(&p, &id)?; if was { self.account_switched(&p) } else { self.notify("accounts-changed", p.into()) } l.into()
+                let (p, id) = (s(&arg(a, 0)), s(&arg(a, 1))); // Agents that ran on it, by choice or not, go on with the active one.
+                let l = self.accounts().remove(&p, &id)?; self.account_switched(&p); l.into()
             }
             // ── The user's shells ──
             "shell:list" => self.shells.iter().filter(|(_, x)| x.listed).map(|(n, x)| json!({ "name": n, "title": x.title, "cwd": x.cwd, "exited": x.exited, "server": x.server })).collect::<Vec<_>>().into(),
@@ -213,6 +213,8 @@ impl Engine {
         self.notify("accounts-changed", provider.into());
         for sv in self.roster() {
             let n = s(&sv["name"]); if sv["provider"] != provider && sv["template"]["provider"] != provider { continue }
+            // Put on an account of its own: it stays there as long as that account exists.
+            if multi && let Some(pin) = super::engine_agent::account_pin(&n, &sv["template"]) && self.accounts().get(provider, pin).is_some() { continue }
             if let Some(t) = &target && let Some(x) = self.saved_mut(&n) { x["accountId"] = t["id"].clone(); }
             let Some(ag) = self.agent(&n) else { continue }; if js::truthy(&sv["stopped"]) || target.as_ref().is_some_and(|t| ag.account_id.as_deref() == t["id"].as_str()) { continue }
             let serial = ag.serial; if let Some(old) = self.account_moves.remove(&n) { self.clear(Some(old)); }

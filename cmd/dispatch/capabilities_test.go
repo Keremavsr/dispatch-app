@@ -175,7 +175,7 @@ func TestAgentRosterOnlyShowsSelections(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	if err := agentRoster(root, "demo", "ddgs", true, &b); err != nil {
+	if err := agentRoster(root, root, "demo", "ddgs", true, &b); err != nil {
 		t.Fatal(err)
 	}
 	for _, k := range []string{"reviewer", "codex", "sample", "none"} {
@@ -186,7 +186,21 @@ func TestAgentRosterOnlyShowsSelections(t *testing.T) {
 	if strings.Contains(b.String(), "PRIVATE") || strings.Contains(b.String(), "other") {
 		t.Fatal(b.String())
 	}
-	if agentRoster(root, "../demo", "", false, &b) == nil {
+	if agentRoster(root, root, "../demo", "", false, &b) == nil {
 		t.Fatal("accepted invalid operation")
+	}
+}
+
+func TestAgentRosterNamesAccountsOnlyWhenThereAreSeveral(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "operations"), 0700)
+	_ = os.WriteFile(filepath.Join(root, "operations", "demo.json"), []byte(`{"agents":[{"name":"a","accountId":"acc-1","template":{"provider":"claude"}},{"name":"b","accountId":"default","template":{"provider":"codex"}}]}`), 0600)
+	_ = os.WriteFile(filepath.Join(root, "accounts.json"), []byte(`[{"provider":"claude","id":"default","label":"Main","active":true},{"provider":"claude","id":"acc-1","label":"Second"},{"provider":"codex","id":"default","label":"Only","active":true}]`), 0600)
+	var b strings.Builder
+	if err := agentRoster(root, root, "demo", "", false, &b); err != nil {
+		t.Fatal(err)
+	}
+	if o := b.String(); !strings.Contains(o, "account=Second") || !strings.Contains(o, `"Main" (default) in use`) || strings.Contains(o, "Only") {
+		t.Fatal(o)
 	}
 }

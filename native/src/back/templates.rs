@@ -50,7 +50,7 @@ pub fn for_spawn(list: Vec<Value>, reference: &str) -> anyhow::Result<Value> {
             part.split_once('=').ok_or_else(|| anyhow::anyhow!("Invalid spawn option"))?
         };
         if k=="routine" && v!="once" {anyhow::bail!("{}",crate::lang::literal("Unknown routine mode"))}
-        if !matches!(k,"level"|"kind"|"routine"|"auto-approve"|"apps"|"tools"|"effort"|"provider"|"model") || v.is_empty() || flags.insert(k,v).is_some() {
+        if !matches!(k,"level"|"kind"|"routine"|"auto-approve"|"apps"|"tools"|"effort"|"provider"|"model"|"account") || v.is_empty() || flags.insert(k,v).is_some() {
             anyhow::bail!("Invalid or duplicate spawn option: {k}")
         }
     }
@@ -65,12 +65,13 @@ pub fn for_spawn(list: Vec<Value>, reference: &str) -> anyhow::Result<Value> {
         if let Some(extra)=t["extra"].as_object_mut() {
             extra.shift_remove("dispatch_approve");
             extra.shift_remove("codex_fast");
+            extra.shift_remove("dispatch_account");
         }
     }
     for k in ["model","effort"] { if let Some(&v)=flags.get(k) { t[k]=v.into(); } }
     if let Some(&v)=flags.get("level"){ t["level"]=v.parse::<u8>()?.into(); }
     if let Some(&v)=flags.get("kind"){ t["kind"]=v.into(); }
-    for (flag,k) in [("routine","dispatch_routine"),("apps","dispatch_apps"),("tools","dispatch_mcp"),("auto-approve","dispatch_approve")] {
+    for (flag,k) in [("routine","dispatch_routine"),("apps","dispatch_apps"),("tools","dispatch_mcp"),("auto-approve","dispatch_approve"),("account","dispatch_account")] {
         if let Some(&v)=flags.get(flag) { t["extra"][k]=v.into(); }
     }
     Ok(t)
@@ -96,6 +97,7 @@ mod spawn_tests {
         assert_eq!(routed["kind"],"writing");
         assert_eq!(routed["extra"]["dispatch_mcp"],"ddgs");
         assert_eq!(for_spawn(candidates.clone(),"test+routine=once").unwrap()["extra"]["dispatch_routine"],"once");
+        assert_eq!(for_spawn(candidates.clone(),"test+account=Second one").unwrap()["extra"]["dispatch_account"],"Second one");
         assert!(for_spawn(candidates.clone(),"test+routine=always").is_err());
         assert!(for_spawn(candidates,"test+invalid=x").is_err());
     }

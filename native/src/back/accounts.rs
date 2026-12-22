@@ -154,11 +154,28 @@ impl Accounts {
     fn enrich(a: &Value) -> Value {
         let (email, plan) = meta(a["provider"].as_str().unwrap_or(""), a["dir"].as_str().unwrap_or("")); let mut o: Map<String, Value> = a.as_object().cloned().unwrap_or_default();
         for (k, v) in [("email", email), ("plan", plan)] { let v = if v.is_empty() { if truthy(&a[k]) { a[k].clone() } else { "".into() } } else { v.into() }; put(&mut o, k, Some(v)); }
-        o.into()
+        put(&mut o, "signedIn", Some(Self::usable(a).into())); o.into()
     }
     pub fn list(&self, provider: Option<&str>) -> Vec<Value> { self.all().iter().filter(|a| provider.is_none_or(|p| p.is_empty() || a["provider"] == p)).map(Self::enrich).collect() }
     pub fn active(&self, provider: &str) -> Option<Value> { if known(provider).is_err() { return None } self.list(Some(provider)).into_iter().find(|a| truthy(&a["active"])) }
     pub fn get(&self, provider: &str, id: &str) -> Option<Value> { if known(provider).is_err() { return None } self.list(Some(provider)).into_iter().find(|a| a["id"] == id) }
+    /// The first account signs in by itself; one that was added needs a finished login.
+    fn usable(a: &Value) -> bool { a["id"] == "default" || has_login(a["provider"].as_str().unwrap_or(""), a["dir"].as_str().unwrap_or("")) != Some(false) }
+    /// The accounts an agent can start on; empty when there is nothing to choose.
+    pub fn choices(&self, provider: &str) -> Vec<Value> { let l: Vec<Value> = self.list(Some(provider)).into_iter().filter(|a| truthy(&a["signedIn"])).collect(); if known(provider).is_ok() && l.len() > 1 { l } else { vec![] } }
+    /// The account someone names: its id, its name or its e-mail.
+    pub fn find(&self, provider: &str, word: &str) -> Result<Value> {
+        known(provider)?; let all = self.list(Some(provider)); let w = trim(word).to_lowercase();
+        let hits = |k: &str| all.iter().filter(|a| a[k].as_str().is_some_and(|v| v.to_lowercase() == w)).collect::<Vec<_>>();
+        let hit = ["id", "label", "email"].iter().map(|k| hits(k)).find(|h| !h.is_empty()).unwrap_or_default();
+        let ids = || all.iter().map(|a| format!("{} ({})", text(&a["label"]), text(&a["id"]))).collect::<Vec<_>>().join(", ");
+        match hit.as_slice() {
+            [a] if !truthy(&a["signedIn"]) => bail!("{} is not signed in yet. Finish its login first.", text(&a["label"])),
+            [a] => Ok((*a).clone()),
+            [] => bail!("No {provider} account is called \"{}\". Accounts: {}", trim(word), ids()),
+            _ => bail!("More than one {provider} account is called \"{}\"; use the id. Accounts: {}", trim(word), ids()),
+        }
+    }
     fn at(all: &[Value], provider: &str, id: &str) -> Result<usize> { all.iter().position(|a| a["provider"] == provider && a["id"] == id).ok_or_else(|| anyhow!("Account not found.")) }
     /// Stays inactive until its login succeeds.
     pub fn add(&self, provider: &str, name: &Value) -> Result<Value> {
@@ -190,5 +207,22 @@ impl Accounts {
         if known(provider).is_err() { return Ok(()) } let mut all = self.all(); let Ok(i) = Self::at(&all, provider, id) else { return Ok(()) }; let mut any = false;
         for k in ["email", "plan"] { if new[k].as_str().is_some_and(|v| !v.is_empty()) && all[i][k] != new[k] { all[i][k] = new[k].clone(); any = true; } }
         if any { self.write(&all)?; } Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_account_is_found_by_name_and_a_wrong_one_is_refused() {
+        let root = std::env::temp_dir().join(format!("dispatch-acc-{}", js::hex(6))); let (global, home) = (root.join("g"), root.join("h"));
+        let dir = |n: &str, login: bool| { let d = root.join(n); fs::create_dir_all(&d).unwrap(); if login { fs::write(d.join("auth.json"), r#"{"tokens":{"access_token":"x"}}"#).unwrap(); } d };
+        fs::create_dir_all(&global).unwrap();
+        js::write_json(&global.join("accounts.json"), &json!([{ "provider": "codex", "id": "default", "label": "Main", "active": true }, { "provider": "codex", "id": "acc-1", "label": "Second", "dir": dir("one", true) }, { "provider": "codex", "id": "acc-2", "label": "New", "dir": dir("two", false) }])).unwrap();
+        let a = Accounts::new(&global, &home);
+        assert_eq!(a.find("codex", " second ").unwrap()["id"], "acc-1"); assert_eq!(a.find("codex", "acc-1").unwrap()["id"], "acc-1");
+        assert!(a.find("codex", "nobody").unwrap_err().to_string().contains("Second")); assert!(a.find("codex", "New").is_err()); assert!(a.find("copilot", "x").is_err());
+        assert_eq!(a.choices("codex").len(), 2); assert!(a.choices("claude").is_empty()); assert_eq!(a.active("codex").unwrap()["id"], "default");
+        let _ = fs::remove_dir_all(root);
     }
 }

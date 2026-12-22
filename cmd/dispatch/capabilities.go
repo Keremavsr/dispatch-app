@@ -124,7 +124,7 @@ func capabilitiesMain(args []string, p capabilities.Places, stdout, stderr io.Wr
 	}
 	switch cmd {
 	case "agents":
-		if e := agentRoster(p.Project, os.Getenv("DISPATCH_OPERATION_ID"), query, o.json, stdout); e != nil {
+		if e := agentRoster(p.Project, p.Global, os.Getenv("DISPATCH_OPERATION_ID"), query, o.json, stdout); e != nil {
 			return fail(e)
 		}
 		return 0
@@ -376,15 +376,16 @@ func printRoots(w io.Writer, roots []capabilities.Root) {
 
 // agentRoster uses the operation selected by the engine, never the newest file.
 // Read only the public selection fields. The template also holds private prompts.
-func agentRoster(root, id, query string, asJSON bool, out io.Writer) error {
+func agentRoster(root, global, id, query string, asJSON bool, out io.Writer) error {
 	if id == "" || filepath.Base(id) != id || strings.ContainsAny(id, "/\\:") || id == "." || id == ".." {
 		return fmt.Errorf("run this command from an active Dispatch operation")
 	}
 	var operation struct {
 		Agents []struct {
-			Name     string
-			Stopped  bool
-			Template struct {
+			Name      string
+			Stopped   bool
+			AccountID string
+			Template  struct {
 				Provider, Model, Effort string
 				Extra                   struct {
 					Tools string `json:"dispatch_mcp"`
@@ -401,13 +402,14 @@ func agentRoster(root, id, query string, asJSON bool, out io.Writer) error {
 		return err
 	}
 	type selection struct {
-		Name, Provider, Model, Effort, Tools, Apps string
-		Stopped                                    bool
+		Name, Provider, Model, Effort, Tools, Apps, Account string
+		Stopped                                             bool
 	}
 	rows := []selection{}
+	accounts := loadAccounts(global)
 	for _, a := range operation.Agents {
 		t := a.Template
-		row := selection{a.Name, t.Provider, t.Model, t.Effort, t.Extra.Tools, t.Extra.Apps, a.Stopped}
+		row := selection{a.Name, t.Provider, t.Model, t.Effort, t.Extra.Tools, t.Extra.Apps, accountName(accounts, t.Provider, a.AccountID), a.Stopped}
 		if row.Model == "" {
 			row.Model = "default"
 		}
@@ -427,7 +429,60 @@ func agentRoster(root, id, query string, asJSON bool, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "Configured agents (use dispatch list to check which are running):")
 	for _, r := range rows {
-		fmt.Fprintf(out, "%s\t%s\t%s\teffort=%s\ttools=%s\tapps=%s\tstopped=%t\n", r.Name, r.Provider, r.Model, r.Effort, r.Tools, r.Apps, r.Stopped)
+		fmt.Fprintf(out, "%s\t%s\t%s\teffort=%s\ttools=%s\tapps=%s\t%sstopped=%t\n", r.Name, r.Provider, r.Model, r.Effort, r.Tools, r.Apps, account(r.Account), r.Stopped)
+	}
+	for _, p := range []string{"claude", "codex", "qoder"} {
+		names := []string{}
+		for _, a := range accounts {
+			if a.Provider == p {
+				n := fmt.Sprintf("%q (%s)", a.Label, a.ID)
+				if a.Active {
+					n += " in use"
+				}
+				names = append(names, n)
+			}
+		}
+		if len(names) > 1 {
+			fmt.Fprintf(out, "Accounts of %s: %s. dispatch spawn --account NAME puts an agent on one of them.\n", p, strings.Join(names, ", "))
+		}
 	}
 	return nil
+}
+
+func account(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "account=" + name + "\t"
+}
+
+// providerAccount is one login of a provider that can have several (~/.dispatch/accounts.json, written by the app).
+type providerAccount struct {
+	Provider, ID, Label string
+	Active              bool
+}
+
+func loadAccounts(global string) []providerAccount {
+	var l []providerAccount
+	if data, err := os.ReadFile(filepath.Join(global, "accounts.json")); err == nil {
+		_ = json.Unmarshal(data, &l)
+	}
+	return l
+}
+
+// accountName is empty when the provider has one account only: then there is nothing to tell apart.
+func accountName(l []providerAccount, provider, id string) string {
+	n, name := 0, ""
+	for _, a := range l {
+		if a.Provider == provider {
+			n++
+			if a.ID == id {
+				name = a.Label
+			}
+		}
+	}
+	if n < 2 {
+		return ""
+	}
+	return name
 }

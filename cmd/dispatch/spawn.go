@@ -9,11 +9,11 @@ import (
 // spawnOptions holds the spawn flags; Set names the flags given on the command line, so an option that would do
 // nothing is refused instead of being dropped without a word.
 type spawnOptions struct {
-	Name, Template, Prompt, Provider, Model, Effort, Tools, Apps string
-	Level                                                        int
-	Kind                                                         string
-	AutoApprove, Routine                                         bool
-	Set                                                          map[string]bool
+	Name, Template, Prompt, Provider, Model, Effort, Tools, Apps, Account string
+	Level                                                                 int
+	Kind                                                                  string
+	AutoApprove, Routine                                                  bool
+	Set                                                                   map[string]bool
 }
 
 // spawnRef builds the second line of the spawn message the app reads.
@@ -35,7 +35,7 @@ func spawnRef(o spawnOptions) (string, error) {
 			return "", fmt.Errorf("--kind must be code, analysis, research, writing, ops or visual")
 		}
 	}
-	values := []struct{ flag, value string }{{"template", o.Template}, {"provider", o.Provider}, {"model", o.Model}, {"effort", o.Effort}, {"tools", o.Tools}, {"apps", o.Apps}}
+	values := []struct{ flag, value string }{{"template", o.Template}, {"provider", o.Provider}, {"model", o.Model}, {"effort", o.Effort}, {"tools", o.Tools}, {"apps", o.Apps}, {"account", o.Account}}
 	for _, v := range append(values, struct{ flag, value string }{"prompt", o.Prompt}) {
 		if o.Set[v.flag] && strings.TrimSpace(v.value) == "" {
 			return "", fmt.Errorf("--%s is empty; leave the flag out to use the default", v.flag)
@@ -53,7 +53,7 @@ func spawnRef(o spawnOptions) (string, error) {
 		if o.Set["template"] {
 			return "", fmt.Errorf("--template and --prompt do not go together: --prompt makes a temporary agent from that role, --template starts a saved one. Leave one out")
 		}
-		payload := map[string]any{"name": o.Name, "provider": o.Provider, "model": o.Model, "effort": o.Effort, "body": o.Prompt, "tools": o.Tools, "temporary": true, "autoApprove": o.AutoApprove, "apps": o.Apps}
+		payload := map[string]any{"name": o.Name, "provider": o.Provider, "model": o.Model, "effort": o.Effort, "body": o.Prompt, "tools": o.Tools, "temporary": true, "autoApprove": o.AutoApprove, "apps": o.Apps, "account": o.Account}
 		if o.Set["level"] {
 			payload["level"] = o.Level
 		}
