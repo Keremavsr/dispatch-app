@@ -62,6 +62,8 @@ impl Engine {
             "memory:get" => self.memory_snapshot()?,
             "memory:candidates" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.candidates().into(),
             "memory:resolve" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.resolve(&s(&arg(a, 0)), js::truthy(&arg(a, 1)))?,
+            "memory:quiet" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.quiet_writes().into(),
+            "memory:undo" => self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.undo(&s(&arg(a, 0)))?,
             "memory:settings" => {
                 let patch = if arg(a, 0).is_object() { arg(a, 0) } else { json!({}) }; let out = self.memory_store("").ok_or_else(|| anyhow!("Memory is not available"))?.save_settings(&patch)?;
                 if ["instructionBlock", "vaultEnabled", "vaultPath", "vaultProject"].iter().any(|k| patch.get(*k).is_some()) && let Some(m) = self.memory_store("") { let on = js::truthy(&m.settings()["instructionBlock"]) && m.vault.is_some(); let vp = m.vault_project(); let _ = super::vault_instructions::sync(Path::new(&self.workspace), m.vault.as_ref().filter(|_| on).map(|v| (v.root.as_str(), vp.as_str(), v.companion.as_str()))); }

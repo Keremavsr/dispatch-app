@@ -176,6 +176,19 @@ pub struct Vault { pub root: String, pub state: PathBuf, pub companion: String, 
 /// A note as it is on disk; content and sha256 are None when it is not there.
 pub struct Read { pub path: String, pub content: Option<String>, pub sha256: Option<String> }
 impl Read { pub fn value(&self) -> Value { json!({ "path": self.path, "exists": self.content.is_some(), "content": self.content, "sha256": self.sha256 }) } }
+/// One file a write changed: its text before (None: it was not there) and the SHA-256 it left.
+#[derive(Clone, Debug)] pub struct Step { pub path: String, pub before: Option<String>, pub after: String }
+/// A write on trial met something only the user may decide. Nothing of that file was written.
+#[derive(Debug)] pub struct Ask; impl std::fmt::Display for Ask { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("This change needs the user's approval.") } } impl std::error::Error for Ask {}
+/// While a write is on trial: whether text that disappears needs the user (not where words only move, or a card replaces the last one).
+#[derive(Clone, Copy)] pub struct Trial { pub losses: bool }
+thread_local! { static TRACE: std::cell::RefCell<Option<Vec<Step>>> = const { std::cell::RefCell::new(None) }; static TRIAL: std::cell::Cell<Option<Trial>> = const { std::cell::Cell::new(None) }; }
+/// Whether text was taken out rather than added or reworded: most words of the changed lines are gone and clearly less stands in their place.
+fn loses(before: &str, after: &str) -> bool {
+    fn count(t: &str) -> HashMap<&str, i32> { let mut m = HashMap::new(); for l in t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("updated")) { *m.entry(l).or_insert(0) += 1; } m }
+    let (a, b) = (count(before), count(after)); let words = |x: &HashMap<&str, i32>, y: &HashMap<&str, i32>| { let mut w: HashMap<String, i32> = HashMap::new(); for (l, n) in x { let more = n - y.get(l).unwrap_or(&0); if more > 0 { for s in l.split_whitespace() { *w.entry(s.into()).or_insert(0) += more; } } } w };
+    let (gone, new) = (words(&a, &b), words(&b, &a)); let sum = |m: &HashMap<String, i32>| m.values().sum::<i32>(); let lost: i32 = gone.iter().map(|(w, n)| (n - new.get(w).unwrap_or(&0)).max(0)).sum(); lost * 2 > sum(&gone) && sum(&new) * 10 < sum(&gone) * 7
+}
 static OPENED: LazyLock<Mutex<HashMap<String, Arc<Vault>>>> = LazyLock::new(Default::default);
 /// One open vault per folder and settings.
 pub fn open(o: &Options) -> Result<Arc<Vault>> { let key = format!("{}\n{}\n{}\n{}\n{}", full(&o.root), o.state_dir.display(), o.companion, o.no_secret_filter, o.watch); if let Some(v) = OPENED.lock().unwrap().get(&key) { return Ok(v.clone()) } let v = Arc::new(Vault::open(o)?); OPENED.lock().unwrap().insert(key, v.clone()); Ok(v) }
@@ -189,6 +202,32 @@ impl Vault {
         Ok(Self { state, companion: if o.companion.is_empty() { "Ana".into() } else { o.companion.clone() }, filter: !o.no_secret_filter, watch: o.watch, lock_file: Path::new(&real).join(".dispatch").join("write.lock"), index: Mutex::new(index), seen: Arc::new(Mutex::new(Seen { all: true, ..Default::default() })), watchers: Default::default(), walks: 0.into(), root })
     }
     pub fn real_root(&self) -> String { js::real(&self.root).unwrap_or_else(|| self.root.clone()) }
+    fn note_step(&self, f: &str, before: Option<&[u8]>, after: &str) { TRACE.with_borrow_mut(|t| if let Some(l) = t { let (path, after) = (self.rel_of(f), sha256(after.as_bytes())); match l.iter_mut().find(|s| s.path == path) { Some(s) => s.after = after, None => l.push(Step { path, before: before.map(|b| String::from_utf8_lossy(b).into_owned()), after }) } }) }
+    /// What f wrote to the vault on this thread, so it can be put back later. It stops with Ask before the first file only the user may change.
+    pub fn traced<T>(&self, trial: Trial, f: impl FnOnce() -> Result<T>) -> (Result<T>, Vec<Step>) { TRACE.set(Some(vec![])); TRIAL.set(Some(trial)); let r = f(); TRIAL.set(None); (r, TRACE.take().unwrap_or_default()) }
+    /// Right before a file is written, by where it really lies and the text that would really land there. The main folder (all but its session
+    /// card, threads and journal), readings of the user, text that disappears, and a note whose old text holds a secret (undo would copy it).
+    fn may(&self, f: &str, before: Option<&[u8]>, after: &str) -> Result<()> {
+        let Some(t) = TRIAL.get() else { return Ok(()) };
+        // The deepest part that exists, links followed, and the rest as it is written.
+        let real = |p: &str| { let p = p.replace('/', "\\"); let mut at = p.as_str(); loop { if let Some(r) = js::real(at) { break format!("{}{}", r.trim_end_matches('\\'), &p[at.len()..]) } match at.rsplit_once('\\') { Some((d, _)) => at = d, None => break p.clone() } }.split('\\').filter(|s| *s != ".").collect::<Vec<_>>().join("\\").to_lowercase() };
+        let under = |dir: &str| real(f).strip_prefix(&format!("{}\\", real(&js::join(&self.root, dir)))).map(String::from); let words = self.rel_of(f).to_lowercase(); let words: Vec<&str> = words.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+        let inside = under(&self.companion).or_else(|| (words.len() > 1 && words[0] == self.companion.to_lowercase()).then(|| words[1..].join("\\")));
+        if inside.is_some_and(|r| !["last-session.md", "threads.md", "journal.md"].contains(&r.as_str())) || words.first() == Some(&"gozlemler") || under("gozlemler").is_some() { bail!(Ask) }
+        let of_user = |t: &str| { let m = parse_note(t).meta; ["inference", "user"].contains(&m.get("kind").map(text).unwrap_or_default().to_lowercase().as_str()) }; if of_user(after) { bail!(Ask) }
+        // Text that is not UTF-8 could not be put back as it was.
+        if let Some(b) = before { let Ok(b) = std::str::from_utf8(b) else { bail!(Ask) }; if of_user(b) || self.check_secrets(b).is_err() || t.losses && loses(b, after) { bail!(Ask) } } Ok(())
+    }
+    /// Undoes a traced write. All or nothing: a note that changed since is a conflict. A note the write made goes to the vault's archive,
+    /// or away when the write itself did not go through (never: nobody asked for that note yet).
+    pub fn put_back(&self, steps: &[Step], never: bool) -> Result<()> {
+        self.locked(|| {
+            let mut now = vec![]; for s in steps { let f = self.note_path(&s.path)?; let b = fs::read(&f).ok().filter(|b| sha256(b) == s.after).ok_or_else(|| anyhow!("The note changed after this, so it cannot be undone on its own. Undo the later change first, or edit the note."))?; now.push((f, b)); }
+            let mut done: Vec<&(String, Vec<u8>)> = vec![]; let r = (|| -> Result<()> { for (s, n) in steps.iter().zip(&now).rev() { let (f, b) = n; if fs::read(f).ok().as_ref() != Some(b) { bail!("The note changed after this, so it cannot be undone on its own. Undo the later change first, or edit the note.") } match &s.before { Some(t) => { self.backup(f, b)?; atomic_write(Path::new(f), t)?; self.touched(f); } None if never => { fs::remove_file(f)?; self.touched(f); } None => self.retire(&s.path)? } done.push(n); } Ok(()) })();
+            // One of them did not work: the others go back to how they were, so it can be tried again.
+            if r.is_err() { for (f, b) in done { let _ = atomic_write(Path::new(f), &String::from_utf8_lossy(b)); self.touched(f); } } r
+        })
+    }
     pub fn check_secrets(&self, t: &str) -> Result<()> { if self.filter && let Some(hit) = find_secret(t) { bail!("Refused: the text looks like it contains a {hit}. Never write passwords, tokens or keys into memory.") } Ok(()) }
     /// On the text that would land on disk; what the note already had does not count again.
     pub fn secrets_added(&self, next: &str, before: &str) -> Result<()> { if self.filter && secret_count(next) > secret_count(before) { self.check_secrets(next)?; } Ok(()) }
@@ -268,13 +307,13 @@ impl Vault {
     /// Every write to the vault takes this one lock, kept in the vault itself, so every program that writes it waits for the same file.
     pub fn locked<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> { let _held = Lock::normal(&self.lock_file)?; f() }
     /// Under the lock already held: a new note, never over another one.
-    pub fn create_now(&self, rel: &str, t: &str) -> Result<Value> { let f = self.note_path(rel)?; let there = || anyhow!("\"{}\" already exists. Read it with memory_open and change it with memory_note_edit.", self.rel_of(&f)); if Path::new(&f).exists() { return Err(there()) } create_exclusive(Path::new(&f), t).map_err(|e| if e.kind() == ErrorKind::AlreadyExists { there() } else { e.into() })?; self.touched(&f); Ok(json!({ "status": "created", "path": self.rel_of(&f), "sha256": sha256(t.as_bytes()) })) }
+    pub fn create_now(&self, rel: &str, t: &str) -> Result<Value> { let f = self.note_path(rel)?; let there = || anyhow!("\"{}\" already exists. Read it with memory_open and change it with memory_note_edit.", self.rel_of(&f)); if Path::new(&f).exists() { return Err(there()) } self.may(&f, None, t)?; create_exclusive(Path::new(&f), t).map_err(|e| if e.kind() == ErrorKind::AlreadyExists { there() } else { e.into() })?; self.note_step(&f, None, t); self.touched(&f); Ok(json!({ "status": "created", "path": self.rel_of(&f), "sha256": sha256(t.as_bytes()) })) }
     /// content, or meta (as JSON frontmatter) and body.
     pub fn create(&self, rel: &str, t: &str) -> Result<Value> { self.note_path(rel)?; self.check_secrets(t)?; self.locked(|| self.create_now(rel, t)) }
     /// Checked by the SHA-256 of what was read; each edit's old text must occur exactly once. content replaces the whole note, or makes it.
     pub fn edit_now(&self, rel: &str, expected: Option<&str>, edits: &Value, content: Option<&str>) -> Result<Value> {
         let f = self.note_path(rel)?; let path = self.rel_of(&f); let said = |s: &str, t: &str| json!({ "status": s, "path": path, "sha256": sha256(t.as_bytes()) });
-        let old = match fs::read(&f) { Ok(b) => b, Err(e) if e.kind() == ErrorKind::NotFound => { if expected.is_some_and(|e| !e.is_empty()) { bail!("Conflict: \"{path}\" does not exist any more.") } let c = content.ok_or_else(|| anyhow!("The note does not exist: give content to create it."))?; self.check_secrets(c)?; create_exclusive(Path::new(&f), c)?; self.touched(&f); return Ok(said("created", c)) } Err(e) => return Err(e.into()) };
+        let old = match fs::read(&f) { Ok(b) => b, Err(e) if e.kind() == ErrorKind::NotFound => { if expected.is_some_and(|e| !e.is_empty()) { bail!("Conflict: \"{path}\" does not exist any more.") } let c = content.ok_or_else(|| anyhow!("The note does not exist: give content to create it."))?; self.check_secrets(c)?; self.may(&f, None, c)?; create_exclusive(Path::new(&f), c)?; self.note_step(&f, None, c); self.touched(&f); return Ok(said("created", c)) } Err(e) => return Err(e.into()) };
         if expected != Some(&sha256(&old)) { bail!("Conflict: \"{path}\" changed since you read it. Read it again with memory_open and retry.") } let before = String::from_utf8_lossy(&old).into_owned(); let mut t = before.clone();
         match content {
             Some(c) => t = c.into(),
@@ -285,11 +324,12 @@ impl Vault {
         }
         if t == before { return Ok(json!({ "status": "unchanged", "path": path, "sha256": sha256(&old) })) } self.secrets_added(&t, &before)?;
         // Once more right before the write: another program (Obsidian) may have saved meanwhile.
-        if fs::read(&f).ok().as_ref() != Some(&old) { bail!("Conflict: \"{path}\" changed on disk while it was being saved. Read it again with memory_open and retry.") } self.backup(&f, &old)?; atomic_write(Path::new(&f), &t)?; self.touched(&f); Ok(said("written", &t))
+        if fs::read(&f).ok().as_ref() != Some(&old) { bail!("Conflict: \"{path}\" changed on disk while it was being saved. Read it again with memory_open and retry.") } self.may(&f, Some(&old), &t)?; self.backup(&f, &old)?; atomic_write(Path::new(&f), &t)?; self.note_step(&f, Some(&old), &t); self.touched(&f); Ok(said("written", &t))
     }
     pub fn edit(&self, rel: &str, expected: Option<&str>, edits: &Value, content: Option<&str>) -> Result<Value> { self.note_path(rel)?; if let Some(c) = content { self.check_secrets(c)?; } for e in edits.as_array().into_iter().flatten() { self.check_secrets(&text(&e["new"]))?; } self.locked(|| self.edit_now(rel, expected, edits, content)) }
     /// Into the vault's archive instead of deleting it.
     pub fn retire(&self, rel: &str) -> Result<()> {
+        if TRIAL.get().is_some() { bail!(Ask) }
         let f = self.abs(rel)?; let name = format!("{}-{}", cut(&js::iso(js::now()), 10), base_name(rel)); let dir = js::join(&self.root, "Arsiv\\silinen"); let mut to = js::join(&dir, &name); to = self.guard(&to, &to)?; if exists(&to) { to = js::join(&dir, &format!("{}-{}.md", no_md(&name), js::hex(3))); to = self.guard(&to, &to)?; }
         fs::create_dir_all(&dir)?; self.guard(&to, &to)?; fs::rename(&f, &to)?; self.touched(&f); Ok(())
     }
@@ -342,12 +382,12 @@ impl Notes {
             match w { Some(w) => { v.secrets_added(&t, &js::read_text(Path::new(&v.guard(&w.file, &w.file)?)).unwrap_or_default())?; old.push((w, t)); } None => { v.check_secrets(&t)?; new.push((&e.name, t)); } }
         }
         // Changed by hand since it was read: a conflict, not overwritten.
-        for (w, _) in &old { if fs::read(&w.file).ok().map(|b| sha256(&b)).as_ref() != Some(&w.sha) { bail!("Conflict: \"{}\" changed on disk since it was read. Try again.", v.rel_of(&w.file)) } } for (w, t) in &old { atomic_write(Path::new(&v.guard(&w.file, &w.file)?), t)?; v.touched(&w.file); }
+        for (w, _) in &old { if fs::read(&w.file).ok().map(|b| sha256(&b)).as_ref() != Some(&w.sha) { bail!("Conflict: \"{}\" changed on disk since it was read. Try again.", v.rel_of(&w.file)) } } for (w, t) in &old { let was = fs::read(&w.file).ok(); v.may(&w.file, was.as_deref(), t)?; atomic_write(Path::new(&v.guard(&w.file, &w.file)?), t)?; v.note_step(&w.file, was.as_deref(), t); v.touched(&w.file); }
         if !new.is_empty() {
             // A name no other note in the folder has, whatever its capitals, and never over another file.
             let dir = self.folder()?; let mut taken: HashSet<String> = js::names(Path::new(&dir), "").unwrap_or_default().iter().map(|f| f.to_lowercase()).collect();
             for (name, t) in new { let s = safe(name); let base = cut(s.trim_end_matches(['.', ' ']), 120); let base = if base.is_empty() { "entity" } else { &base }; for i in 1.. {
-                let f = if i == 1 { format!("{base}.md") } else { format!("{base}-{i}.md") }; if !taken.insert(f.to_lowercase()) { continue } let to = js::join(&dir, &f); match create_exclusive(Path::new(&v.guard(&to, &to)?), &t) { Ok(()) => { v.touched(&to); break } Err(e) if e.kind() == ErrorKind::AlreadyExists => {} Err(e) => return Err(e.into()) }
+                let f = if i == 1 { format!("{base}.md") } else { format!("{base}-{i}.md") }; if !taken.insert(f.to_lowercase()) { continue } let to = js::join(&dir, &f); v.may(&to, None, &t)?; match create_exclusive(Path::new(&v.guard(&to, &to)?), &t) { Ok(()) => { v.note_step(&to, None, &t); v.touched(&to); break } Err(e) if e.kind() == ErrorKind::AlreadyExists => {} Err(e) => return Err(e.into()) }
             } }
         }
         let kept: HashSet<&String> = d.entities.iter().map(|e| &e.name).collect(); let mut gone: Vec<&Loaded> = was.iter().filter(|w| !kept.contains(w.0)).map(|w| w.1).collect(); gone.sort_by(|a, b| a.file.cmp(&b.file)); for w in gone { v.retire(&v.rel_of(&w.file))?; } Ok(())

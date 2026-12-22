@@ -109,6 +109,10 @@ impl Server {
         let done = |r: Result<String>| match r { Ok(t) => json!({ "content": [mcp::text(t)] }), Err(e) => json!({ "content": [mcp::text(e.to_string())], "isError": true }) };
         let r: Result<String> = (|| {
             let Some(tool) = tool else { bail!("Unknown tool {name}") }; let gaps = missing(&tool.takes, a, writes); if !gaps.is_empty() { bail!("{name} needs {}. Nothing was saved or suggested; call it again with {} filled in.", gaps.join(", "), if gaps.len() > 1 { "these fields" } else { "this field" }) }
+            if writes && tool.write != Write::Ask && self.store.quiet_routine() && !self.store.important(name, a) {
+                let note = if truthy_s(&a["note"]) { text(&a["note"]) } else { detail(name, a) }; if let Some(out) = self.store.write_quiet(name, a, &note, &self.agent)? {
+                let t = match &out { Value::String(s) => s.clone(), v => v.to_string() }; let mut e = base.clone(); e.insert("ok".into(), true.into()); e.insert("tokens".into(), super::memory::tokens(&t).into()); self.store.record(e); return Ok(t) }
+            }
             if writes && (js::truthy(&self.store.settings()["askBeforeSave"]) || tool.write == Write::Ask) {
                 let note = if truthy_s(&a["note"]) { text(&a["note"]) } else { detail(name, a) }; let c = self.store.propose(name, a, &note, &self.agent)?; let mut e = base.clone(); e.insert("tool".into(), "proposed".into()); e.insert("detail".into(), js::cut(&text(&c["note"]), 400).into()); e.insert("ok".into(), true.into()); self.store.record(e);
                 return Ok(if c["duplicate"] == json!(true) { "The same change is already waiting for the user; do not propose it again." } else { "Not saved yet: the user sees this as a suggestion and decides. Do not repeat it or tell them to approve; carry on with your task." }.into())
